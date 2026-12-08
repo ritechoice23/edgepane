@@ -1,11 +1,12 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open, save } from "@tauri-apps/plugin-dialog";
+import { AUDITED, auditEntry } from "./audit.js";
 
 export { listen, open, save };
 
 // Thin wrappers so views never build command names by hand.
-export const api = {
+const raw = {
   connect: (req) => invoke("connect", { req }),
   disconnect: (id) => invoke("disconnect", { id }),
   systemInfo: (id) => invoke("system_info", { id }),

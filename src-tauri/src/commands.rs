@@ -48,7 +48,7 @@ impl AppState {
     }
 }
 
-pub(crate) fn conn(state: &State<AppState>, id: &str) -> Res<Arc<Conn>> {
+pub(crate) fn conn(state: &AppState, id: &str) -> Res<Arc<Conn>> {
     state
         .conns
         .lock()
@@ -114,7 +114,8 @@ pub async fn connect(app: AppHandle, state: State<'_, AppState>, req: ConnectReq
 }
 
 #[tauri::command]
-pub async fn disconnect(state: State<'_, AppState>, id: String) -> Res<()> {
+pub async fn disconnect(app: AppHandle, state: State<'_, AppState>, id: String) -> Res<()> {
+    crate::observe::forget(&app, &id);
     if let Some(t) = state.tasks.lock().unwrap().remove(&id) {
         t.abort();
     }

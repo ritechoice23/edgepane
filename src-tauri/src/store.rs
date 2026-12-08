@@ -5,9 +5,9 @@
 //!
 //! ```text
 //! <root>/settings.json            preferences
-//! <root>/audit/YYYY-MM.jsonl      one line per action, append-only
-//! <root>/snapshots/<server>/      index.jsonl + <id>.snap (previous versions of edited config)
-//! <root>/history/<server>/DAY.jsonl   metric samples
+//! <root>/audit/YYYY-MM.edgelog     one JSON object per line (JSON Lines), one line per action, append-only
+//! <root>/snapshots/<server>/      index.edgelog + <id>.snap (previous versions of edited config)
+//! <root>/history/<server>/DAY.edgelog   metric samples (JSON Lines)
 //! <root>/state/<server>/<ts>.json     drift fingerprints
 //! <root>/exports/                 CSV / JSON exports
 //! ```
@@ -165,14 +165,14 @@ impl Store {
 
     pub fn audit(&self, a: &Audit) {
         if let Ok(line) = serde_json::to_string(a) {
-            let _ = self.append(&self.root().join("audit").join(format!("{}.jsonl", ym(a.ts))), &line);
+            let _ = self.append(&self.root().join("audit").join(format!("{}.edgelog", ym(a.ts))), &line);
         }
     }
 
     pub fn audit_query(&self, q: &AuditQuery) -> Vec<Audit> {
         let dir = self.root().join("audit");
         let mut months: Vec<String> = fs::read_dir(&dir)
-            .map(|rd| rd.filter_map(|e| e.ok()?.file_name().to_str()?.strip_suffix(".jsonl").map(String::from)).collect())
+            .map(|rd| rd.filter_map(|e| e.ok()?.file_name().to_str()?.strip_suffix(".edgelog").map(String::from)).collect())
             .unwrap_or_default();
         months.sort_unstable_by(|a, b| b.cmp(a));
         let (lo, hi) = (q.since.map(ym), q.until.map(ym));
@@ -183,7 +183,7 @@ impl Store {
             if lo.as_ref().is_some_and(|l| m < *l) || hi.as_ref().is_some_and(|h| m > *h) {
                 continue;
             }
-            let Ok(body) = fs::read_to_string(dir.join(format!("{m}.jsonl"))) else { continue };
+            let Ok(body) = fs::read_to_string(dir.join(format!("{m}.edgelog"))) else { continue };
             for line in body.lines().rev() {
                 let Ok(a) = serde_json::from_str::<Audit>(line) else { continue };
                 if q.since.is_some_and(|s| a.ts < s) || q.until.is_some_and(|u| a.ts > u) {
@@ -212,7 +212,7 @@ impl Store {
     // ------------------------------------------------------------- snapshots
 
     fn snap_index(&self, server: &str) -> Vec<Snap> {
-        fs::read_to_string(self.dir("snapshots", server).join("index.jsonl"))
+        fs::read_to_string(self.dir("snapshots", server).join("index.edgelog"))
             .map(|b| b.lines().filter_map(|l| serde_json::from_str(l).ok()).collect())
             .unwrap_or_default()
     }
@@ -253,9 +253,9 @@ impl Store {
                 let _ = fs::remove_file(dir.join(format!("{d}.snap")));
             }
             let body: String = all.iter().filter_map(|s| serde_json::to_string(s).ok()).map(|l| l + "\n").collect();
-            let _ = fs::write(dir.join("index.jsonl"), body);
+            let _ = fs::write(dir.join("index.edgelog"), body);
         } else if let Ok(line) = serde_json::to_string(all.last().unwrap()) {
-            let mut f = fs::OpenOptions::new().create(true).append(true).open(dir.join("index.jsonl")).ok()?;
+            let mut f = fs::OpenOptions::new().create(true).append(true).open(dir.join("index.edgelog")).ok()?;
             let _ = writeln!(f, "{line}");
         }
         Some(id)
@@ -277,7 +277,7 @@ impl Store {
             let keep_from = ym(cutoff(p.audit_days));
             for e in fs::read_dir(root.join("audit")).into_iter().flatten().flatten() {
                 let n = e.file_name().to_string_lossy().to_string();
-                if n.strip_suffix(".jsonl").is_some_and(|m| m < keep_from.as_str()) {
+                if n.strip_suffix(".edgelog").is_some_and(|m| m < keep_from.as_str()) {
                     let _ = fs::remove_file(e.path());
                 }
             }
@@ -287,7 +287,7 @@ impl Store {
             for srv in fs::read_dir(root.join("history")).into_iter().flatten().flatten() {
                 for e in fs::read_dir(srv.path()).into_iter().flatten().flatten() {
                     let n = e.file_name().to_string_lossy().to_string();
-                    if n.strip_suffix(".jsonl").is_some_and(|d| d < keep_from.as_str()) {
+                    if n.strip_suffix(".edgelog").is_some_and(|d| d < keep_from.as_str()) {
                         let _ = fs::remove_file(e.path());
                     }
                 }
@@ -314,7 +314,7 @@ fn init_layout(root: &Path) -> std::io::Result<()> {
         fs::write(marker, "")?;
         let _ = fs::write(
             root.join("README.txt"),
-            "Edge Desktop data folder.\n\naudit/      every action taken through Edge Desktop (JSON Lines)\nsnapshots/  previous versions of config files you edited\nhistory/    CPU, memory, disk and network samples\nstate/      server fingerprints used to detect changes\nexports/    exports you created\nsettings.json  preferences\n\nSafe to back up or sync. Do not store secrets here: passwords are never written to this folder.\n",
+            "Edge Desktop data folder.\n\naudit/      every action taken through Edge Desktop (.edgelog = JSON Lines: one JSON object per line, field v = schema version)\nsnapshots/  previous versions of config files you edited\nhistory/    CPU, memory, disk and network samples\nstate/      server fingerprints used to detect changes\nexports/    exports you created\nsettings.json  preferences\n\nSafe to back up or sync. Do not store secrets here: passwords are never written to this folder.\n",
         );
     }
     Ok(())
@@ -357,6 +357,8 @@ fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Audit {
+    /// schema version of this record
+    pub v: u8,
     pub ts: i64,
     pub server: String,
     pub label: String,
@@ -372,7 +374,7 @@ pub struct Audit {
 
 impl Default for Audit {
     fn default() -> Self {
-        Self { ts: 0, server: String::new(), label: String::new(), source: "ui".into(), category: String::new(), action: String::new(), target: String::new(), ok: true, detail: String::new(), snap: None }
+        Self { v: 1, ts: 0, server: String::new(), label: String::new(), source: "ui".into(), category: String::new(), action: String::new(), target: String::new(), ok: true, detail: String::new(), snap: None }
     }
 }
 
@@ -413,7 +415,7 @@ pub fn meta(state: &AppState, id: &str) -> ConnMeta {
 #[allow(clippy::too_many_arguments)]
 pub fn audit_for(state: &AppState, conn_id: &str, source: &str, category: &str, action: &str, target: &str, ok: bool, detail: &str, snap: Option<String>) {
     let m = meta(state, conn_id);
-    state.store.audit(&Audit { ts: now(), server: m.key, label: m.label, source: source.into(), category: category.into(), action: action.into(), target: target.into(), ok, detail: detail.into(), snap });
+    state.store.audit(&Audit { v: 1, ts: now(), server: m.key, label: m.label, source: source.into(), category: category.into(), action: action.into(), target: target.into(), ok, detail: detail.into(), snap });
 }
 
 /// Read the current remote content (when it exists) and keep it as a previous version.
@@ -601,11 +603,6 @@ pub async fn snap_restore(app: AppHandle, id: String, snap: String) -> Res<()> {
     };
     audit_for(&state, &id, "ui", "restore", &format!("Restore {}", s.path), &s.path, res.is_ok(), &format!("version from {}", ymd(s.ts)), Some(snap));
     res
-}
-
-#[tauri::command]
-pub async fn read_remote_head(state: State<'_, AppState>, id: String, path: String, sudo: bool) -> Res<String> {
-    conn(&state, &id)?.run_ok(&format!("head -c {SNAP_MAX_BYTES} -- {}", sq(&path)), sudo).await
 }
 
 #[cfg(test)]

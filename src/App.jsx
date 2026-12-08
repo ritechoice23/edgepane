@@ -11,6 +11,7 @@ const toSession = (c, req, profile) => ({
   user: c.user,
   isRoot: c.is_root,
   home: c.home,
+  key: c.key,
   host: req.host,
   port: req.port,
   profileId: profile.id,

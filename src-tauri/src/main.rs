@@ -3,8 +3,10 @@
 mod admin;
 mod commands;
 mod manage;
+mod observe;
 mod security;
 mod ssh;
+mod store;
 
 use tauri::Manager;
 
@@ -13,7 +15,12 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
-            app.manage(commands::AppState::new(dir));
+            let home = app.path().home_dir().unwrap_or_else(|_| dir.clone());
+            let state = commands::AppState::new(dir, home);
+            let store = state.store.clone();
+            app.manage(state);
+            // Trim old audit / history files off the startup path.
+            std::thread::spawn(move || store.prune());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -84,6 +91,24 @@ fn main() {
             commands::profiles_list,
             commands::profile_save,
             commands::profile_delete,
+            store::data_dir_get,
+            store::data_dir_set,
+            store::prefs_get,
+            store::prefs_set,
+            store::audit_append,
+            store::audit_query,
+            store::audit_export,
+            store::snap_list,
+            store::snap_read,
+            store::snap_restore,
+            observe::alerts_active,
+            observe::overview,
+            observe::history_query,
+            observe::logs_query,
+            observe::changes,
+            observe::baseline_set,
+            observe::fp_info,
+            observe::login_review,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Edge Desktop");
