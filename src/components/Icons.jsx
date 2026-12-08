@@ -11,7 +11,7 @@ const BRAND = {
   postgresql: siPostgresql, redis: siRedis, sqlite: siSqlite, docker: siDocker, git: siGit, ansible: siAnsible, curl: siCurl,
   vim: siVim, neovim: siNeovim, tmux: siTmux, mysql: siMysql, mongodb: siMongodb, laravel: siLaravel, wordpress: siWordpress,
   ubuntu: siUbuntu, linux: siLinux, bash: siGnubash, ffmpeg: siFfmpeg, wireguard: siWireguard, zsh: siZsh, npm: siNpm,
-  "mariadb-client": siMariadb, "postgresql-client": siPostgresql, "certbot-nginx": siLetsencrypt, "certbot-apache": siLetsencrypt,
+  "mariadb-client": siMariadb, "mysql-client": siMysql, "postgresql-client": siPostgresql, "certbot-nginx": siLetsencrypt, "certbot-apache": siLetsencrypt,
 };
 const brandOf = (id) => BRAND[id] || (id.startsWith("php-") ? siPhp : null);
 

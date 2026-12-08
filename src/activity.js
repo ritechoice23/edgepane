@@ -1,7 +1,7 @@
 // Presentation and attribution logic for the activity log and detected changes.
 
 export const CATS = {
-  files: ["Files", "#4aa3ff"], services: ["Services", "#a78bfa"], software: ["Software", "#34d399"], sites: ["Websites", "#2dd4bf"], settings: ["Settings", "#94a3b8"],
+  files: ["Files", "#4aa3ff"], services: ["Services", "#a78bfa"], software: ["Packages", "#34d399"], sites: ["Websites", "#2dd4bf"], settings: ["Settings", "#94a3b8"],
   cron: ["Scheduled tasks", "#fb923c"], updates: ["Updates", "#60a5fa"], firewall: ["Firewall", "#fb7185"], users: ["Users", "#22d3ee"], power: ["Power", "#f87171"],
   process: ["Processes", "#fbbf24"], terminal: ["Terminal", "#9ca3af"], alert: ["Alerts", "#f59e0b"], session: ["Sessions", "#9ca3af"], restore: ["Restores", "#c084fc"],
   baseline: ["Baselines", "#9ca3af"], agent: ["Agent", "#e879f9"],

@@ -80,7 +80,7 @@ export default function Overview({ session, active, openApp }) {
   const attention = useMemo(() => {
     const list = [];
     if (ov?.reboot) list.push("A restart is needed to finish updates");
-    if (ov?.updates > 0) list.push(`${ov.updates} software update${ov.updates === 1 ? "" : "s"} available`);
+    if (ov?.updates > 0) list.push(`${ov.updates} package update${ov.updates === 1 ? "" : "s"} available`);
     if (ov?.sshFailures >= 20) list.push(`${ov.sshFailures} failed SSH logins in the last 24 hours`);
     return list;
   }, [ov]);

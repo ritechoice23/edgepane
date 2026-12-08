@@ -1,0 +1,1044 @@
+{
+ "schema": 1,
+ "revision": "2026-12-08",
+ "apps": [
+  {
+   "id": "nginx",
+   "label": "Nginx",
+   "desc": "Fast web server and reverse proxy",
+   "cat": "Web",
+   "pkgs": {
+    "apt": "nginx",
+    "dnf": "nginx",
+    "pacman": "nginx",
+    "apk": "nginx",
+    "zypper": "nginx"
+   }
+  },
+  {
+   "id": "apache",
+   "label": "Apache",
+   "desc": "The classic HTTP server",
+   "cat": "Web",
+   "pkgs": {
+    "apt": "apache2",
+    "dnf": "httpd",
+    "pacman": "apache",
+    "apk": "apache2",
+    "zypper": "apache2"
+   }
+  },
+  {
+   "id": "caddy",
+   "label": "Caddy",
+   "desc": "Web server with automatic HTTPS",
+   "cat": "Web",
+   "pkgs": {
+    "apt": "caddy",
+    "dnf": "caddy",
+    "pacman": "caddy",
+    "apk": "caddy",
+    "zypper": "caddy"
+   }
+  },
+  {
+   "id": "haproxy",
+   "label": "HAProxy",
+   "desc": "High-performance load balancer",
+   "cat": "Web",
+   "pkgs": {
+    "apt": "haproxy",
+    "dnf": "haproxy",
+    "pacman": "haproxy",
+    "apk": "haproxy",
+    "zypper": "haproxy"
+   }
+  },
+  {
+   "id": "certbot",
+   "label": "Certbot",
+   "desc": "Free HTTPS certificates from Let's Encrypt",
+   "cat": "Web",
+   "pkgs": {
+    "apt": "certbot",
+    "dnf": "certbot",
+    "pacman": "certbot",
+    "apk": "certbot",
+    "zypper": "python3-certbot"
+   }
+  },
+  {
+   "id": "php",
+   "label": "PHP",
+   "desc": "PHP-FPM for Laravel, WordPress and more",
+   "cat": "Languages",
+   "pkgs": {
+    "apt": "php-fpm",
+    "dnf": "php-fpm",
+    "pacman": "php-fpm",
+    "zypper": "php8-fpm"
+   },
+   "variants": [
+    {
+     "label": "PHP 8.4",
+     "pkgs": {
+      "apt": "php8.4-fpm"
+     }
+    },
+    {
+     "label": "PHP 8.3",
+     "pkgs": {
+      "apt": "php8.3-fpm"
+     }
+    },
+    {
+     "label": "PHP 8.2",
+     "pkgs": {
+      "apt": "php8.2-fpm"
+     }
+    },
+    {
+     "label": "PHP 8.1",
+     "pkgs": {
+      "apt": "php8.1-fpm"
+     }
+    },
+    {
+     "label": "PHP 8.0",
+     "pkgs": {
+      "apt": "php8.0-fpm"
+     }
+    },
+    {
+     "label": "PHP 7.4",
+     "pkgs": {
+      "apt": "php7.4-fpm"
+     }
+    }
+   ]
+  },
+  {
+   "id": "composer",
+   "label": "Composer",
+   "desc": "Dependency manager for PHP",
+   "cat": "Languages",
+   "pkgs": {
+    "apt": "composer",
+    "dnf": "composer",
+    "pacman": "composer",
+    "apk": "composer",
+    "zypper": "php-composer2"
+   }
+  },
+  {
+   "id": "nodejs",
+   "label": "Node.js",
+   "desc": "JavaScript runtime",
+   "cat": "Languages",
+   "pkgs": {
+    "apt": "nodejs",
+    "dnf": "nodejs",
+    "pacman": "nodejs",
+    "apk": "nodejs",
+    "zypper": "nodejs"
+   }
+  },
+  {
+   "id": "python3",
+   "label": "Python",
+   "desc": "Python 3 interpreter",
+   "cat": "Languages",
+   "pkgs": {
+    "apt": "python3",
+    "dnf": "python3",
+    "pacman": "python",
+    "apk": "python3",
+    "zypper": "python3"
+   },
+   "variants": [
+    {
+     "label": "Python 3.13",
+     "pkgs": {
+      "apt": "python3.13",
+      "dnf": "python313",
+      "zypper": "python313"
+     }
+    },
+    {
+     "label": "Python 3.12",
+     "pkgs": {
+      "apt": "python3.12",
+      "dnf": "python312",
+      "zypper": "python312"
+     }
+    },
+    {
+     "label": "Python 3.11",
+     "pkgs": {
+      "apt": "python3.11",
+      "dnf": "python311",
+      "zypper": "python311"
+     }
+    },
+    {
+     "label": "Python 3.10",
+     "pkgs": {
+      "apt": "python3.10",
+      "dnf": "python310",
+      "zypper": "python310"
+     }
+    }
+   ]
+  },
+  {
+   "id": "pip",
+   "label": "pip",
+   "desc": "Python package installer",
+   "cat": "Languages",
+   "pkgs": {
+    "apt": "python3-pip",
+    "dnf": "python3-pip",
+    "pacman": "python-pip",
+    "apk": "py3-pip",
+    "zypper": "python3-pip"
+   }
+  },
+  {
+   "id": "golang",
+   "label": "Go",
+   "desc": "The Go toolchain",
+   "cat": "Languages",
+   "pkgs": {
+    "apt": "golang-go",
+    "dnf": "golang",
+    "pacman": "go",
+    "apk": "go",
+    "zypper": "go"
+   }
+  },
+  {
+   "id": "rust",
+   "label": "Rust",
+   "desc": "Rust compiler and cargo",
+   "cat": "Languages",
+   "pkgs": {
+    "apt": "rustc",
+    "dnf": "rust",
+    "pacman": "rust",
+    "apk": "rust",
+    "zypper": "rust"
+   }
+  },
+  {
+   "id": "java",
+   "label": "OpenJDK",
+   "desc": "Java development kit",
+   "cat": "Languages",
+   "pkgs": {
+    "apt": "default-jdk-headless",
+    "dnf": "java-17-openjdk-headless",
+    "pacman": "jdk-openjdk",
+    "apk": "openjdk17",
+    "zypper": "java-17-openjdk-headless"
+   },
+   "variants": [
+    {
+     "label": "OpenJDK 25",
+     "pkgs": {
+      "apt": "openjdk-25-jdk-headless",
+      "dnf": "java-25-openjdk-headless",
+      "zypper": "java-25-openjdk-headless"
+     }
+    },
+    {
+     "label": "OpenJDK 21",
+     "pkgs": {
+      "apt": "openjdk-21-jdk-headless",
+      "dnf": "java-21-openjdk-headless",
+      "zypper": "java-21-openjdk-headless"
+     }
+    },
+    {
+     "label": "OpenJDK 17",
+     "pkgs": {
+      "apt": "openjdk-17-jdk-headless",
+      "dnf": "java-17-openjdk-headless",
+      "zypper": "java-17-openjdk-headless"
+     }
+    },
+    {
+     "label": "OpenJDK 11",
+     "pkgs": {
+      "apt": "openjdk-11-jdk-headless",
+      "dnf": "java-11-openjdk-headless",
+      "zypper": "java-11-openjdk-headless"
+     }
+    }
+   ]
+  },
+  {
+   "id": "ruby",
+   "label": "Ruby",
+   "desc": "Ruby interpreter",
+   "cat": "Languages",
+   "pkgs": {
+    "apt": "ruby",
+    "dnf": "ruby",
+    "pacman": "ruby",
+    "apk": "ruby",
+    "zypper": "ruby"
+   }
+  },
+  {
+   "id": "mariadb",
+   "label": "MariaDB",
+   "desc": "MySQL-compatible database",
+   "cat": "Databases",
+   "pkgs": {
+    "apt": "mariadb-server",
+    "dnf": "mariadb-server",
+    "pacman": "mariadb",
+    "apk": "mariadb",
+    "zypper": "mariadb"
+   }
+  },
+  {
+   "id": "mysql",
+   "label": "MySQL",
+   "desc": "The original open-source relational database",
+   "cat": "Databases",
+   "pkgs": {
+    "apt": "mysql-server",
+    "dnf": "mysql-server"
+   }
+  },
+  {
+   "id": "postgresql",
+   "label": "PostgreSQL",
+   "desc": "Advanced relational database",
+   "cat": "Databases",
+   "pkgs": {
+    "apt": "postgresql",
+    "dnf": "postgresql-server",
+    "pacman": "postgresql",
+    "apk": "postgresql",
+    "zypper": "postgresql-server"
+   }
+  },
+  {
+   "id": "redis",
+   "label": "Redis",
+   "desc": "In-memory data store",
+   "cat": "Databases",
+   "pkgs": {
+    "apt": "redis-server",
+    "dnf": "redis",
+    "pacman": "redis",
+    "apk": "redis",
+    "zypper": "redis"
+   }
+  },
+  {
+   "id": "sqlite",
+   "label": "SQLite",
+   "desc": "Embedded SQL database",
+   "cat": "Databases",
+   "pkgs": {
+    "apt": "sqlite3",
+    "dnf": "sqlite",
+    "pacman": "sqlite",
+    "apk": "sqlite",
+    "zypper": "sqlite3"
+   }
+  },
+  {
+   "id": "memcached",
+   "label": "Memcached",
+   "desc": "Distributed memory cache",
+   "cat": "Databases",
+   "pkgs": {
+    "apt": "memcached",
+    "dnf": "memcached",
+    "pacman": "memcached",
+    "apk": "memcached",
+    "zypper": "memcached"
+   }
+  },
+  {
+   "id": "docker",
+   "label": "Docker",
+   "desc": "Container runtime",
+   "cat": "DevOps",
+   "pkgs": {
+    "apt": "docker.io",
+    "dnf": "moby-engine",
+    "pacman": "docker",
+    "apk": "docker",
+    "zypper": "docker"
+   }
+  },
+  {
+   "id": "git",
+   "label": "Git",
+   "desc": "Version control",
+   "cat": "DevOps",
+   "pkgs": {
+    "apt": "git",
+    "dnf": "git",
+    "pacman": "git",
+    "apk": "git",
+    "zypper": "git"
+   }
+  },
+  {
+   "id": "supervisor",
+   "label": "Supervisor",
+   "desc": "Keep background processes alive",
+   "cat": "DevOps",
+   "pkgs": {
+    "apt": "supervisor",
+    "dnf": "supervisor",
+    "pacman": "supervisor",
+    "apk": "supervisor",
+    "zypper": "supervisor"
+   }
+  },
+  {
+   "id": "ansible",
+   "label": "Ansible",
+   "desc": "Automation and provisioning",
+   "cat": "DevOps",
+   "pkgs": {
+    "apt": "ansible",
+    "dnf": "ansible",
+    "pacman": "ansible",
+    "apk": "ansible",
+    "zypper": "ansible"
+   }
+  },
+  {
+   "id": "ufw",
+   "label": "UFW",
+   "desc": "Simple firewall",
+   "cat": "Security",
+   "pkgs": {
+    "apt": "ufw",
+    "pacman": "ufw",
+    "apk": "ufw"
+   }
+  },
+  {
+   "id": "fail2ban",
+   "label": "Fail2ban",
+   "desc": "Ban brute-force attackers",
+   "cat": "Security",
+   "pkgs": {
+    "apt": "fail2ban",
+    "dnf": "fail2ban",
+    "pacman": "fail2ban",
+    "apk": "fail2ban",
+    "zypper": "fail2ban"
+   }
+  },
+  {
+   "id": "curl",
+   "label": "curl",
+   "desc": "Transfer data with URLs",
+   "cat": "Tools",
+   "pkgs": {
+    "apt": "curl",
+    "dnf": "curl",
+    "pacman": "curl",
+    "apk": "curl",
+    "zypper": "curl"
+   }
+  },
+  {
+   "id": "wget",
+   "label": "wget",
+   "desc": "Download files",
+   "cat": "Tools",
+   "pkgs": {
+    "apt": "wget",
+    "dnf": "wget",
+    "pacman": "wget",
+    "apk": "wget",
+    "zypper": "wget"
+   }
+  },
+  {
+   "id": "htop",
+   "label": "htop",
+   "desc": "Interactive process viewer",
+   "cat": "Tools",
+   "pkgs": {
+    "apt": "htop",
+    "dnf": "htop",
+    "pacman": "htop",
+    "apk": "htop",
+    "zypper": "htop"
+   }
+  },
+  {
+   "id": "btop",
+   "label": "btop",
+   "desc": "Resource monitor",
+   "cat": "Tools",
+   "pkgs": {
+    "apt": "btop",
+    "dnf": "btop",
+    "pacman": "btop",
+    "apk": "btop",
+    "zypper": "btop"
+   }
+  },
+  {
+   "id": "tmux",
+   "label": "tmux",
+   "desc": "Terminal multiplexer",
+   "cat": "Tools",
+   "pkgs": {
+    "apt": "tmux",
+    "dnf": "tmux",
+    "pacman": "tmux",
+    "apk": "tmux",
+    "zypper": "tmux"
+   }
+  },
+  {
+   "id": "vim",
+   "label": "Vim",
+   "desc": "Modal text editor",
+   "cat": "Tools",
+   "pkgs": {
+    "apt": "vim",
+    "dnf": "vim-enhanced",
+    "pacman": "vim",
+    "apk": "vim",
+    "zypper": "vim"
+   }
+  },
+  {
+   "id": "neovim",
+   "label": "Neovim",
+   "desc": "Hyperextensible Vim",
+   "cat": "Tools",
+   "pkgs": {
+    "apt": "neovim",
+    "dnf": "neovim",
+    "pacman": "neovim",
+    "apk": "neovim",
+    "zypper": "neovim"
+   }
+  },
+  {
+   "id": "jq",
+   "label": "jq",
+   "desc": "Command-line JSON processor",
+   "cat": "Tools",
+   "pkgs": {
+    "apt": "jq",
+    "dnf": "jq",
+    "pacman": "jq",
+    "apk": "jq",
+    "zypper": "jq"
+   }
+  },
+  {
+   "id": "rsync",
+   "label": "rsync",
+   "desc": "Fast incremental file transfer",
+   "cat": "Tools",
+   "pkgs": {
+    "apt": "rsync",
+    "dnf": "rsync",
+    "pacman": "rsync",
+    "apk": "rsync",
+    "zypper": "rsync"
+   }
+  },
+  {
+   "id": "ncdu",
+   "label": "ncdu",
+   "desc": "Disk usage analyzer",
+   "cat": "Tools",
+   "pkgs": {
+    "apt": "ncdu",
+    "dnf": "ncdu",
+    "pacman": "ncdu",
+    "apk": "ncdu",
+    "zypper": "ncdu"
+   }
+  },
+  {
+   "id": "unzip",
+   "label": "unzip",
+   "desc": "Extract zip archives",
+   "cat": "Tools",
+   "pkgs": {
+    "apt": "unzip",
+    "dnf": "unzip",
+    "pacman": "unzip",
+    "apk": "unzip",
+    "zypper": "unzip"
+   }
+  },
+  {
+   "id": "php-mysql",
+   "label": "PHP MySQL",
+   "desc": "MySQL/MariaDB driver for PHP",
+   "cat": "Languages",
+   "pkgs": {
+    "apt": "php-mysql",
+    "dnf": "php-mysqlnd"
+   },
+   "parent": "php"
+  },
+  {
+   "id": "php-curl",
+   "label": "PHP cURL",
+   "desc": "HTTP requests from PHP",
+   "cat": "Languages",
+   "pkgs": {
+    "apt": "php-curl",
+    "dnf": "php-common"
+   },
+   "parent": "php"
+  },
+  {
+   "id": "php-gd",
+   "label": "PHP GD",
+   "desc": "Image processing for PHP",
+   "cat": "Languages",
+   "pkgs": {
+    "apt": "php-gd",
+    "dnf": "php-gd",
+    "pacman": "php-gd"
+   },
+   "parent": "php"
+  },
+  {
+   "id": "php-mbstring",
+   "label": "PHP mbstring",
+   "desc": "Multibyte string support",
+   "cat": "Languages",
+   "pkgs": {
+    "apt": "php-mbstring",
+    "dnf": "php-mbstring"
+   },
+   "parent": "php"
+  },
+  {
+   "id": "php-xml",
+   "label": "PHP XML",
+   "desc": "XML, DOM and SimpleXML",
+   "cat": "Languages",
+   "pkgs": {
+    "apt": "php-xml",
+    "dnf": "php-xml"
+   },
+   "parent": "php"
+  },
+  {
+   "id": "php-zip",
+   "label": "PHP Zip",
+   "desc": "Zip archive support",
+   "cat": "Languages",
+   "pkgs": {
+    "apt": "php-zip",
+    "dnf": "php-pecl-zip"
+   },
+   "parent": "php"
+  },
+  {
+   "id": "php-intl",
+   "label": "PHP Intl",
+   "desc": "Internationalisation functions",
+   "cat": "Languages",
+   "pkgs": {
+    "apt": "php-intl",
+    "dnf": "php-intl",
+    "pacman": "php-intl"
+   },
+   "parent": "php"
+  },
+  {
+   "id": "php-bcmath",
+   "label": "PHP BCMath",
+   "desc": "Arbitrary precision math",
+   "cat": "Languages",
+   "pkgs": {
+    "apt": "php-bcmath",
+    "dnf": "php-bcmath"
+   },
+   "parent": "php"
+  },
+  {
+   "id": "php-redis",
+   "label": "PHP Redis",
+   "desc": "Redis client for PHP",
+   "cat": "Languages",
+   "pkgs": {
+    "apt": "php-redis",
+    "dnf": "php-pecl-redis5",
+    "pacman": "php-redis"
+   },
+   "parent": "php"
+  },
+  {
+   "id": "php-pgsql",
+   "label": "PHP PostgreSQL",
+   "desc": "PostgreSQL driver for PHP",
+   "cat": "Languages",
+   "pkgs": {
+    "apt": "php-pgsql",
+    "dnf": "php-pgsql",
+    "pacman": "php-pgsql"
+   },
+   "parent": "php"
+  },
+  {
+   "id": "mariadb-client",
+   "label": "MariaDB client",
+   "desc": "mysql command-line client",
+   "cat": "Databases",
+   "pkgs": {
+    "apt": "mariadb-client",
+    "dnf": "mariadb",
+    "pacman": "mariadb-clients",
+    "apk": "mariadb-client",
+    "zypper": "mariadb-client"
+   }
+  },
+  {
+   "id": "mysql-client",
+   "label": "MySQL client",
+   "desc": "mysql command-line client",
+   "cat": "Databases",
+   "pkgs": {
+    "apt": "mysql-client",
+    "dnf": "mysql"
+   }
+  },
+  {
+   "id": "postgresql-client",
+   "label": "PostgreSQL client",
+   "desc": "psql command-line client",
+   "cat": "Databases",
+   "pkgs": {
+    "apt": "postgresql-client",
+    "dnf": "postgresql",
+    "apk": "postgresql-client",
+    "zypper": "postgresql"
+   }
+  },
+  {
+   "id": "certbot-nginx",
+   "label": "Certbot for Nginx",
+   "desc": "One-command HTTPS for Nginx sites",
+   "cat": "Web",
+   "pkgs": {
+    "apt": "python3-certbot-nginx",
+    "dnf": "python3-certbot-nginx",
+    "pacman": "certbot-nginx",
+    "apk": "certbot-nginx",
+    "zypper": "python3-certbot-nginx"
+   }
+  },
+  {
+   "id": "certbot-apache",
+   "label": "Certbot for Apache",
+   "desc": "One-command HTTPS for Apache sites",
+   "cat": "Web",
+   "pkgs": {
+    "apt": "python3-certbot-apache",
+    "dnf": "python3-certbot-apache",
+    "pacman": "certbot-apache",
+    "apk": "certbot-apache",
+    "zypper": "python3-certbot-apache"
+   }
+  },
+  {
+   "id": "npm",
+   "label": "npm",
+   "desc": "Node package manager",
+   "cat": "Languages",
+   "pkgs": {
+    "apt": "npm",
+    "dnf": "npm",
+    "pacman": "npm",
+    "apk": "npm"
+   }
+  },
+  {
+   "id": "cron",
+   "label": "Cron",
+   "desc": "Run scheduled jobs",
+   "cat": "DevOps",
+   "pkgs": {
+    "apt": "cron",
+    "dnf": "cronie",
+    "pacman": "cronie",
+    "apk": "dcron",
+    "zypper": "cron"
+   }
+  },
+  {
+   "id": "logrotate",
+   "label": "logrotate",
+   "desc": "Rotate and compress logs",
+   "cat": "DevOps",
+   "pkgs": {
+    "apt": "logrotate",
+    "dnf": "logrotate",
+    "pacman": "logrotate",
+    "apk": "logrotate",
+    "zypper": "logrotate"
+   }
+  },
+  {
+   "id": "wireguard",
+   "label": "WireGuard",
+   "desc": "Fast, modern VPN",
+   "cat": "Security",
+   "pkgs": {
+    "apt": "wireguard",
+    "dnf": "wireguard-tools",
+    "pacman": "wireguard-tools",
+    "apk": "wireguard-tools",
+    "zypper": "wireguard-tools"
+   }
+  },
+  {
+   "id": "unattended",
+   "label": "Automatic updates",
+   "desc": "Install security updates automatically",
+   "cat": "Security",
+   "pkgs": {
+    "apt": "unattended-upgrades",
+    "dnf": "dnf-automatic"
+   }
+  },
+  {
+   "id": "clamav",
+   "label": "ClamAV",
+   "desc": "Antivirus scanner",
+   "cat": "Security",
+   "pkgs": {
+    "apt": "clamav",
+    "dnf": "clamav",
+    "pacman": "clamav",
+    "apk": "clamav",
+    "zypper": "clamav"
+   }
+  },
+  {
+   "id": "lynis",
+   "label": "Lynis",
+   "desc": "Security audit tool",
+   "cat": "Security",
+   "pkgs": {
+    "apt": "lynis",
+    "dnf": "lynis",
+    "pacman": "lynis",
+    "apk": "lynis",
+    "zypper": "lynis"
+   }
+  },
+  {
+   "id": "nano",
+   "label": "nano",
+   "desc": "Friendly terminal editor",
+   "cat": "Tools",
+   "pkgs": {
+    "apt": "nano",
+    "dnf": "nano",
+    "pacman": "nano",
+    "apk": "nano",
+    "zypper": "nano"
+   }
+  },
+  {
+   "id": "mc",
+   "label": "Midnight Commander",
+   "desc": "Two-pane file manager",
+   "cat": "Tools",
+   "pkgs": {
+    "apt": "mc",
+    "dnf": "mc",
+    "pacman": "mc",
+    "apk": "mc",
+    "zypper": "mc"
+   }
+  },
+  {
+   "id": "tree",
+   "label": "tree",
+   "desc": "Show folders as a tree",
+   "cat": "Tools",
+   "pkgs": {
+    "apt": "tree",
+    "dnf": "tree",
+    "pacman": "tree",
+    "apk": "tree",
+    "zypper": "tree"
+   }
+  },
+  {
+   "id": "zip",
+   "label": "zip",
+   "desc": "Create zip archives",
+   "cat": "Tools",
+   "pkgs": {
+    "apt": "zip",
+    "dnf": "zip",
+    "pacman": "zip",
+    "apk": "zip",
+    "zypper": "zip"
+   }
+  },
+  {
+   "id": "lsof",
+   "label": "lsof",
+   "desc": "See which process has a file or port open",
+   "cat": "Tools",
+   "pkgs": {
+    "apt": "lsof",
+    "dnf": "lsof",
+    "pacman": "lsof",
+    "apk": "lsof",
+    "zypper": "lsof"
+   }
+  },
+  {
+   "id": "strace",
+   "label": "strace",
+   "desc": "Trace system calls",
+   "cat": "Tools",
+   "pkgs": {
+    "apt": "strace",
+    "dnf": "strace",
+    "pacman": "strace",
+    "apk": "strace",
+    "zypper": "strace"
+   }
+  },
+  {
+   "id": "iotop",
+   "label": "iotop",
+   "desc": "Disk activity per process",
+   "cat": "Tools",
+   "pkgs": {
+    "apt": "iotop",
+    "dnf": "iotop",
+    "pacman": "iotop",
+    "apk": "iotop",
+    "zypper": "iotop"
+   }
+  },
+  {
+   "id": "glances",
+   "label": "Glances",
+   "desc": "All-in-one system monitor",
+   "cat": "Tools",
+   "pkgs": {
+    "apt": "glances",
+    "dnf": "glances",
+    "pacman": "glances",
+    "apk": "glances",
+    "zypper": "glances"
+   }
+  },
+  {
+   "id": "nmap",
+   "label": "Nmap",
+   "desc": "Network scanner",
+   "cat": "Tools",
+   "pkgs": {
+    "apt": "nmap",
+    "dnf": "nmap",
+    "pacman": "nmap",
+    "apk": "nmap",
+    "zypper": "nmap"
+   }
+  },
+  {
+   "id": "net-tools",
+   "label": "net-tools",
+   "desc": "ifconfig, netstat and friends",
+   "cat": "Tools",
+   "pkgs": {
+    "apt": "net-tools",
+    "dnf": "net-tools",
+    "pacman": "net-tools",
+    "apk": "net-tools",
+    "zypper": "net-tools"
+   }
+  },
+  {
+   "id": "dnsutils",
+   "label": "DNS tools",
+   "desc": "dig and nslookup",
+   "cat": "Tools",
+   "pkgs": {
+    "apt": "dnsutils",
+    "dnf": "bind-utils",
+    "pacman": "bind",
+    "apk": "bind-tools",
+    "zypper": "bind-utils"
+   }
+  },
+  {
+   "id": "zsh",
+   "label": "Zsh",
+   "desc": "A powerful shell",
+   "cat": "Tools",
+   "pkgs": {
+    "apt": "zsh",
+    "dnf": "zsh",
+    "pacman": "zsh",
+    "apk": "zsh",
+    "zypper": "zsh"
+   }
+  },
+  {
+   "id": "screen",
+   "label": "GNU Screen",
+   "desc": "Terminal multiplexer",
+   "cat": "Tools",
+   "pkgs": {
+    "apt": "screen",
+    "dnf": "screen",
+    "pacman": "screen",
+    "apk": "screen",
+    "zypper": "screen"
+   }
+  },
+  {
+   "id": "ffmpeg",
+   "label": "FFmpeg",
+   "desc": "Convert audio and video",
+   "cat": "Tools",
+   "pkgs": {
+    "apt": "ffmpeg",
+    "dnf": "ffmpeg-free",
+    "pacman": "ffmpeg",
+    "apk": "ffmpeg",
+    "zypper": "ffmpeg"
+   }
+  },
+  {
+   "id": "imagemagick",
+   "label": "ImageMagick",
+   "desc": "Image conversion",
+   "cat": "Tools",
+   "pkgs": {
+    "apt": "imagemagick",
+    "dnf": "ImageMagick",
+    "pacman": "imagemagick",
+    "apk": "imagemagick",
+    "zypper": "ImageMagick"
+   }
+  }
+ ]
+}

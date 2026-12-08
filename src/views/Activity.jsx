@@ -354,7 +354,7 @@ function Changes({ session, active }) {
                   <div className="chg" style={{ cursor: "pointer" }} onClick={() => setOpenPk((v) => !v)}>
                     <i className="sev" />
                     <div>
-                      Software packages: {c.key}
+                      Packages: {c.key}
                       <small>{openPk ? "Click to hide" : "Click to show"}</small>
                     </div>
                     <span className="tag">{c.via.length ? "you" : "routine"}</span>

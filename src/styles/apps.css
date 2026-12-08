@@ -253,3 +253,10 @@
 .cf-custom { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 16px; }
 .cf-custom input { flex: 1; min-width: 140px; font-family: var(--font-mono); font-size: 12.5px; }
 .set-name.mono { font-family: var(--font-mono); font-size: 12.5px; font-weight: 500; }
+
+/* package versions */
+.variant-list { display: flex; flex-direction: column; gap: 6px; margin-top: 16px; }
+.variant-row { display: flex; align-items: center; gap: 8px; padding: 8px 10px; background: var(--surface-2); border: 1px solid var(--hair); border-radius: var(--r-md); }
+.variant-row.na { opacity: .55; }
+.variant-row .grow { display: flex; flex-direction: column; min-width: 0; }
+.variant-row code { font: 11px var(--font-mono); color: var(--text-3); }

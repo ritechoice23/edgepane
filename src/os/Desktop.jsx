@@ -163,7 +163,7 @@ export default function Desktop({ session, onDisconnect, active = true, servers 
     { label: "All Windows", run: toggleMc },
     { label: "Show Desktop", run: showDesktop },
     { label: "Websites", run: () => openApp("websites") },
-    { label: "Software", run: () => openApp("software") },
+    { label: "Packages", run: () => openApp("software") },
     { label: "Server Settings", run: () => openApp("settings") },
     { label: "Services", run: () => openApp("services") },
     { label: "Settings…", run: () => onSettings() },

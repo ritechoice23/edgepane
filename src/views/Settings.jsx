@@ -292,7 +292,7 @@ export default function Settings({ session, openApp }) {
             <h3>Nothing to configure yet</h3>
             <p className="muted">Install Nginx, PHP, a database or Redis and their settings appear here.</p>
             <button className="btn primary" onClick={() => openApp("software")}>
-              Open Software
+              Open Packages
             </button>
           </div>
         )}

@@ -605,97 +605,10 @@ pub async fn service_logs(state: State<'_, AppState>, id: String, unit: String) 
     Ok(plain.stdout)
 }
 
-// --------------------------------------------------------------------- apps
+// ----------------------------------------------------------------- packages
 
-struct App {
-    id: &'static str,
-    label: &'static str,
-    desc: &'static str,
-    cat: &'static str,
-    /// package names for: apt, dnf/yum, pacman, apk, zypper ("" = not packaged there)
-    pkgs: [&'static str; 5],
-}
-
-macro_rules! app {
-    ($id:expr, $label:expr, $desc:expr, $cat:expr, $a:expr, $d:expr, $p:expr, $k:expr, $z:expr) => {
-        App { id: $id, label: $label, desc: $desc, cat: $cat, pkgs: [$a, $d, $p, $k, $z] }
-    };
-}
-
-const CATALOG: &[App] = &[
-    app!("nginx", "Nginx", "Fast web server and reverse proxy", "Web", "nginx", "nginx", "nginx", "nginx", "nginx"),
-    app!("apache", "Apache", "The classic HTTP server", "Web", "apache2", "httpd", "apache", "apache2", "apache2"),
-    app!("caddy", "Caddy", "Web server with automatic HTTPS", "Web", "caddy", "caddy", "caddy", "caddy", "caddy"),
-    app!("haproxy", "HAProxy", "High-performance load balancer", "Web", "haproxy", "haproxy", "haproxy", "haproxy", "haproxy"),
-    app!("certbot", "Certbot", "Free HTTPS certificates from Let's Encrypt", "Web", "certbot", "certbot", "certbot", "certbot", "python3-certbot"),
-    app!("php", "PHP", "PHP-FPM for Laravel, WordPress and more", "Languages", "php-fpm", "php-fpm", "php-fpm", "", "php8-fpm"),
-    app!("composer", "Composer", "Dependency manager for PHP", "Languages", "composer", "composer", "composer", "composer", "php-composer2"),
-    app!("nodejs", "Node.js", "JavaScript runtime", "Languages", "nodejs", "nodejs", "nodejs", "nodejs", "nodejs"),
-    app!("python3", "Python", "Python 3 interpreter", "Languages", "python3", "python3", "python", "python3", "python3"),
-    app!("pip", "pip", "Python package installer", "Languages", "python3-pip", "python3-pip", "python-pip", "py3-pip", "python3-pip"),
-    app!("golang", "Go", "The Go toolchain", "Languages", "golang-go", "golang", "go", "go", "go"),
-    app!("rust", "Rust", "Rust compiler and cargo", "Languages", "rustc", "rust", "rust", "rust", "rust"),
-    app!("java", "OpenJDK", "Java development kit", "Languages", "default-jdk-headless", "java-17-openjdk-headless", "jdk-openjdk", "openjdk17", "java-17-openjdk-headless"),
-    app!("ruby", "Ruby", "Ruby interpreter", "Languages", "ruby", "ruby", "ruby", "ruby", "ruby"),
-    app!("mariadb", "MariaDB", "MySQL-compatible database", "Databases", "mariadb-server", "mariadb-server", "mariadb", "mariadb", "mariadb"),
-    app!("postgresql", "PostgreSQL", "Advanced relational database", "Databases", "postgresql", "postgresql-server", "postgresql", "postgresql", "postgresql-server"),
-    app!("redis", "Redis", "In-memory data store", "Databases", "redis-server", "redis", "redis", "redis", "redis"),
-    app!("sqlite", "SQLite", "Embedded SQL database", "Databases", "sqlite3", "sqlite", "sqlite", "sqlite", "sqlite3"),
-    app!("memcached", "Memcached", "Distributed memory cache", "Databases", "memcached", "memcached", "memcached", "memcached", "memcached"),
-    app!("docker", "Docker", "Container runtime", "DevOps", "docker.io", "moby-engine", "docker", "docker", "docker"),
-    app!("git", "Git", "Version control", "DevOps", "git", "git", "git", "git", "git"),
-    app!("supervisor", "Supervisor", "Keep background processes alive", "DevOps", "supervisor", "supervisor", "supervisor", "supervisor", "supervisor"),
-    app!("ansible", "Ansible", "Automation and provisioning", "DevOps", "ansible", "ansible", "ansible", "ansible", "ansible"),
-    app!("ufw", "UFW", "Simple firewall", "Security", "ufw", "", "ufw", "ufw", ""),
-    app!("fail2ban", "Fail2ban", "Ban brute-force attackers", "Security", "fail2ban", "fail2ban", "fail2ban", "fail2ban", "fail2ban"),
-    app!("curl", "curl", "Transfer data with URLs", "Tools", "curl", "curl", "curl", "curl", "curl"),
-    app!("wget", "wget", "Download files", "Tools", "wget", "wget", "wget", "wget", "wget"),
-    app!("htop", "htop", "Interactive process viewer", "Tools", "htop", "htop", "htop", "htop", "htop"),
-    app!("btop", "btop", "Resource monitor", "Tools", "btop", "btop", "btop", "btop", "btop"),
-    app!("tmux", "tmux", "Terminal multiplexer", "Tools", "tmux", "tmux", "tmux", "tmux", "tmux"),
-    app!("vim", "Vim", "Modal text editor", "Tools", "vim", "vim-enhanced", "vim", "vim", "vim"),
-    app!("neovim", "Neovim", "Hyperextensible Vim", "Tools", "neovim", "neovim", "neovim", "neovim", "neovim"),
-    app!("jq", "jq", "Command-line JSON processor", "Tools", "jq", "jq", "jq", "jq", "jq"),
-    app!("rsync", "rsync", "Fast incremental file transfer", "Tools", "rsync", "rsync", "rsync", "rsync", "rsync"),
-    app!("ncdu", "ncdu", "Disk usage analyzer", "Tools", "ncdu", "ncdu", "ncdu", "ncdu", "ncdu"),
-    app!("unzip", "unzip", "Extract zip archives", "Tools", "unzip", "unzip", "unzip", "unzip", "unzip"),
-    app!("php-mysql", "PHP MySQL", "MySQL/MariaDB driver for PHP", "PHP", "php-mysql", "php-mysqlnd", "", "", ""),
-    app!("php-curl", "PHP cURL", "HTTP requests from PHP", "PHP", "php-curl", "php-common", "", "", ""),
-    app!("php-gd", "PHP GD", "Image processing for PHP", "PHP", "php-gd", "php-gd", "php-gd", "", ""),
-    app!("php-mbstring", "PHP mbstring", "Multibyte string support", "PHP", "php-mbstring", "php-mbstring", "", "", ""),
-    app!("php-xml", "PHP XML", "XML, DOM and SimpleXML", "PHP", "php-xml", "php-xml", "", "", ""),
-    app!("php-zip", "PHP Zip", "Zip archive support", "PHP", "php-zip", "php-pecl-zip", "", "", ""),
-    app!("php-intl", "PHP Intl", "Internationalisation functions", "PHP", "php-intl", "php-intl", "php-intl", "", ""),
-    app!("php-bcmath", "PHP BCMath", "Arbitrary precision math", "PHP", "php-bcmath", "php-bcmath", "", "", ""),
-    app!("php-redis", "PHP Redis", "Redis client for PHP", "PHP", "php-redis", "php-pecl-redis5", "php-redis", "", ""),
-    app!("php-pgsql", "PHP PostgreSQL", "PostgreSQL driver for PHP", "PHP", "php-pgsql", "php-pgsql", "php-pgsql", "", ""),
-    app!("mariadb-client", "MariaDB client", "mysql command-line client", "Databases", "mariadb-client", "mariadb", "mariadb-clients", "mariadb-client", "mariadb-client"),
-    app!("postgresql-client", "PostgreSQL client", "psql command-line client", "Databases", "postgresql-client", "postgresql", "", "postgresql-client", "postgresql"),
-    app!("certbot-nginx", "Certbot for Nginx", "One-command HTTPS for Nginx sites", "Web", "python3-certbot-nginx", "python3-certbot-nginx", "certbot-nginx", "certbot-nginx", "python3-certbot-nginx"),
-    app!("certbot-apache", "Certbot for Apache", "One-command HTTPS for Apache sites", "Web", "python3-certbot-apache", "python3-certbot-apache", "certbot-apache", "certbot-apache", "python3-certbot-apache"),
-    app!("npm", "npm", "Node package manager", "Languages", "npm", "npm", "npm", "npm", ""),
-    app!("cron", "Cron", "Run scheduled jobs", "DevOps", "cron", "cronie", "cronie", "dcron", "cron"),
-    app!("logrotate", "logrotate", "Rotate and compress logs", "DevOps", "logrotate", "logrotate", "logrotate", "logrotate", "logrotate"),
-    app!("wireguard", "WireGuard", "Fast, modern VPN", "Security", "wireguard", "wireguard-tools", "wireguard-tools", "wireguard-tools", "wireguard-tools"),
-    app!("unattended", "Automatic updates", "Install security updates automatically", "Security", "unattended-upgrades", "dnf-automatic", "", "", ""),
-    app!("clamav", "ClamAV", "Antivirus scanner", "Security", "clamav", "clamav", "clamav", "clamav", "clamav"),
-    app!("lynis", "Lynis", "Security audit tool", "Security", "lynis", "lynis", "lynis", "lynis", "lynis"),
-    app!("nano", "nano", "Friendly terminal editor", "Tools", "nano", "nano", "nano", "nano", "nano"),
-    app!("mc", "Midnight Commander", "Two-pane file manager", "Tools", "mc", "mc", "mc", "mc", "mc"),
-    app!("tree", "tree", "Show folders as a tree", "Tools", "tree", "tree", "tree", "tree", "tree"),
-    app!("zip", "zip", "Create zip archives", "Tools", "zip", "zip", "zip", "zip", "zip"),
-    app!("lsof", "lsof", "See which process has a file or port open", "Tools", "lsof", "lsof", "lsof", "lsof", "lsof"),
-    app!("strace", "strace", "Trace system calls", "Tools", "strace", "strace", "strace", "strace", "strace"),
-    app!("iotop", "iotop", "Disk activity per process", "Tools", "iotop", "iotop", "iotop", "iotop", "iotop"),
-    app!("glances", "Glances", "All-in-one system monitor", "Tools", "glances", "glances", "glances", "glances", "glances"),
-    app!("nmap", "Nmap", "Network scanner", "Tools", "nmap", "nmap", "nmap", "nmap", "nmap"),
-    app!("net-tools", "net-tools", "ifconfig, netstat and friends", "Tools", "net-tools", "net-tools", "net-tools", "net-tools", "net-tools"),
-    app!("dnsutils", "DNS tools", "dig and nslookup", "Tools", "dnsutils", "bind-utils", "bind", "bind-tools", "bind-utils"),
-    app!("zsh", "Zsh", "A powerful shell", "Tools", "zsh", "zsh", "zsh", "zsh", "zsh"),
-    app!("screen", "GNU Screen", "Terminal multiplexer", "Tools", "screen", "screen", "screen", "screen", "screen"),
-    app!("ffmpeg", "FFmpeg", "Convert audio and video", "Tools", "ffmpeg", "ffmpeg-free", "ffmpeg", "ffmpeg", "ffmpeg"),
-    app!("imagemagick", "ImageMagick", "Image conversion", "Tools", "imagemagick", "ImageMagick", "imagemagick", "imagemagick", "ImageMagick"),
-];
+// The package list lives in catalog.json (embedded below; a copy in the data folder overrides it).
+const BUILTIN_CATALOG: &str = include_str!("../catalog.json");
 
 fn pm_index(pm: &str) -> Option<usize> {
     match pm {
@@ -708,6 +621,83 @@ fn pm_index(pm: &str) -> Option<usize> {
     }
 }
 
+#[derive(Deserialize, Default, Clone)]
+#[serde(default)]
+struct Pkgs {
+    apt: String,
+    dnf: String,
+    pacman: String,
+    apk: String,
+    zypper: String,
+}
+
+impl Pkgs {
+    fn get(&self, idx: usize) -> &str {
+        [&self.apt, &self.dnf, &self.pacman, &self.apk, &self.zypper][idx]
+    }
+}
+
+#[derive(Deserialize, Clone)]
+struct VariantDef {
+    label: String,
+    #[serde(default)]
+    pkgs: Pkgs,
+}
+
+#[derive(Deserialize, Clone)]
+struct AppDef {
+    id: String,
+    label: String,
+    #[serde(default)]
+    desc: String,
+    #[serde(default)]
+    cat: String,
+    /// Id of the app this is an add-on of (PHP extensions); shown inside that app, not as its own card.
+    #[serde(default)]
+    parent: String,
+    #[serde(default)]
+    pkgs: Pkgs,
+    /// Installable versions of the same software (PHP 8.1, 8.2, ...), each with its own package.
+    #[serde(default)]
+    variants: Vec<VariantDef>,
+}
+
+#[derive(Deserialize)]
+struct CatalogFile {
+    #[serde(default)]
+    revision: String,
+    apps: Vec<AppDef>,
+}
+
+/// Package names end up in shell scripts, so a catalog is only accepted when every name is a plain
+/// package name. Anything else (a typo, or something hostile in a hand-edited file) rejects the file.
+fn catalog_valid(f: &CatalogFile) -> bool {
+    let ok = |p: &Pkgs| [&p.apt, &p.dnf, &p.pacman, &p.apk, &p.zypper].iter().all(|n| n.is_empty() || safe_name(n));
+    !f.apps.is_empty() && f.apps.iter().all(|a| !a.id.is_empty() && ok(&a.pkgs) && a.variants.iter().all(|v| ok(&v.pkgs)))
+}
+
+/// The package list: `catalog.json` in the data folder when it is present and valid, else the built-in one.
+fn load_catalog(root: &std::path::Path) -> (CatalogFile, &'static str) {
+    if let Ok(text) = std::fs::read_to_string(root.join("catalog.json")) {
+        if let Ok(f) = serde_json::from_str::<CatalogFile>(&text) {
+            if catalog_valid(&f) {
+                return (f, "custom");
+            }
+        }
+    }
+    (serde_json::from_str(BUILTIN_CATALOG).expect("built-in catalog.json is valid"), "built-in")
+}
+
+#[derive(Serialize)]
+pub struct VariantInfo {
+    label: String,
+    package: String,
+    installed: bool,
+    version: Option<String>,
+    /// offered by the configured repositories
+    available: bool,
+}
+
 #[derive(Serialize)]
 pub struct AppInfo {
     id: String,
@@ -715,12 +705,19 @@ pub struct AppInfo {
     desc: String,
     package: String,
     cat: String,
+    parent: String,
     installed: bool,
+    /// Version of the installed package, when installed.
+    version: Option<String>,
+    variants: Vec<VariantInfo>,
 }
 
 #[derive(Serialize)]
 pub struct Catalog {
     pm: String,
+    /// "built-in", or "custom" when a catalog.json in the data folder is in use
+    source: String,
+    revision: String,
     apps: Vec<AppInfo>,
 }
 
@@ -735,38 +732,117 @@ pub async fn apps_catalog(state: State<'_, AppState>, id: String) -> Res<Catalog
         .await?
         .trim()
         .to_string();
-    let idx = pm_index(&pm)
-        .ok_or("No supported package manager found (apt, dnf, yum, pacman, apk, zypper)")?;
-    let test = match idx {
-        0 => "dpkg-query -W -f='${Status}' \"$p\" 2>/dev/null | grep -q 'install ok installed'",
-        1 | 4 => "rpm -q \"$p\" >/dev/null 2>&1",
-        2 => "pacman -Qq \"$p\" >/dev/null 2>&1",
-        _ => "apk info -e \"$p\" >/dev/null 2>&1",
+    let idx = pm_index(&pm).ok_or("No supported package manager found (apt, dnf, yum, pacman, apk, zypper)")?;
+    let (file, source) = load_catalog(&state.store.root());
+
+    // Per package manager: is it installed, what version, and is it offered by the repositories.
+    let (test, ver, avail) = match idx {
+        0 => (
+            "dpkg-query -W -f='${Status}' \"$p\" 2>/dev/null | grep -q 'install ok installed'",
+            "dpkg-query -W -f='${Version}' \"$p\" 2>/dev/null",
+            "apt-cache show \"$p\" >/dev/null 2>&1",
+        ),
+        1 => (
+            "rpm -q \"$p\" >/dev/null 2>&1",
+            "rpm -q --qf '%{VERSION}-%{RELEASE}' \"$p\" 2>/dev/null",
+            "dnf -q list --available \"$p\" >/dev/null 2>&1 || dnf -q list --installed \"$p\" >/dev/null 2>&1",
+        ),
+        2 => (
+            "pacman -Qq \"$p\" >/dev/null 2>&1",
+            "pacman -Q \"$p\" 2>/dev/null | cut -d' ' -f2",
+            "pacman -Si \"$p\" >/dev/null 2>&1",
+        ),
+        3 => (
+            "apk info -e \"$p\" >/dev/null 2>&1",
+            "apk list -I \"$p\" 2>/dev/null | head -1 | cut -d' ' -f1 | sed \"s/^$p-//\"",
+            "apk search -e \"$p\" 2>/dev/null | grep -q .",
+        ),
+        _ => (
+            "rpm -q \"$p\" >/dev/null 2>&1",
+            "rpm -q --qf '%{VERSION}-%{RELEASE}' \"$p\" 2>/dev/null",
+            "true",
+        ),
     };
-    let names: Vec<&str> = CATALOG.iter().map(|a| a.pkgs[idx]).filter(|p| !p.is_empty()).collect();
-    let script = format!("for p in {}; do {} && echo \"$p\"; done", names.join(" "), test);
-    let installed: Vec<String> = c
-        .run_ok(&script, false)
-        .await
-        .unwrap_or_default()
-        .lines()
-        .map(str::to_string)
-        .collect();
-    Ok(Catalog {
-        pm,
-        apps: CATALOG
-            .iter()
-            .filter(|a| !a.pkgs[idx].is_empty())
-            .map(|a| AppInfo {
-                cat: a.cat.into(),
-                id: a.id.into(),
-                label: a.label.into(),
-                desc: a.desc.into(),
-                package: a.pkgs[idx].into(),
-                installed: installed.iter().any(|i| i == a.pkgs[idx]),
+    let mut names: Vec<&str> = Vec::new();
+    let mut variant_names: Vec<&str> = Vec::new();
+    for a in &file.apps {
+        if !a.pkgs.get(idx).is_empty() {
+            names.push(a.pkgs.get(idx));
+        }
+        for v in &a.variants {
+            if !v.pkgs.get(idx).is_empty() {
+                names.push(v.pkgs.get(idx));
+                variant_names.push(v.pkgs.get(idx));
+            }
+        }
+    }
+    names.sort_unstable();
+    names.dedup();
+    variant_names.sort_unstable();
+    variant_names.dedup();
+    // The trailing `true`s matter: a for loop exits with its last command's status, so without them a
+    // final package that is not installed makes the whole check "fail" and nothing shows as installed.
+    let mut script = format!("for p in {}; do if {}; then echo \"I|$p|$({})\"; fi; done; true", names.join(" "), test, ver);
+    if !variant_names.is_empty() {
+        script += &format!("\nfor p in {}; do if {}; then echo \"A|$p\"; fi; done; true", variant_names.join(" "), avail);
+    }
+    let out = c.run_ok(&script, false).await.unwrap_or_default();
+    let mut installed: std::collections::HashMap<&str, &str> = Default::default();
+    let mut available: std::collections::HashSet<&str> = Default::default();
+    for l in out.lines() {
+        let mut it = l.splitn(3, '|');
+        match (it.next(), it.next(), it.next()) {
+            (Some("I"), Some(p), v) => {
+                installed.insert(p, v.unwrap_or("").trim());
+            }
+            (Some("A"), Some(p), _) => {
+                available.insert(p);
+            }
+            _ => {}
+        }
+    }
+    let ver_of = |p: &str| installed.get(p).filter(|v| !v.is_empty()).map(|v| v.to_string());
+
+    let apps = file
+        .apps
+        .iter()
+        .filter_map(|a| {
+            let variants: Vec<VariantInfo> = a
+                .variants
+                .iter()
+                .filter(|v| !v.pkgs.get(idx).is_empty())
+                .map(|v| {
+                    let p = v.pkgs.get(idx);
+                    VariantInfo {
+                        label: v.label.clone(),
+                        package: p.into(),
+                        installed: installed.contains_key(p),
+                        version: ver_of(p),
+                        available: installed.contains_key(p) || available.contains(p),
+                    }
+                })
+                .collect();
+            let default = a.pkgs.get(idx);
+            // Listed when this package manager has a package for it, or for one of its versions.
+            if default.is_empty() && variants.is_empty() {
+                return None;
+            }
+            let installed_any = installed.contains_key(default) || variants.iter().any(|v| v.installed);
+            let version = ver_of(default).or_else(|| variants.iter().find(|v| v.installed).and_then(|v| v.version.clone()));
+            Some(AppInfo {
+                id: a.id.clone(),
+                label: a.label.clone(),
+                desc: a.desc.clone(),
+                cat: a.cat.clone(),
+                parent: a.parent.clone(),
+                package: default.into(),
+                installed: installed_any,
+                version,
+                variants,
             })
-            .collect(),
-    })
+        })
+        .collect();
+    Ok(Catalog { pm, source: source.into(), revision: file.revision, apps })
 }
 
 #[tauri::command]
@@ -940,4 +1016,25 @@ pub fn profile_delete(state: State<'_, AppState>, id: String) -> Res<()> {
     write_profiles(&state, &list)?;
     let _ = state.vault.remove(&id);
     Ok(())
+}
+
+#[cfg(test)]
+mod catalog_tests {
+    use super::*;
+
+    #[test]
+    fn builtin_catalog_is_valid_and_has_variants() {
+        let f: CatalogFile = serde_json::from_str(BUILTIN_CATALOG).unwrap();
+        assert!(catalog_valid(&f));
+        let php = f.apps.iter().find(|a| a.id == "php").unwrap();
+        assert!(php.variants.iter().any(|v| v.pkgs.get(0) == "php8.3-fpm"));
+    }
+
+    #[test]
+    fn catalog_with_unsafe_package_name_is_rejected() {
+        let f: CatalogFile = serde_json::from_str(r#"{"apps":[{"id":"x","label":"X","pkgs":{"apt":"git; rm -rf /"}}]}"#).unwrap();
+        assert!(!catalog_valid(&f));
+        let g: CatalogFile = serde_json::from_str(r#"{"apps":[{"id":"x","label":"X","variants":[{"label":"v","pkgs":{"dnf":"$(id)"}}]}]}"#).unwrap();
+        assert!(!catalog_valid(&g));
+    }
 }

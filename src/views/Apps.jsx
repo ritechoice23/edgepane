@@ -5,7 +5,7 @@ import Modal from "../components/Modal.jsx";
 import { BrandIcon, UiIcon } from "../components/Icons.jsx";
 import { JobPanel, useJob } from "../components/Job.jsx";
 
-const CATS = ["All", "Web", "PHP", "Languages", "Databases", "DevOps", "Security", "Tools"];
+const CATS = ["All", "Web", "Languages", "Databases", "DevOps", "Security", "Tools"];
 
 export default function Apps({ session, openApp }) {
   const toast = useToast();
@@ -14,8 +14,8 @@ export default function Apps({ session, openApp }) {
   const [error, setError] = useState("");
   const [q, setQ] = useState("");
   const [tag, setTag] = useState("All");
-  const [sel, setSel] = useState(null); // app shown in the detail sheet
-  const [confirm, setConfirm] = useState(null); // app pending removal
+  const [selId, setSelId] = useState(null); // app shown in the detail sheet
+  const [confirm, setConfirm] = useState(null); // { label, package } pending removal
 
   const load = useCallback(async () => {
     try {
@@ -37,18 +37,27 @@ export default function Apps({ session, openApp }) {
 
   const install = (title, packages) => start(title, (jid) => api.appInstall(id, jid, cat.pm, packages), { pkgs: packages });
   const remove = (a) => start(`Removing ${a.label}`, (jid) => api.appRemove(id, jid, cat.pm, [a.package]), { pkgs: [a.package] });
+  // Derived from the catalog so the sheet refreshes itself after an install or removal finishes.
+  const sel = useMemo(() => (cat?.apps || []).find((a) => a.id === selId) || null, [cat, selId]);
+  const extensions = useMemo(() => (sel ? (cat?.apps || []).filter((a) => a.parent === sel.id) : []), [cat, sel]);
+  const setSel = (a) => setSelId(a ? a.id : null);
 
   const apps = useMemo(() => {
     const t = q.trim().toLowerCase();
-    return (cat?.apps || []).filter((a) => {
-      if (tag === "Installed") return a.installed && (!t || (a.label + a.package).toLowerCase().includes(t));
-      return (tag === "All" || a.cat === tag) && (!t || (a.label + a.desc + a.package).toLowerCase().includes(t));
+    const all = cat?.apps || [];
+    const text = (a) => (a.label + a.desc + a.package).toLowerCase();
+    // Add-ons (PHP extensions) live inside their parent's sheet; a search that hits one surfaces the parent.
+    const hit = (a) => !t || text(a).includes(t) || all.some((x) => x.parent === a.id && text(x).includes(t));
+    return all.filter((a) => {
+      if (a.parent) return false;
+      if (tag === "Installed") return (a.installed || all.some((x) => x.parent === a.id && x.installed)) && hit(a);
+      return (tag === "All" || a.cat === tag) && hit(a);
     });
   }, [cat, q, tag]);
 
   const custom = q.trim().split(/\s+/).filter(Boolean);
-  const busy = (a) => running && job.meta?.pkgs?.includes(a.package);
-  const counts = useMemo(() => ({ installed: (cat?.apps || []).filter((a) => a.installed).length, total: cat?.apps?.length || 0 }), [cat]);
+  const busy = (a) => running && (job.meta?.pkgs?.includes(a.package) || a.variants?.some((v) => job.meta?.pkgs?.includes(v.package)));
+  const counts = useMemo(() => ({ installed: (cat?.apps || []).filter((a) => !a.parent && a.installed).length, total: (cat?.apps || []).filter((a) => !a.parent).length }), [cat]);
 
   const action = (a, big) =>
     a.installed ? (
@@ -58,27 +67,31 @@ export default function Apps({ session, openApp }) {
         <i className="spin" /> Installing
       </span>
     ) : (
-      <button className={`btn primary sm get ${big ? "big" : ""}`} disabled={running} onClick={(e) => (e.stopPropagation(), install(`Installing ${a.label}`, [a.package]))}>
-        Get
+      <button
+        className={`btn primary sm get ${big ? "big" : ""}`}
+        disabled={running}
+        onClick={(e) => (e.stopPropagation(), a.variants.length ? setSel(a) : install(`Installing ${a.label}`, [a.package]))}
+      >
+        {a.variants.length ? "Choose" : "Get"}
       </button>
     );
 
-  // What each installed app unlocks elsewhere in the desktop.
+  // What each installed package unlocks elsewhere in the desktop.
   const opens = (a) =>
-    ({ nginx: "websites", apache: "websites", caddy: "websites", php: "settings", mariadb: "settings", postgresql: "settings", redis: "settings" })[a.id];
+    ({ nginx: "websites", apache: "websites", caddy: "websites", php: "settings", mariadb: "settings", mysql: "settings", postgresql: "settings", redis: "settings" })[a.id];
 
   return (
     <div className="page store">
       <div className="store-head">
         <div>
-          <h2>Software</h2>
+          <h2>Packages</h2>
           <span className="muted small">
-            {cat ? `${counts.installed} of ${counts.total} installed · ${cat.pm} · runs as root` : "Detecting package manager…"}
+            {cat ? `${counts.installed} of ${counts.total} installed · ${cat.pm} · ${cat.source === "custom" ? "custom list" : "built-in list"} · runs as root` : "Detecting package manager…"}
           </span>
         </div>
         <div className="search-wrap">
           <UiIcon name="search" size={14} />
-          <input className="search" placeholder="Search apps, or type a package name" value={q} onChange={(e) => setQ(e.target.value)} />
+          <input className="search" placeholder="Search packages, or type a package name" value={q} onChange={(e) => setQ(e.target.value)} />
         </div>
       </div>
 
@@ -99,7 +112,11 @@ export default function Apps({ session, openApp }) {
             <div className="store-info">
               <div className="store-name">{a.label}</div>
               <div className="store-desc">{a.desc}</div>
-              <div className="store-pkg">{a.package}</div>
+              <div className="store-pkg">
+                {a.variants.some((v) => v.installed)
+                  ? `Installed: ${a.variants.filter((v) => v.installed).map((v) => v.label).join(", ")}`
+                  : `${a.package || a.variants[0]?.package}${a.version ? ` · ${a.version}` : ""}`}
+              </div>
             </div>
             {action(a)}
           </div>
@@ -109,7 +126,7 @@ export default function Apps({ session, openApp }) {
       {cat && q.trim() && apps.length === 0 && (
         <div className="store-custom">
           <div>
-            No catalog match. Install <code>{custom.join(" ")}</code> directly from the {cat.pm} repositories?
+            No match in the package list. Install <code>{custom.join(" ")}</code> directly from the {cat.pm} repositories?
           </div>
           <button className="btn primary" disabled={running} onClick={() => install(`Installing ${custom.join(", ")}`, custom)}>
             Install package{custom.length > 1 ? "s" : ""}
@@ -125,8 +142,8 @@ export default function Apps({ session, openApp }) {
           onClose={() => setSel(null)}
           footer={
             <>
-              {sel.installed && (
-                <button className="btn danger" disabled={running} onClick={() => (setConfirm(sel), setSel(null))}>
+              {sel.installed && !sel.variants.length && (
+                <button className="btn danger" disabled={running} onClick={() => (setConfirm({ label: sel.label, package: sel.package }), setSel(null))}>
                   Remove
                 </button>
               )}
@@ -139,7 +156,7 @@ export default function Apps({ session, openApp }) {
               <button className="btn" onClick={() => setSel(null)}>
                 Close
               </button>
-              {!sel.installed && (
+              {!sel.installed && !sel.variants.length && (
                 <button className="btn primary" disabled={running} onClick={() => (install(`Installing ${sel.label}`, [sel.package]), setSel(null))}>
                   Get
                 </button>
@@ -156,9 +173,84 @@ export default function Apps({ session, openApp }) {
                 <span className="pill">{sel.cat}</span>
                 <span className={`pill ${sel.installed ? "ok" : ""}`}>{sel.installed ? "Installed" : "Not installed"}</span>
                 <code>{sel.package}</code>
+                {sel.version && <span className="pill">Version {sel.version}</span>}
               </div>
             </div>
           </div>
+          {extensions.length > 0 && (
+            <div className="variant-list">
+              <div className="muted small">Extensions</div>
+              {extensions.map((x) => (
+                <div key={x.id} className="variant-row">
+                  <div className="grow">
+                    <b>{x.label}</b>
+                    <span className="muted small">{x.desc}</span>
+                    <code>
+                      {x.package}
+                      {x.version ? ` · ${x.version}` : ""}
+                    </code>
+                  </div>
+                  {x.installed ? (
+                    <>
+                      <span className="pill ok">Installed</span>
+                      <button className="btn sm danger" disabled={running} onClick={() => (setConfirm({ label: x.label, package: x.package }), setSel(null))}>
+                        Remove
+                      </button>
+                    </>
+                  ) : (
+                    <button className="btn primary sm" disabled={running} onClick={() => (install(`Installing ${x.label}`, [x.package]), setSel(null))}>
+                      Install
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+          {sel.variants.length > 0 && (
+            <div className="variant-list">
+              <div className="muted small">Versions — you can have several installed side by side.</div>
+              {sel.package && !sel.variants.some((v) => v.package === sel.package) && (
+                <div className="variant-row">
+                  <div className="grow">
+                    <b>Latest available</b>
+                    <code>{sel.package}</code>
+                  </div>
+                  {sel.installed && sel.version && !sel.variants.some((v) => v.installed) ? (
+                    <span className="pill ok">Installed · {sel.version}</span>
+                  ) : (
+                    <button className="btn sm" disabled={running} onClick={() => (install(`Installing ${sel.label}`, [sel.package]), setSel(null))}>
+                      Install
+                    </button>
+                  )}
+                </div>
+              )}
+              {sel.variants.map((v) => (
+                <div key={v.package} className={`variant-row ${v.available ? "" : "na"}`}>
+                  <div className="grow">
+                    <b>{v.label}</b>
+                    <code>
+                      {v.package}
+                      {v.version ? ` · ${v.version}` : ""}
+                    </code>
+                  </div>
+                  {v.installed ? (
+                    <>
+                      <span className="pill ok">Installed</span>
+                      <button className="btn sm danger" disabled={running} onClick={() => (setConfirm({ label: v.label, package: v.package }), setSel(null))}>
+                        Remove
+                      </button>
+                    </>
+                  ) : v.available ? (
+                    <button className="btn primary sm" disabled={running} onClick={() => (install(`Installing ${v.label}`, [v.package]), setSel(null))}>
+                      Install
+                    </button>
+                  ) : (
+                    <span className="muted small">Not in this server's repositories</span>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
         </Modal>
       )}
 

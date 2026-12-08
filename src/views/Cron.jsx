@@ -192,7 +192,7 @@ export default function Cron({ session }) {
                 {info.serviceEnabled === "enabled" ? " and starts on boot" : ""}
               </>
             ) : info ? (
-              "Cron is not installed. Install it from Software."
+              "Cron is not installed. Install it from Packages."
             ) : (
               "Checking cron…"
             )}

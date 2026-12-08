@@ -374,7 +374,7 @@ pub async fn site_create(app: AppHandle, state: State<'_, AppState>, id: String,
     }
     if site.kind == "php" {
         s += "SOCK=$(ls /run/php/php*-fpm.sock 2>/dev/null | sort -V | tail -1); [ -z \"$SOCK\" ] && SOCK=/run/php-fpm/www.sock\n";
-        s += "[ -S \"$SOCK\" ] || { echo 'PHP-FPM socket not found. Install PHP (Software) first.'; exit 1; }\n";
+        s += "[ -S \"$SOCK\" ] || { echo 'PHP-FPM socket not found. Install PHP (Packages) first.'; exit 1; }\n";
     }
     let nginx = site.server == "nginx";
     let locate = if nginx {

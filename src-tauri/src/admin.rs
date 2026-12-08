@@ -61,7 +61,7 @@ pub async fn cron_read(state: State<'_, AppState>, id: String, scope: String) ->
     } else if o.stdout.contains("no crontab") {
         Ok(String::new())
     } else if o.stdout.contains("not found") {
-        Err("cron is not installed on this server. Install it from Software.".into())
+        Err("cron is not installed on this server. Install it from Packages.".into())
     } else {
         Err(fail_text(&o))
     }

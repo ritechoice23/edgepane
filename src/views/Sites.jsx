@@ -89,7 +89,7 @@ function NewSite({ info, onClose, onCreate }) {
 
       {mode === "git" && !hasGit && (
         <div className="error-box">
-          Git is not installed on this server. Install it from Software, then come back.
+          Git is not installed on this server. Install it from Packages, then come back.
         </div>
       )}
 
@@ -252,7 +252,7 @@ export default function Sites({ session, openApp, elevated }) {
           <h3>No web server yet</h3>
           <p className="muted">Install Nginx or Apache and your websites will show up here automatically.</p>
           <button className="btn primary" onClick={() => openApp("software")}>
-            Open Software
+            Open Packages
           </button>
         </div>
       )}
