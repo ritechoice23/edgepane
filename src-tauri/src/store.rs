@@ -25,7 +25,6 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State};
 
 use crate::commands::{conn, AppState, Res};
-use crate::ssh::sq;
 
 const MARKER: &str = ".edge-desktop";
 const SUBDIRS: [&str; 5] = ["audit", "snapshots", "history", "state", "exports"];

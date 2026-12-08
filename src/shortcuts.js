@@ -14,6 +14,11 @@ const APP_KEYS = [
   ["users", "Users & Groups", "Ctrl+Alt+P"],
   ["software", "Software", "Ctrl+Alt+S"],
   ["monitor", "System Monitor", "Ctrl+Alt+M"],
+  ["overview", "Overview", "Ctrl+Alt+O"],
+  ["activity", "Activity", "Ctrl+Alt+A"],
+  ["logs", "Logs", "Ctrl+Alt+G"],
+  ["security", "Security", "Ctrl+Alt+E"],
+  ["preferences", "Preferences", "Ctrl+Alt+I"],
   ["shortcuts", "Keyboard Shortcuts", "Ctrl+Slash"],
 ];
 

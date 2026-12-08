@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod admin;
+mod agent;
 mod commands;
 mod manage;
 mod observe;
@@ -19,6 +20,7 @@ fn main() {
             let state = commands::AppState::new(dir, home);
             let store = state.store.clone();
             app.manage(state);
+            agent::init(app.handle());
             // Trim old audit / history files off the startup path.
             std::thread::spawn(move || store.prune());
             Ok(())
@@ -109,6 +111,11 @@ fn main() {
             observe::baseline_set,
             observe::fp_info,
             observe::login_review,
+            agent::agent_get,
+            agent::agent_set,
+            agent::agent_rotate_token,
+            agent::agent_pending,
+            agent::agent_decide,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Edge Desktop");

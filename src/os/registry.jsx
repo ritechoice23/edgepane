@@ -1,16 +1,22 @@
-import Files from "../views/Files.jsx";
-import Terminal from "../views/Terminal.jsx";
-import Services from "../views/Services.jsx";
-import Apps from "../views/Apps.jsx";
-import Monitor from "../views/Monitor.jsx";
-import Editor from "../views/Editor.jsx";
-import Sites from "../views/Sites.jsx";
-import Settings from "../views/Settings.jsx";
-import Cron from "../views/Cron.jsx";
-import Updates from "../views/Updates.jsx";
-import Shortcuts from "../views/Shortcuts.jsx";
-import Firewall from "../views/Firewall.jsx";
-import Users from "../views/Users.jsx";
+import { lazy } from "react";
+const Files = lazy(() => import("../views/Files.jsx"));
+const Terminal = lazy(() => import("../views/Terminal.jsx"));
+const Services = lazy(() => import("../views/Services.jsx"));
+const Apps = lazy(() => import("../views/Apps.jsx"));
+const Monitor = lazy(() => import("../views/Monitor.jsx"));
+const Editor = lazy(() => import("../views/Editor.jsx"));
+const Sites = lazy(() => import("../views/Sites.jsx"));
+const Settings = lazy(() => import("../views/Settings.jsx"));
+const Cron = lazy(() => import("../views/Cron.jsx"));
+const Updates = lazy(() => import("../views/Updates.jsx"));
+const Shortcuts = lazy(() => import("../views/Shortcuts.jsx"));
+const Firewall = lazy(() => import("../views/Firewall.jsx"));
+const Users = lazy(() => import("../views/Users.jsx"));
+const Overview = lazy(() => import("../views/Overview.jsx"));
+const Activity = lazy(() => import("../views/Activity.jsx"));
+const Logs = lazy(() => import("../views/Logs.jsx"));
+const Security = lazy(() => import("../views/Security.jsx"));
+const Preferences = lazy(() => import("../views/Preferences.jsx"));
 import { UiIcon } from "../components/Icons.jsx";
 
 // Every app the "OS" can launch. `single` apps reuse their one window.
@@ -26,11 +32,16 @@ export const APPS = {
   users: { title: "Users & Groups", icon: "users", color: ["#22d3ee", "#0e7490"], w: 1000, h: 660, Component: Users, desktop: true, single: true },
   software: { title: "Software", icon: "software", color: ["#34d399", "#10a36f"], w: 920, h: 600, Component: Apps, desktop: true, single: true },
   monitor: { title: "System Monitor", icon: "monitor", color: ["#fbbf24", "#e07b10"], w: 1000, h: 640, Component: Monitor, desktop: true, single: true },
+  overview: { title: "Overview", icon: "overview", color: ["#38bdf8", "#0369a1"], w: 1040, h: 680, Component: Overview, desktop: true, single: true },
+  activity: { title: "Activity", icon: "history", color: ["#c084fc", "#7e22ce"], w: 980, h: 640, Component: Activity, desktop: true, single: true },
+  logs: { title: "Logs", icon: "logs", color: ["#f59e0b", "#b45309"], w: 960, h: 600, Component: Logs, desktop: true, single: true },
+  security: { title: "Security", icon: "shield", color: ["#f472b6", "#be185d"], w: 900, h: 620, Component: Security, desktop: true, single: true },
+  preferences: { title: "Preferences", icon: "config", color: ["#94a3b8", "#334155"], w: 640, h: 640, Component: Preferences, desktop: true, single: true },
   shortcuts: { title: "Keyboard Shortcuts", icon: "keyboard", color: ["#818cf8", "#4f46e5"], w: 640, h: 600, Component: Shortcuts, desktop: true, single: true },
   editor: { title: "Text Editor", icon: "editor", color: ["#f472b6", "#d02f87"], w: 760, h: 520, Component: Editor },
 };
 
-export const PINNED = ["files", "terminal", "websites", "services", "firewall", "users", "software", "updates", "cron", "monitor", "settings"];
+export const PINNED = ["files", "terminal", "overview", "websites", "services", "firewall", "users", "software", "updates", "cron", "monitor", "activity", "logs", "security", "settings", "preferences"];
 
 export function AppIcon({ app, size = 52, glyph }) {
   const a = APPS[app];

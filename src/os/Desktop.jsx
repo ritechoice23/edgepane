@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, Suspense } from "react";
 import { APPS, AppIcon } from "./registry.jsx";
 import Window from "./Window.jsx";
 import TopBar from "./TopBar.jsx";
@@ -224,6 +224,7 @@ export default function Desktop({ session, onDisconnect, active = true, servers 
               onMaximize={() => toggleMax(w.id)}
             >
               <ErrorBoundary>
+              <Suspense fallback={<div className="center muted">Loading…</div>}>
               <Component
                 {...w.props}
                 winId={w.id}
@@ -235,6 +236,7 @@ export default function Desktop({ session, onDisconnect, active = true, servers 
                 setTitle={(t) => patch(w.id, { title: t })}
                 guard={(fn) => (guards.current[w.id] = fn)}
               />
+              </Suspense>
               </ErrorBoundary>
             </Window>
           );

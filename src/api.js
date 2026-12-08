@@ -74,7 +74,51 @@ const raw = {
   profilesList: () => invoke("profiles_list"),
   profileSave: (profile) => invoke("profile_save", { profile }),
   profileDelete: (id) => invoke("profile_delete", { id }),
+
+  // data folder, preferences, audit log, versions
+  dataDirGet: () => invoke("data_dir_get"),
+  dataDirSet: (path, moveExisting) => invoke("data_dir_set", { path, moveExisting }),
+  prefsGet: () => invoke("prefs_get"),
+  prefsSet: (prefs) => invoke("prefs_set", { prefs }),
+  auditQuery: (query) => invoke("audit_query", { query }),
+  auditExport: (query, format) => invoke("audit_export", { query, format }),
+  snapList: (server, path) => invoke("snap_list", { server, path }),
+  snapRead: (server, snap) => invoke("snap_read", { server, snap }),
+  snapRestore: (id, snap) => invoke("snap_restore", { id, snap }),
+
+  // observability
+  alertsActive: () => invoke("alerts_active"),
+  overview: (id) => invoke("overview", { id }),
+  historyQuery: (server, secs, points) => invoke("history_query", { server, secs, points }),
+  logsQuery: (id, query) => invoke("logs_query", { id, query }),
+  changes: (id, since, baseline) => invoke("changes", { id, since, baseline }),
+  baselineSet: (id) => invoke("baseline_set", { id }),
+  fpInfo: (server) => invoke("fp_info", { server }),
+  loginReview: (id) => invoke("login_review", { id }),
 };
+
+const auditAppend = (id, entry) => invoke("audit_append", { id, entry }).catch(() => {});
+
+// Every call that changes a server is recorded (what, where, ok or failed) without its secrets; see audit.js.
+export const api = Object.fromEntries(
+  Object.entries(raw).map(([name, fn]) => [
+    name,
+    !AUDITED[name]
+      ? fn
+      : async (...args) => {
+          try {
+            const r = await fn(...args);
+            const e = auditEntry(name, args, true);
+            if (e) auditAppend(args[0], e);
+            return r;
+          } catch (err) {
+            const e = auditEntry(name, args, false, errText(err));
+            if (e) auditAppend(args[0], e);
+            throw err;
+          }
+        },
+  ])
+);
 
 export const errText = (e) => (typeof e === "string" ? e : e?.message || JSON.stringify(e));
 export const uid = () => crypto.randomUUID();

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, errText } from "./api.js";
+import { api, errText, listen } from "./api.js";
 import { ToastProvider, useToast } from "./components/Toast.jsx";
 import Connect from "./views/Connect.jsx";
 import Desktop from "./os/Desktop.jsx";
@@ -28,6 +28,13 @@ function Shell() {
   // Connection details live in memory only for this run, so switching back to a server is instant
   // without ever writing a password to disk.
   const creds = useRef({});
+
+  // Alerts raised by the background monitor surface as a message, whichever server they belong to.
+  useEffect(() => {
+    let off;
+    listen("alert", (e) => toast(`${e.payload.label}: ${e.payload.message}`, "error")).then((f) => (off = f)).catch(() => {});
+    return () => off?.();
+  }, [toast]);
 
   const switchTo = useCallback((id) => setActiveId(id), []);
 

@@ -4,6 +4,8 @@ import { useThemePref } from "../theme.js";
 import { formatCombo, useBindings } from "../shortcuts.js";
 import { useToast } from "../components/Toast.jsx";
 import Modal from "../components/Modal.jsx";
+import { UiIcon } from "../components/Icons.jsx";
+import { useAlerts } from "../useAlerts.js";
 import SysButtons from "../components/SysButtons.jsx";
 
 const SunIcon = () => (
@@ -182,8 +184,10 @@ export function fmtUptime(secs) {
   return `${m}m`;
 }
 
-export default function TopBar({ session, wins, focusId, elevated, setElevated, onDisconnect, showDesktop, toggleMc, active, servers, activeId, onSwitch, onAddServer, onCloseServer }) {
+export default function TopBar({ session, wins, focusId, elevated, setElevated, onDisconnect, showDesktop, toggleMc, active, servers, activeId, onSwitch, onAddServer, onCloseServer, openApp }) {
   const keys = useBindings();
+  const alerts = useAlerts(session.id);
+  const crit = alerts.some((a) => a.severity === "crit");
   const toast = useToast();
   const [pref, setPref, resolved] = useThemePref();
   const [info, setInfo] = useState(null);
@@ -270,6 +274,10 @@ export default function TopBar({ session, wins, focusId, elevated, setElevated, 
         <span className="stat" title="Server address">
           {info?.ip || session.host}
         </span>
+        <button className={`menu-btn bell ${alerts.length && !crit ? "warn" : ""}`} onClick={() => openApp("overview")} title={alerts.length ? alerts.map((a) => a.message).join(String.fromCharCode(10)) : "Everything looks fine"}>
+          <UiIcon name="bell" size={15} />
+          {alerts.length > 0 && <span className="count">{alerts.length}</span>}
+        </button>
         {!session.isRoot && (
           <button className={`sudo ${elevated ? "on" : ""}`} onClick={() => setElevated(!elevated)} title={`When on, Files and the Editor run with sudo (${formatCombo(keys.toggleSudo)})`}>
             <LockIcon open={elevated} />
