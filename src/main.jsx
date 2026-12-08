@@ -12,6 +12,7 @@ import "./styles/security.css";
 import "./styles/observe.css";
 import "./styles/home.css";
 import "./styles/database.css";
+import "./styles/glass.css";
 
 initTheme();
 createRoot(document.getElementById("root")).render(<App />);

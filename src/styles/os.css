@@ -1,7 +1,7 @@
 /* Desktop shell, windows, menus and the built-in apps. Tokens only. */
 
 /* ------------------------------------------------------------- lock screen */
-.connect { position: relative; height: 100%; display: grid; place-items: start center; padding: 26vh 24px 24px; background: var(--wall); overflow: auto; color: var(--desk-fg); }
+.connect { position: relative; height: 100%; display: grid; place-items: start center; padding: 26vh 24px 24px; overflow: auto; color: var(--desk-fg); }
 .connect > * { color: var(--text); }
 .lock-clock { position: absolute; top: 6vh; left: 0; right: 0; text-align: center; pointer-events: none; color: var(--desk-fg) !important; text-shadow: var(--desk-shadow); }
 .lock-date { font-size: var(--fs-xl); font-weight: 500; opacity: 0.92; }
@@ -58,7 +58,7 @@ body.dragging .win { pointer-events: auto; }
 .clock { font-variant-numeric: tabular-nums; }
 
 /* ------------------------------------------------------------------ desktop */
-.desk { flex: 1; position: relative; overflow: hidden; background: var(--wall); }
+.desk { flex: 1; position: relative; overflow: hidden; }
 .desk::after { content: ""; position: absolute; inset: 0; background: var(--wall-veil); pointer-events: none; }
 .watermark { position: absolute; right: 36px; bottom: 28px; text-align: right; pointer-events: none; opacity: 0.55; color: var(--desk-fg); text-shadow: var(--desk-shadow); }
 .wm-name { font-size: 34px; font-weight: 700; letter-spacing: 0.5px; }
