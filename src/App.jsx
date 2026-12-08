@@ -1,20 +1,121 @@
-import { useState } from "react";
-import { api } from "./api.js";
-import { ToastProvider } from "./components/Toast.jsx";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { api, errText } from "./api.js";
+import { ToastProvider, useToast } from "./components/Toast.jsx";
 import Connect from "./views/Connect.jsx";
 import Desktop from "./os/Desktop.jsx";
+import { actionForEvent, recorder } from "./shortcuts.js";
+import { getPref, resolve, setPref } from "./theme.js";
 
-export default function App() {
-  const [session, setSession] = useState(null);
+const toSession = (c, req, profile) => ({
+  id: c.id,
+  user: c.user,
+  isRoot: c.is_root,
+  home: c.home,
+  host: req.host,
+  port: req.port,
+  profileId: profile.id,
+  label: profile.name || req.host,
+});
 
-  const disconnect = async () => {
-    if (session) await api.disconnect(session.id).catch(() => {});
-    setSession(null);
+function Shell() {
+  const toast = useToast();
+  const [sessions, setSessions] = useState([]);
+  const [activeId, setActiveId] = useState(null);
+  const [adding, setAdding] = useState(null); // null | { profile?, error? }
+  const sref = useRef({ sessions, activeId });
+  sref.current = { sessions, activeId };
+  // Connection details live in memory only for this run, so switching back to a server is instant
+  // without ever writing a password to disk.
+  const creds = useRef({});
+
+  const switchTo = useCallback((id) => setActiveId(id), []);
+
+  const onConnected = (c, req, profile) => {
+    creds.current[profile.id] = req;
+    const s = toSession(c, req, profile);
+    setSessions((l) => [...l, s]);
+    setActiveId(s.id);
+    setAdding(null);
   };
 
+  const closeSession = useCallback(async (id) => {
+    await api.disconnect(id).catch(() => {});
+    const left = sref.current.sessions.filter((s) => s.id !== id);
+    setSessions(left);
+    setActiveId((a) => (a === id ? left[left.length - 1]?.id ?? null : a));
+  }, []);
+
+  /** Reconnect a saved server straight away when its credentials are still in memory. */
+  const quickConnect = async (p) => {
+    const req = creds.current[p.id];
+    if (!req) return setAdding({ profile: p });
+    try {
+      const c = await api.connect({ ...req, acceptFingerprint: null });
+      onConnected(c, req, p);
+    } catch (e) {
+      setAdding({ profile: p, error: errText(e) });
+    }
+  };
+
+  // Global shortcuts. Server actions are handled here; everything else goes to the active desktop.
+  useEffect(() => {
+    const onKey = (e) => {
+      if (recorder.active) return;
+      const id = actionForEvent(e);
+      if (!id) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const { sessions: ss, activeId: cur } = sref.current;
+      const idx = ss.findIndex((s) => s.id === cur);
+      if (id.startsWith("server:")) {
+        const s = ss[Number(id.slice(7)) - 1];
+        if (s) setActiveId(s.id);
+        else toast(`No server in slot ${id.slice(7)}`, "info");
+      } else if ((id === "nextServer" || id === "prevServer") && ss.length > 1) {
+        setActiveId(ss[(idx + (id === "nextServer" ? 1 : ss.length - 1)) % ss.length].id);
+      } else if (id === "newServer") setAdding({});
+      else if (id === "toggleTheme") setPref(resolve(getPref()) === "dark" ? "light" : "dark");
+      else window.dispatchEvent(new CustomEvent("edge:action", { detail: id }));
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [toast]);
+
+  return (
+    <>
+      {sessions.map((s) => (
+        <div key={s.id} className={`desk-layer ${s.id === activeId ? "active" : "hidden"}`}>
+          <Desktop
+            session={s}
+            active={s.id === activeId}
+            servers={sessions}
+            activeId={activeId}
+            onSwitch={switchTo}
+            onAddServer={(profile) => (profile ? quickConnect(profile) : setAdding({}))}
+            onDisconnect={() => closeSession(s.id)}
+            onCloseServer={closeSession}
+          />
+        </div>
+      ))}
+      {(sessions.length === 0 || adding) && (
+        <div className={sessions.length ? "connect-overlay" : "connect-root"}>
+          <Connect
+            key={adding?.profile?.id || "new"}
+            initial={adding?.profile}
+            initialError={adding?.error}
+            onConnected={onConnected}
+            onClose={sessions.length ? () => setAdding(null) : null}
+          />
+        </div>
+      )}
+    </>
+  );
+}
+
+export default function App() {
   return (
     <ToastProvider>
-      {session ? <Desktop key={session.id} session={session} onDisconnect={disconnect} /> : <Connect onConnected={setSession} />}
+      <Shell />
     </ToastProvider>
   );
 }

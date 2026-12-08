@@ -2,6 +2,10 @@
 
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; margin: 0; background: var(--bg); }
+/* The window is an app shell, not a document: the page itself must never scroll, rubber-band or swipe-navigate.
+   Only inner panes scroll, and they must not chain their scroll to the page. */
+html, body { overflow: hidden; overscroll-behavior: none; }
+* { overscroll-behavior: contain; }
 body { font-family: var(--font); font-size: var(--fs-md); color: var(--text); -webkit-font-smoothing: antialiased; }
 [hidden] { display: none !important; }
 button, input, textarea, select { font: inherit; color: inherit; }

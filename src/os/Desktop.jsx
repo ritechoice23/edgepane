@@ -6,7 +6,7 @@ import Spotlight from "./Spotlight.jsx";
 import MissionControl from "./MissionControl.jsx";
 import ErrorBoundary from "../components/ErrorBoundary.jsx";
 
-export default function Desktop({ session, onDisconnect }) {
+export default function Desktop({ session, onDisconnect, active = true, servers = [], activeId, onSwitch, onAddServer, onCloseServer }) {
   const [wins, setWins] = useState([]);
   const [focusId, setFocusId] = useState(null);
   const [elevated, setElevated] = useState(false);
@@ -103,23 +103,36 @@ export default function Desktop({ session, onDisconnect }) {
   const toggleMc = useCallback(() => setMc((v) => !v), []);
   const api = { openApp, focus, close, minimize, toggleMax, showDesktop, toggleMc };
 
-  // Ctrl+Alt+T opens a terminal, like many Linux desktops.
+  // Shortcuts arrive from the app shell as "edge:action" events; only the visible desktop answers.
+  const focusRef = useRef(null);
+  focusRef.current = focusId;
+  const elevRef = useRef(elevated);
+  elevRef.current = elevated;
   useEffect(() => {
-    const onKey = (e) => {
-      if ((e.ctrlKey || e.metaKey) && e.code === "Space") {
-        e.preventDefault();
-        setSpot((v) => !v);
-      } else if ((e.ctrlKey || e.metaKey) && e.key === "ArrowUp") {
-        e.preventDefault();
-        setMc((v) => !v);
-      } else if (e.ctrlKey && e.altKey && e.key.toLowerCase() === "t") {
-        e.preventDefault();
-        openApp("terminal");
-      }
+    if (!active) return;
+    const cycle = (dir) => {
+      const list = winsRef.current.filter((w) => !w.closing).sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true }));
+      if (!list.length) return;
+      const i = list.findIndex((w) => w.id === focusRef.current);
+      focus(list[(i + dir + list.length) % list.length].id);
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [openApp]);
+    const on = (e) => {
+      const id = e.detail;
+      const cur = focusRef.current;
+      if (id.startsWith("open:")) openApp(id.slice(5));
+      else if (id === "spotlight") setSpot((v) => !v);
+      else if (id === "missionControl") setMc((v) => !v);
+      else if (id === "showDesktop") showDesktop();
+      else if (id === "toggleSudo") !session.isRoot && setElevated((v) => !v);
+      else if (id === "closeWindow") cur && close(cur);
+      else if (id === "minimizeWindow") cur && minimize(cur);
+      else if (id === "maximizeWindow") cur && toggleMax(cur);
+      else if (id === "nextWindow") cycle(1);
+      else if (id === "prevWindow") cycle(-1);
+    };
+    window.addEventListener("edge:action", on);
+    return () => window.removeEventListener("edge:action", on);
+  }, [active, openApp, focus, close, minimize, toggleMax, showDesktop, session.isRoot]);
 
   const desktopIcons = [
     ...Object.entries(APPS).filter(([, a]) => a.desktop).map(([id, a]) => ({ key: id, app: id, label: a.title, props: {} })),
@@ -143,6 +156,7 @@ export default function Desktop({ session, onDisconnect }) {
     { label: "Software", run: () => openApp("software") },
     { label: "Server Settings", run: () => openApp("settings") },
     { label: "Services", run: () => openApp("services") },
+    { label: "Keyboard Shortcuts", run: () => openApp("shortcuts") },
     { sep: true },
     { label: "Disconnect", run: onDisconnect },
   ];
@@ -156,6 +170,12 @@ export default function Desktop({ session, onDisconnect }) {
         elevated={elevated}
         setElevated={setElevated}
         onDisconnect={onDisconnect}
+        active={active}
+        servers={servers}
+        activeId={activeId}
+        onSwitch={onSwitch}
+        onAddServer={onAddServer}
+        onCloseServer={onCloseServer}
         {...api}
       />
       <div

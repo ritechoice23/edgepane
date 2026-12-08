@@ -48,7 +48,7 @@ body.dragging .win { pointer-events: auto; }
 .stat { opacity: 0.75; }
 .stat b { font-weight: 650; margin-left: 3px; opacity: 1; }
 .stat b.hot { color: var(--bad); }
-.sudo { background: var(--fill); border: 1px solid var(--hair); border-radius: 99px; padding: 1px 11px; cursor: pointer; color: var(--bar-fg); }
+.sudo { display: inline-flex; align-items: center; gap: 5px; background: var(--fill); border: 1px solid var(--hair); border-radius: 99px; padding: 1px 11px; cursor: pointer; color: var(--bar-fg); }
 .sudo.on { background: var(--warn-bg); color: var(--warn); border-color: transparent; }
 .clock { font-variant-numeric: tabular-nums; }
 
@@ -163,6 +163,35 @@ body.dragging .win { pointer-events: auto; }
 /* never clip the right-hand menus: shed low-priority items on narrow windows instead */
 .tb-right { min-width: 0; }
 @media (max-width: 1100px) { .tb-right .stat:nth-of-type(4) { display: none; } }
+@media (max-width: 1000px) { .tb-right .stat:nth-of-type(1) { display: none; } }
 @media (max-width: 850px) { .tb-right .stat:nth-of-type(2), .tb-right .clock { display: none; } }
 .menu-btn svg { display: block; }
 .tb-title { font-weight: 700; margin-left: 8px; font-size: var(--fs-md); }
+
+/* ---- server switcher ---- */
+.tb-center { position: relative; flex: 1; min-width: 0; height: 100%; display: flex; justify-content: center; align-items: center; }
+.server-pill { display: inline-flex; align-items: center; gap: 7px; max-width: 260px; padding: 2px 10px; border-radius: 99px; background: var(--fill); border: 1px solid var(--hair); color: var(--bar-fg); cursor: pointer; font-size: var(--fs-md); }
+.server-pill:hover, .server-pill.open { background: var(--fill-hover); }
+.server-pill .srv-name { overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+.srv-count { font-size: 10px; background: var(--accent); color: var(--accent-fg); border-radius: 99px; padding: 0 6px; line-height: 15px; }
+.dot { width: 7px; height: 7px; border-radius: 50%; background: #34c759; flex: none; display: inline-block; }
+.dot.off { background: var(--text-3); }
+.tb-center .menu-pop { left: 50%; transform: translateX(-50%); min-width: 300px; padding: 4px; }
+.srv-head { font-size: 10px; text-transform: uppercase; letter-spacing: .06em; color: var(--text-3); padding: 6px 10px 2px; }
+.srv-row { display: flex; align-items: center; border-radius: 6px; }
+.srv-row.cur { background: var(--fill); }
+.menu-pop .srv-row .srv-main { flex: 1; justify-content: flex-start; align-items: center; gap: 9px; }
+.menu-pop .srv-row .srv-x { width: auto; padding: 4px 8px; color: var(--text-3); }
+.srv-lbl { display: flex; flex-direction: column; flex: 1; min-width: 0; line-height: 1.25; }
+.srv-lbl small { opacity: .65; font-size: 11px; }
+.srv-main kbd { font: inherit; font-size: 10px; opacity: .6; }
+.srv-new { align-items: center; }
+.srv-new svg { vertical-align: -1px; margin-right: 4px; }
+@media (max-width: 900px) { .server-pill .srv-name { max-width: 90px; } }
+
+/* ---- multi-server layers ---- */
+.desk-layer { position: fixed; inset: 0; }
+.desk-layer.hidden { visibility: hidden; pointer-events: none; }
+.connect-root { position: fixed; inset: 0; }
+.connect-overlay { position: fixed; inset: 0; z-index: 9000; }
+.lock-close { position: absolute; top: 14px; left: 16px; }

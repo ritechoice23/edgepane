@@ -14,17 +14,17 @@ const blank = () => ({
   keyPath: "",
 });
 
-export default function Connect({ onConnected }) {
+export default function Connect({ onConnected, onClose, initial, initialError }) {
   const toast = useToast();
   const [pref, setPref, resolved] = useThemePref();
   const [profiles, setProfiles] = useState([]);
-  const [form, setForm] = useState(blank());
+  const [form, setForm] = useState(initial ? { ...initial, keyPath: initial.keyPath || "" } : blank());
   const [secret, setSecret] = useState(""); // password or key passphrase
   const [sudoPw, setSudoPw] = useState("");
   const [save, setSave] = useState(true);
   const [busy, setBusy] = useState(false);
   const [trust, setTrust] = useState(null); // { fp }
-  const [error, setError] = useState("");
+  const [error, setError] = useState(initialError || "");
 
   const refresh = () => api.profilesList().then(setProfiles).catch(() => {});
   useEffect(() => {
@@ -73,14 +73,7 @@ export default function Connect({ onConnected }) {
           keyPath: form.auth === "key" ? form.keyPath : null,
         });
       }
-      onConnected({
-        id: c.id,
-        user: c.user,
-        isRoot: c.is_root,
-        home: c.home,
-        host: req.host,
-        label: form.name.trim() || req.host,
-      });
+      onConnected(c, req, { id: form.id, name: form.name.trim() || `${req.user}@${req.host}` });
     } catch (e) {
       const msg = errText(e);
       if (msg.startsWith("HOSTKEY_UNKNOWN|")) setTrust({ fp: msg.split("|")[1] });
@@ -112,6 +105,11 @@ export default function Connect({ onConnected }) {
 
   return (
     <div className="connect">
+      {onClose && (
+        <button className="btn lock-close" onClick={onClose}>
+          ✕ Cancel
+        </button>
+      )}
       <button
         className="btn lock-theme"
         title="Switch light / dark"

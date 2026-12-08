@@ -8,6 +8,7 @@ import Sites from "../views/Sites.jsx";
 import Settings from "../views/Settings.jsx";
 import Cron from "../views/Cron.jsx";
 import Updates from "../views/Updates.jsx";
+import Shortcuts from "../views/Shortcuts.jsx";
 import { UiIcon } from "../components/Icons.jsx";
 
 // Every app the "OS" can launch. `single` apps reuse their one window.
@@ -21,6 +22,7 @@ export const APPS = {
   services: { title: "Services", icon: "services", color: ["#a78bfa", "#6d4ae0"], w: 820, h: 540, Component: Services, desktop: true, single: true },
   software: { title: "Software", icon: "software", color: ["#34d399", "#10a36f"], w: 920, h: 600, Component: Apps, desktop: true, single: true },
   monitor: { title: "System Monitor", icon: "monitor", color: ["#fbbf24", "#e07b10"], w: 1000, h: 640, Component: Monitor, desktop: true, single: true },
+  shortcuts: { title: "Keyboard Shortcuts", icon: "keyboard", color: ["#818cf8", "#4f46e5"], w: 640, h: 600, Component: Shortcuts, desktop: true, single: true },
   editor: { title: "Text Editor", icon: "editor", color: ["#f472b6", "#d02f87"], w: 760, h: 520, Component: Editor },
 };
 

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api as backend, errText } from "../api.js";
 import { useThemePref } from "../theme.js";
+import { formatCombo, useBindings } from "../shortcuts.js";
 import { useToast } from "../components/Toast.jsx";
 import Modal from "../components/Modal.jsx";
 
@@ -20,6 +21,112 @@ const PowerIcon = () => (
     <path d="M8 1.8v6M4.6 4a5.2 5.2 0 1 0 6.8 0" />
   </svg>
 );
+
+const LockIcon = ({ open }) => (
+  <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+    <rect x="3" y="7" width="10" height="7" rx="1.8" />
+    <path d={open ? "M5.5 7V5a2.5 2.5 0 0 1 4.9-.7" : "M5.5 7V5a2.5 2.5 0 0 1 5 0v2"} />
+  </svg>
+);
+const Chevron = () => (
+  <svg width="9" height="9" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M2 3.5 5 6.5 8 3.5" />
+  </svg>
+);
+const PlusIcon = () => (
+  <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
+    <path d="M6 2v8M2 6h8" />
+  </svg>
+);
+
+/** Centered server pill + dropdown: switch between open servers, reopen saved ones, add another. */
+function ServerSwitcher({ session, servers, activeId, active, onSwitch, onAdd, onClose }) {
+  const keys = useBindings();
+  const [open, setOpen] = useState(false);
+  const [saved, setSaved] = useState([]);
+  const ref = useRef(null);
+
+  useEffect(() => {
+    if (!open) return;
+    backend.profilesList().then(setSaved).catch(() => {});
+    const off = (e) => !ref.current?.contains(e.target) && setOpen(false);
+    const esc = (e) => e.key === "Escape" && setOpen(false);
+    window.addEventListener("pointerdown", off);
+    window.addEventListener("keydown", esc);
+    return () => {
+      window.removeEventListener("pointerdown", off);
+      window.removeEventListener("keydown", esc);
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (!active) return;
+    const on = (e) => e.detail === "serverMenu" && setOpen((o) => !o);
+    window.addEventListener("edge:action", on);
+    return () => window.removeEventListener("edge:action", on);
+  }, [active]);
+
+  const openIds = new Set(servers.map((x) => x.profileId));
+  const others = saved.filter((p) => !openIds.has(p.id));
+  const pick = (fn) => () => {
+    setOpen(false);
+    fn();
+  };
+
+  return (
+    <div className="tb-center" ref={ref}>
+      <button className={`server-pill ${open ? "open" : ""}`} onClick={() => setOpen(!open)} title={`Switch server (${formatCombo(keys.serverMenu)})`}>
+        <i className="dot" />
+        <span className="srv-name">{session.label}</span>
+        {servers.length > 1 && <span className="srv-count">{servers.length}</span>}
+        <Chevron />
+      </button>
+      {open && (
+        <div className="menu-pop srv-pop">
+          <div className="srv-head">Open servers</div>
+          {servers.map((x, i) => (
+            <div key={x.id} className={`srv-row ${x.id === activeId ? "cur" : ""}`}>
+              <button className="srv-main" onClick={pick(() => onSwitch(x.id))}>
+                <i className="dot" />
+                <span className="srv-lbl">
+                  <b>{x.label}</b>
+                  <small>
+                    {x.user}@{x.host}
+                  </small>
+                </span>
+                {i < 9 && <kbd>{formatCombo(keys[`server:${i + 1}`])}</kbd>}
+              </button>
+              <button className="srv-x" title="Disconnect this server" onClick={() => (setOpen(false), onClose(x.id))}>
+                ✕
+              </button>
+            </div>
+          ))}
+          {others.length > 0 && <div className="srv-head">Saved</div>}
+          {others.map((p) => (
+            <div key={p.id} className="srv-row">
+              <button className="srv-main" onClick={pick(() => onAdd(p))}>
+                <i className="dot off" />
+                <span className="srv-lbl">
+                  <b>{p.name}</b>
+                  <small>
+                    {p.user}@{p.host}
+                  </small>
+                </span>
+              </button>
+            </div>
+          ))}
+          <div className="ctx-sep" />
+          <button className="srv-new" onClick={pick(() => onAdd(null))}>
+            <span>
+              <PlusIcon /> Connect to a server…
+            </span>
+            <span className="hint">{formatCombo(keys.newServer)}</span>
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
 
 function Menu({ label, items, className = "", title }) {
   const [open, setOpen] = useState(false);
@@ -74,7 +181,8 @@ export function fmtUptime(secs) {
   return `${m}m`;
 }
 
-export default function TopBar({ session, wins, focusId, elevated, setElevated, onDisconnect, showDesktop, toggleMc }) {
+export default function TopBar({ session, wins, focusId, elevated, setElevated, onDisconnect, showDesktop, toggleMc, active, servers, activeId, onSwitch, onAddServer, onCloseServer }) {
+  const keys = useBindings();
   const toast = useToast();
   const [pref, setPref, resolved] = useThemePref();
   const [info, setInfo] = useState(null);
@@ -130,13 +238,13 @@ export default function TopBar({ session, wins, focusId, elevated, setElevated, 
   return (
     <div className="topbar">
       <div className="tb-left">
-        <button className="menu-btn desk-btn" onClick={showDesktop} title="Show Desktop">
+        <button className="menu-btn desk-btn" onClick={showDesktop} title={`Show Desktop (${formatCombo(keys.showDesktop)})`}>
           <svg width="16" height="14" viewBox="0 0 15 13" fill="none">
             <rect x="1" y="1" width="13" height="8" rx="1.5" stroke="currentColor" strokeWidth="1.3" />
             <path d="M5 12h5M7.5 9v3" stroke="currentColor" strokeWidth="1.3" />
           </svg>
         </button>
-        <button className="menu-btn desk-btn" onClick={toggleMc} title="All Windows (Ctrl+↑)">
+        <button className="menu-btn desk-btn" onClick={toggleMc} title={`All Windows (${formatCombo(keys.missionControl)})`}>
           <svg width="16" height="14" viewBox="0 0 15 13" fill="none">
             <rect x="1" y="1" width="5.5" height="4.5" rx="1" stroke="currentColor" strokeWidth="1.2" />
             <rect x="8.5" y="1" width="5.5" height="4.5" rx="1" stroke="currentColor" strokeWidth="1.2" />
@@ -145,6 +253,8 @@ export default function TopBar({ session, wins, focusId, elevated, setElevated, 
         </button>
         <span className="tb-title">{cur ? cur.title : "Desktop"}</span>
       </div>
+
+      <ServerSwitcher session={session} servers={servers} activeId={activeId} active={active} onSwitch={onSwitch} onAdd={onAddServer} onClose={onCloseServer} />
 
       <div className="tb-right">
         <span className="stat" title="Memory used">
@@ -160,8 +270,9 @@ export default function TopBar({ session, wins, focusId, elevated, setElevated, 
           {info?.ip || session.host}
         </span>
         {!session.isRoot && (
-          <button className={`sudo ${elevated ? "on" : ""}`} onClick={() => setElevated(!elevated)} title="When on, Files and the Editor run with sudo">
-            {elevated ? "🔓 Sudo on" : "🔒 Sudo off"}
+          <button className={`sudo ${elevated ? "on" : ""}`} onClick={() => setElevated(!elevated)} title={`When on, Files and the Editor run with sudo (${formatCombo(keys.toggleSudo)})`}>
+            <LockIcon open={elevated} />
+            {elevated ? "Sudo on" : "Sudo off"}
           </button>
         )}
         <span className="clock">
