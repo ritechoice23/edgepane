@@ -268,7 +268,7 @@ pub fn start(app: &AppHandle, id: &str) {
 
 async fn run(app: AppHandle, id: String) {
     let mut prev: Option<Prev> = None;
-    let (mut fails, mut last_fp) = (0u32, 0i64);
+    let (mut fails, mut last_fp, mut last_cert) = (0u32, 0i64, 0i64);
     tokio::time::sleep(Duration::from_secs(2)).await;
     loop {
         let st = app.state::<AppState>();
@@ -291,6 +291,15 @@ async fn run(app: AppHandle, id: String) {
                     fails += 1;
                     if fails == 3 {
                         raise_offline(&app, &id, "3 checks in a row failed");
+                    }
+                }
+            }
+            // Certificates change slowly; look twice an hour and alert when one a website uses is close to expiring.
+            if t - last_cert > 1800 {
+                last_cert = t;
+                if let Ok(scan) = crate::certs::scan(&c).await {
+                    if let Some((fire, hold)) = crate::certs::expiry_want(&scan) {
+                        set_alert(&app, &st, &id, &store::meta(&st, &id), &Want { kind: "certs", fire, hold });
                     }
                 }
             }

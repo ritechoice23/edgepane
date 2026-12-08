@@ -10,7 +10,7 @@ use crate::ssh::sq;
 
 // ------------------------------------------------------------------ helpers
 
-fn strip_comment(line: &str, chars: &[char]) -> String {
+pub(crate) fn strip_comment(line: &str, chars: &[char]) -> String {
     let mut prev_ws = true;
     for (i, c) in line.char_indices() {
         if chars.contains(&c) && prev_ws {
@@ -21,14 +21,14 @@ fn strip_comment(line: &str, chars: &[char]) -> String {
     line.to_string()
 }
 
-fn valid_path(p: &str) -> bool {
+pub(crate) fn valid_path(p: &str) -> bool {
     p.starts_with('/')
         && !p.contains("..")
         && p.len() < 256
         && p.chars().all(|c| c.is_ascii_alphanumeric() || "/._+-".contains(c))
 }
 
-fn valid_domain(d: &str) -> bool {
+pub(crate) fn valid_domain(d: &str) -> bool {
     !d.is_empty()
         && d.len() < 254
         && d.split_whitespace().count() == 1
@@ -36,12 +36,12 @@ fn valid_domain(d: &str) -> bool {
         && !d.starts_with('-')
 }
 
-fn b64(s: &str) -> String {
+pub(crate) fn b64(s: &str) -> String {
     base64::engine::general_purpose::STANDARD.encode(s.as_bytes())
 }
 
 /// Read a (usually root-readable) file: try as the user first, then escalate.
-async fn read_conf_file(c: &crate::ssh::Conn, path: &str) -> Res<String> {
+pub(crate) async fn read_conf_file(c: &crate::ssh::Conn, path: &str) -> Res<String> {
     let cmd = format!("cat -- {}", sq(path));
     let o = c.run(&cmd, false, None).await?;
     if o.code == Some(0) {
@@ -73,6 +73,8 @@ pub struct Site {
     ssl: bool,
     kind: String,
     upstream: Option<String>,
+    /// First certificate file the site's config points at.
+    cert: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -128,7 +130,12 @@ fn parse_site(server: &str, text: &str) -> Option<Site> {
                     }
                 }
                 Some("root") if s.root.is_none() => s.root = it.next().map(unquote),
-                Some("ssl_certificate") => s.ssl = true,
+                Some("ssl_certificate") => {
+                    s.ssl = true;
+                    if s.cert.is_none() {
+                        s.cert = it.next().map(unquote);
+                    }
+                }
                 Some("fastcgi_pass") => php = true,
                 Some("proxy_pass") => {
                     s.kind = "proxy".into();
@@ -158,6 +165,11 @@ fn parse_site(server: &str, text: &str) -> Option<Site> {
                     }
                 }
                 Some("documentroot") if s.root.is_none() => s.root = it.next().map(unquote),
+                Some("sslcertificatefile") => {
+                    if s.cert.is_none() {
+                        s.cert = it.next().map(unquote);
+                    }
+                }
                 Some("sslengine") if it.next().map(|v| v.eq_ignore_ascii_case("on")).unwrap_or(false) => s.ssl = true,
                 Some("proxypass") => {
                     let a: Vec<&str> = it.collect();

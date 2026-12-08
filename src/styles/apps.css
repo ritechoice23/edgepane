@@ -260,3 +260,21 @@
 .variant-row.na { opacity: .55; }
 .variant-row .grow { display: flex; flex-direction: column; min-width: 0; }
 .variant-row code { font: 11px var(--font-mono); color: var(--text-3); }
+
+/* ---- SSL certificates ---- */
+.cert-list { display: flex; flex-direction: column; gap: 10px; }
+.cert-card { background: var(--surface-2); border: 1px solid var(--hair); border-radius: var(--r-md); padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
+.cert-card.expired { border-color: var(--bad); }
+.cert-top { display: flex; align-items: center; gap: 10px; }
+.cert-top .grow { min-width: 0; display: flex; flex-direction: column; }
+.cert-top b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cert-meta { display: flex; flex-wrap: wrap; gap: 6px; }
+.cert-path { font: 11px var(--font-mono); color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cert-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.cert-banner { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: var(--r-md); background: var(--surface-2); border: 1px solid var(--hair); margin-bottom: 12px; font-size: var(--fs-sm); }
+.cert-banner.warn { background: var(--warn-bg); border-color: transparent; }
+.method-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.pf-list { display: flex; flex-direction: column; gap: 4px; font-size: var(--fs-sm); }
+.pf-list .row { display: flex; gap: 8px; align-items: baseline; }
+.check { display: flex; align-items: flex-start; gap: 8px; font-size: var(--fs-sm); }
+textarea.mono { font: 11.5px var(--font-mono); min-height: 96px; resize: vertical; }

@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod admin;
+mod certs;
 mod agent;
 mod connectors;
 mod commands;
@@ -74,6 +75,12 @@ fn main() {
             manage::conf_apply,
             manage::conf_write,
             manage::units_apply,
+            certs::certs_scan,
+            certs::certs_renew,
+            certs::certs_delete,
+            certs::certs_autorenew,
+            certs::https_preflight,
+            certs::site_https,
             admin::power_action,
             admin::cron_read,
             admin::cron_write,

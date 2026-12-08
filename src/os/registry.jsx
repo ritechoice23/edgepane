@@ -10,6 +10,7 @@ const Settings = lazy(() => import("../views/Settings.jsx"));
 const Cron = lazy(() => import("../views/Cron.jsx"));
 const Updates = lazy(() => import("../views/Updates.jsx"));
 const Firewall = lazy(() => import("../views/Firewall.jsx"));
+const Certificates = lazy(() => import("../views/Certificates.jsx"));
 const Users = lazy(() => import("../views/Users.jsx"));
 const Overview = lazy(() => import("../views/Overview.jsx"));
 const Activity = lazy(() => import("../views/Activity.jsx"));
@@ -27,6 +28,7 @@ export const APPS = {
   updates: { title: "Package Updates", icon: "update", color: ["#60a5fa", "#2563eb"], w: 860, h: 580, Component: Updates, desktop: true, single: true },
   services: { title: "Services", icon: "services", color: ["#a78bfa", "#6d4ae0"], w: 820, h: 540, Component: Services, desktop: true, single: true },
   firewall: { title: "Firewall", icon: "firewall", color: ["#fb7185", "#be123c"], w: 940, h: 620, Component: Firewall, desktop: true, single: true },
+  certificates: { title: "SSL Certificates", icon: "lock", color: ["#4ade80", "#15803d"], w: 940, h: 620, Component: Certificates, desktop: true, single: true },
   users: { title: "Users & Groups", icon: "users", color: ["#22d3ee", "#0e7490"], w: 1000, h: 660, Component: Users, desktop: true, single: true },
   software: { title: "Packages", icon: "software", color: ["#34d399", "#10a36f"], w: 920, h: 600, Component: Apps, desktop: true, single: true },
   monitor: { title: "System Monitor", icon: "monitor", color: ["#fbbf24", "#e07b10"], w: 1000, h: 640, Component: Monitor, desktop: true, single: true },
@@ -37,7 +39,7 @@ export const APPS = {
   editor: { title: "Text Editor", icon: "editor", color: ["#f472b6", "#d02f87"], w: 760, h: 520, Component: Editor },
 };
 
-export const PINNED = ["files", "terminal", "overview", "websites", "services", "firewall", "users", "software", "updates", "cron", "monitor", "activity", "logs", "security", "settings"];
+export const PINNED = ["files", "terminal", "overview", "websites", "services", "firewall", "certificates", "users", "software", "updates", "cron", "monitor", "activity", "logs", "security", "settings"];
 
 export function AppIcon({ app, size = 52, glyph }) {
   const a = APPS[app];

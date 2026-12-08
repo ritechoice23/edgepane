@@ -61,6 +61,7 @@ const KINDS = {
   memory: { why: "The server may slow down or start stopping programs to free memory.", app: "monitor", cta: "Open System Monitor" },
   load: { why: "The server is busier than its CPUs can handle, so everything is slow.", app: "monitor", cta: "Open System Monitor" },
   services: { why: "A service that should be running has stopped or failed.", app: "services", cta: "Open Services" },
+  certs: { why: "Visitors get a security warning, or cannot connect, once a certificate expires.", app: "certificates", cta: "Open SSL Certificates" },
   offline: { why: "The server stopped answering. It may be restarting or unreachable.", page: "servers", cta: "Go to servers" },
 };
 

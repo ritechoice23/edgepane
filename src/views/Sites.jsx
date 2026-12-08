@@ -4,6 +4,8 @@ import { useToast } from "../components/Toast.jsx";
 import Modal from "../components/Modal.jsx";
 import { BrandIcon, UiIcon } from "../components/Icons.jsx";
 import { JobPanel, useJob } from "../components/Job.jsx";
+import AddHttps from "./AddHttps.jsx";
+import { certOfSite, certState, daysText } from "../lib/certs.js";
 
 const KINDS = [
   ["static", "Static site", "HTML, CSS and JS files"],
@@ -175,11 +177,15 @@ export default function Sites({ session, openApp, elevated }) {
   const [q, setQ] = useState("");
   const [adding, setAdding] = useState(false);
   const [busy, setBusy] = useState(null);
+  const [certs, setCerts] = useState([]);
+  const [securing, setSecuring] = useState(null);
 
   const load = useCallback(async () => {
     try {
       setInfo(await api.sitesList(id));
       setError("");
+      // Certificate details are a bonus: sites still list if the scan is not allowed.
+      api.certsScan(id).then((r) => setCerts(r.certs)).catch(() => setCerts([]));
     } catch (e) {
       setError(errText(e));
     }
@@ -190,7 +196,7 @@ export default function Sites({ session, openApp, elevated }) {
   }, [load]);
 
   const { job, running, start, dismiss } = useJob((ok) => {
-    toast(ok ? "Website created" : "Could not create the website", ok ? "info" : "error");
+    toast(ok ? "Done" : "That did not finish. See the details below.", ok ? "info" : "error");
     load();
   });
 
@@ -297,9 +303,15 @@ export default function Sites({ session, openApp, elevated }) {
 
             <div className="site-tags">
               <span className="pill">{s.kind === "proxy" && s.upstream ? `Proxy → ${s.upstream.replace(/^https?:\/\//, "").replace(/\/$/, "")}` : KIND_LABEL[s.kind]}</span>
-              <span className={`pill ${s.ssl ? "ok" : ""}`}>
-                <UiIcon name="lock" size={10} stroke={2.2} /> {s.ssl ? "HTTPS" : "HTTP"}
-              </span>
+              {(() => {
+                const c = s.ssl ? certOfSite(s, certs) : null;
+                const st = c ? certState(c) : null;
+                return (
+                  <span className={`pill ${!s.ssl ? "" : st === "expired" ? "bad" : st === "expiring" ? "warn" : "ok"}`} title={c ? `${c.issuer}, ${daysText(c)}` : ""}>
+                    <UiIcon name="lock" size={10} stroke={2.2} /> {!s.ssl ? "HTTP" : st === "expired" ? "HTTPS expired" : st === "expiring" ? `HTTPS · ${c.daysLeft}d left` : "HTTPS"}
+                  </span>
+                );
+              })()}
               {s.ports.length > 0 && <span className="pill">:{s.ports.join(", :")}</span>}
               {s.domains.length > 1 && <span className="pill">+{s.domains.length - 1} domain{s.domains.length > 2 ? "s" : ""}</span>}
             </div>
@@ -317,6 +329,11 @@ export default function Sites({ session, openApp, elevated }) {
               <button className="btn sm" onClick={() => openApp("editor", { path: s.file })} title={elevated ? "" : "Turn Sudo on in the top bar to save changes"}>
                 <UiIcon name="doc" size={13} /> Config
               </button>
+              {s.enabled && (
+                <button className="btn sm" disabled={running} onClick={() => (s.ssl ? openApp("certificates") : setSecuring(s))}>
+                  <UiIcon name="lock" size={13} /> {s.ssl ? "Certificate" : "Add HTTPS"}
+                </button>
+              )}
               <button className="btn sm" onClick={() => openApp("terminal", { cwd: s.root || "/var/www" })}>
                 <UiIcon name="terminal" size={13} /> Terminal
               </button>
@@ -326,6 +343,20 @@ export default function Sites({ session, openApp, elevated }) {
       </div>
 
       <JobPanel job={job} onDismiss={dismiss} />
+
+      {securing && (
+        <AddHttps
+          id={id}
+          site={securing}
+          certs={certs}
+          onClose={() => setSecuring(null)}
+          onStart={(req) => {
+            const name = securing.name;
+            setSecuring(null);
+            start(`Adding HTTPS to ${name}`, (jid) => api.siteHttps(id, jid, req));
+          }}
+        />
+      )}
 
       {adding && info && <NewSite info={info} onClose={() => setAdding(false)} onCreate={create} />}
     </div>
