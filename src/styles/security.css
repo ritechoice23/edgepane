@@ -1,0 +1,65 @@
+/* Firewall, Users & Groups and the Files permissions dialog. Tokens only. */
+
+.bad-text { color: var(--bad) !important; }
+.span2 { grid-column: 1 / -1; }
+.row-inline { display: flex; align-items: center; gap: 10px; flex-direction: row !important; }
+.row-inline > input { flex: 1; }
+.modal .seg button { text-transform: none; }
+.check { display: inline-flex; align-items: center; gap: 7px; cursor: pointer; }
+.check input { width: auto; margin: 0; }
+textarea { resize: vertical; }
+
+/* ---- firewall ---- */
+.fw-defaults { display: flex; gap: 22px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; padding: 10px 14px; background: var(--surface-2); border: 1px solid var(--hair); border-radius: 12px; }
+.fw-defaults label { display: flex; align-items: center; gap: 8px; }
+.fw-act { flex: none; width: 74px; text-align: center; padding: 3px 0; border-radius: 99px; font-size: var(--fs-xs); font-weight: 650; background: var(--fill); color: var(--text-2); }
+.fw-act.allow { background: var(--ok-bg); color: var(--ok); }
+.fw-act.limit { background: var(--warn-bg); color: var(--warn); }
+.fw-act.deny, .fw-act.reject { background: var(--bad-bg); color: var(--bad); }
+.fw-tags { display: flex; gap: 6px; flex: none; }
+.fw-jail { padding: 12px 14px; background: var(--surface-2); border: 1px solid var(--hair); border-radius: 12px; }
+.fw-ips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.fw-ip { display: inline-flex; align-items: center; gap: 6px; padding: 2px 4px 2px 9px; background: var(--fill); border-radius: 99px; }
+.fw-ip code { font-size: 12px; }
+.fw-ip button { background: none; border: 0; color: var(--text-3); cursor: pointer; border-radius: 99px; width: 20px; height: 20px; }
+.fw-ip button:hover { background: var(--bad-bg); color: var(--bad); }
+
+/* ---- users ---- */
+.usr { height: 100%; display: flex; flex-direction: column; min-height: 0; }
+.usr-top { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-bottom: 1px solid var(--hair); background: var(--surface-2); }
+.usr-banner { margin: 10px 14px 0; }
+.usr-body { flex: 1; min-height: 0; display: flex; }
+.usr-scroll { flex: 1; min-height: 0; overflow: auto; padding: 14px 18px; }
+.usr-side { width: 280px; flex: none; display: flex; flex-direction: column; gap: 8px; padding: 12px 10px; background: var(--surface-2); border-right: 1px solid var(--hair); min-height: 0; }
+.usr-seg { align-self: stretch; display: flex; }
+.usr-seg button { flex: 1; }
+.usr-list { flex: 1; overflow: auto; display: flex; flex-direction: column; gap: 2px; }
+.usr-item { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; padding: 7px 8px; background: none; border: 0; border-radius: var(--r-md); cursor: pointer; color: var(--text); }
+.usr-item:hover { background: var(--fill); }
+.usr-item.on { background: var(--accent); color: var(--accent-fg); }
+.usr-item-main { flex: 1; min-width: 0; }
+.usr-item-main b, .usr-item-main small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.usr-item-main small { opacity: 0.7; font-size: var(--fs-xs); }
+.usr-avatar { flex: none; border-radius: 50%; display: grid; place-items: center; color: #fff; font-weight: 700; box-shadow: inset 0 1px 0 rgba(255,255,255,.35), 0 2px 6px rgba(0,0,0,.25); }
+.usr-main { flex: 1; min-width: 0; overflow: auto; }
+.usr-pane { padding: 18px 22px 28px; max-width: 760px; }
+.usr-head { display: flex; align-items: center; gap: 14px; margin-bottom: 16px; }
+.usr-head h2 { font-size: 20px; margin-bottom: 2px; display: flex; align-items: center; gap: 8px; }
+.usr-input { width: 240px; }
+.usr-key { min-width: 0; }
+.usr-groups { display: flex; flex-wrap: wrap; gap: 7px; }
+.usr-gchip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 11px; background: var(--fill); border: 1px solid var(--hair); border-radius: 99px; cursor: pointer; }
+.usr-gchip input { display: none; }
+.usr-gchip.on { background: color-mix(in srgb, var(--accent) 16%, transparent); border-color: var(--accent); }
+.usr-main-group { margin-bottom: 8px; }
+.usr-gfoot { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
+.usr-gicon { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; background: var(--fill); color: var(--text-2); flex: none; }
+
+/* ---- file permissions dialog ---- */
+.perm-grid { display: grid; grid-template-columns: 90px repeat(3, 1fr); gap: 2px 8px; align-items: center; background: var(--fill); border-radius: var(--r-md); padding: 8px 12px; }
+.perm-grid > b { font-size: var(--fs-xs); color: var(--text-3); text-transform: uppercase; letter-spacing: .05em; }
+.perm-grid label { display: flex; align-items: center; gap: 7px; padding: 5px 0; cursor: pointer; }
+.perm-grid input { width: auto; }
+.perm-sum { display: flex; flex-direction: column; gap: 2px; background: var(--fill); border-radius: var(--r-md); padding: 10px 12px; }
+.perm-sum b { font-size: var(--fs-lg); }
+.perm-presets { display: flex; flex-wrap: wrap; gap: 6px; }

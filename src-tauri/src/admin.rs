@@ -19,7 +19,7 @@ async fn detect_pm(c: &Conn) -> Res<String> {
     }
 }
 
-fn fail_text(o: &crate::ssh::ExecOut) -> String {
+pub(crate) fn fail_text(o: &crate::ssh::ExecOut) -> String {
     let t = format!("{}{}", o.stdout, o.stderr);
     let t = t.trim();
     if t.is_empty() { format!("Command failed (exit {:?})", o.code) } else { t.to_string() }
@@ -78,6 +78,7 @@ pub async fn cron_write(state: State<'_, AppState>, id: String, scope: String, t
         text.push('\n');
     }
     let c = conn(&state, &id)?;
+    crate::store::capture(&state, &id, "cron", &scope, "crontab -l", sudo, "before edit").await;
     let o = c
         .run("crontab -l > \"$HOME/.edge-crontab.bak\" 2>/dev/null; crontab - 2>&1", sudo, Some(text.into_bytes()))
         .await?;

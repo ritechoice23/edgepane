@@ -11,23 +11,40 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State};
 
 use crate::ssh::{sq, Conn, ConnectReq, KnownHosts, ShellCmd};
+use crate::store::{self, ConnMeta, Store};
 
 pub(crate) type Res<T> = Result<T, String>;
 
 pub struct AppState {
     conns: Mutex<HashMap<String, Arc<Conn>>>,
+    meta: Mutex<HashMap<String, ConnMeta>>,
+    /// background tasks (metric sampler) that live and die with a connection
+    pub(crate) tasks: Mutex<HashMap<String, tauri::async_runtime::JoinHandle<()>>>,
     known: Arc<KnownHosts>,
     profiles: PathBuf,
+    pub store: Arc<Store>,
 }
 
 impl AppState {
-    pub fn new(dir: PathBuf) -> Self {
+    pub fn new(dir: PathBuf, home: PathBuf) -> Self {
         let _ = std::fs::create_dir_all(&dir);
         Self {
             conns: Mutex::new(HashMap::new()),
+            meta: Mutex::new(HashMap::new()),
+            tasks: Mutex::new(HashMap::new()),
             known: Arc::new(KnownHosts::load(dir.join("known_hosts.json"))),
             profiles: dir.join("profiles.json"),
+            store: Arc::new(Store::new(&dir, &home)),
         }
+    }
+
+    pub fn meta_of(&self, id: &str) -> Option<ConnMeta> {
+        self.meta.lock().unwrap().get(id).cloned()
+    }
+
+    /// Ids of every live connection.
+    pub fn conn_ids(&self) -> Vec<String> {
+        self.conns.lock().unwrap().keys().cloned().collect()
     }
 }
 
@@ -67,11 +84,15 @@ pub struct Connected {
     user: String,
     is_root: bool,
     home: String,
+    /// stable per-server key used for the audit log, snapshots and history
+    key: String,
 }
 
 #[tauri::command]
-pub async fn connect(state: State<'_, AppState>, req: ConnectReq) -> Res<Connected> {
+pub async fn connect(app: AppHandle, state: State<'_, AppState>, req: ConnectReq) -> Res<Connected> {
     let user = req.user.clone();
+    let key = store::server_key(&req.user, &req.host, req.port);
+    let label = format!("{}@{}", req.user, req.host);
     let conn = Conn::connect(req, state.known.clone()).await?;
     let home = conn
         .run_ok("printf %s \"$HOME\"", false)
@@ -86,11 +107,21 @@ pub async fn connect(state: State<'_, AppState>, req: ConnectReq) -> Res<Connect
             .unwrap_or(0)
     );
     state.conns.lock().unwrap().insert(id.clone(), Arc::new(conn));
-    Ok(Connected { id, user, is_root, home })
+    state.meta.lock().unwrap().insert(id.clone(), ConnMeta { key: key.clone(), label });
+    store::audit_for(&state, &id, "system", "session", "Connected", &key, true, "", None);
+    crate::observe::start(&app, &id);
+    Ok(Connected { id, user, is_root, home, key })
 }
 
 #[tauri::command]
 pub async fn disconnect(state: State<'_, AppState>, id: String) -> Res<()> {
+    if let Some(t) = state.tasks.lock().unwrap().remove(&id) {
+        t.abort();
+    }
+    if state.meta_of(&id).is_some() {
+        store::audit_for(&state, &id, "system", "session", "Disconnected", "", true, "", None);
+    }
+    state.meta.lock().unwrap().remove(&id);
     let c = state.conns.lock().unwrap().remove(&id);
     if let Some(c) = c {
         c.disconnect().await;
@@ -283,6 +314,7 @@ pub struct Entry {
     mtime: i64,
     mode: String,
     owner: String,
+    group: String,
 }
 
 #[derive(Serialize)]
@@ -318,13 +350,14 @@ pub async fn list_dir(
             let is_link = ty.first() == Some(&b'l');
             let eff = if is_link { ty.get(1) } else { ty.first() };
             Some(Entry {
-                name: f[5].to_string(),
+                name: f[6].to_string(),
                 is_dir: eff == Some(&b'd'),
                 is_link,
                 size: f[1].parse().unwrap_or(0),
                 mtime: f[2].parse::<f64>().unwrap_or(0.0) as i64,
                 mode: f[3].to_string(),
                 owner: f[4].to_string(),
+                group: f[5].to_string(),
             })
         })
         .collect();
@@ -374,6 +407,8 @@ pub async fn write_text(
     sudo: bool,
 ) -> Res<()> {
     let c = conn(&state, &id)?;
+    // Keep the version being replaced so the edit can be reviewed and undone.
+    store::capture(&state, &id, "file", &path, &format!("cat -- {}", sq(&path)), sudo, "before edit").await;
     let o = c
         .run(&format!("cat > {}", sq(&path)), sudo, Some(content.into_bytes()))
         .await?;

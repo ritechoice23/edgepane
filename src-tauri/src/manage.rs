@@ -711,6 +711,7 @@ pub async fn conf_apply(
     let c = conn(&state, &id)?;
     let text = read_conf_file(&c, &path).await?;
     let updated = apply_changes(&text, style, &changes)?;
+    state.store.snap_put(&crate::store::meta(&state, &id).key, "file", &path, &text, "before settings change", true);
 
     let bak = format!("{path}.edge-bak");
     let o = c.run(&format!("cp -p -- {} {}", sq(&path), sq(&bak)), true, None).await?;

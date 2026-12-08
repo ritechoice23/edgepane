@@ -3,6 +3,7 @@
 mod admin;
 mod commands;
 mod manage;
+mod security;
 mod ssh;
 
 use tauri::Manager;
@@ -53,6 +54,29 @@ fn main() {
             admin::repo_toggle,
             admin::repo_add,
             admin::repo_remove,
+            security::fw_status,
+            security::fw_add,
+            security::fw_remove,
+            security::fw_enable,
+            security::fw_default,
+            security::fail2ban_unban,
+            security::users_list,
+            security::user_create,
+            security::user_update,
+            security::user_set_groups,
+            security::user_password,
+            security::user_set_enabled,
+            security::user_nopasswd,
+            security::user_delete,
+            security::group_create,
+            security::group_delete,
+            security::group_members,
+            security::names_list,
+            security::ssh_keys_read,
+            security::ssh_keys_write,
+            security::login_activity,
+            security::path_info,
+            security::path_perms,
             commands::shell_open,
             commands::shell_input,
             commands::shell_resize,

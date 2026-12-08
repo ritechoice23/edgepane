@@ -3,6 +3,7 @@ import { api, errText, open, save } from "../api.js";
 import Modal from "../components/Modal.jsx";
 import { useToast } from "../components/Toast.jsx";
 import { FsIcon } from "../components/Icons.jsx";
+import Permissions from "../components/Permissions.jsx";
 
 const join = (dir, name) => (dir === "/" ? "/" + name : dir + "/" + name);
 const parent = (p) => p.replace(/\/[^/]+\/?$/, "") || "/";
@@ -55,6 +56,7 @@ export default function Files({ session, elevated, startPath, openApp, setTitle 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [prompt, setPrompt] = useState(null);
+  const [perm, setPerm] = useState(null); // { path, name }
   const [hist, setHist] = useState({ stack: [], i: -1 });
   const [hidden, setHidden] = useState(false);
   const [sort, setSort] = useState({ k: "name", dir: 1 });
@@ -217,6 +219,7 @@ export default function Files({ session, elevated, startPath, openApp, setTitle 
           !e.is_dir && { label: "Download…", run: () => doDownload(e) },
           { sep: true },
           { label: "Rename", hint: "F2", run: () => doRename(e) },
+          { label: "Permissions…", run: () => setPerm({ path: join(path, e.name), name: e.name }) },
           { label: "Delete…", hint: "Del", run: () => doDelete(e), danger: true },
         ]
       : [
@@ -225,6 +228,7 @@ export default function Files({ session, elevated, startPath, openApp, setTitle 
           { label: "Upload…", run: doUpload },
           { sep: true },
           { label: "Open Terminal Here", run: () => openApp("terminal", { cwd: path }) },
+          { label: "Folder Permissions…", run: () => setPerm({ path, name: path.split("/").filter(Boolean).pop() || "/" }) },
           { label: hidden ? "Hide Hidden Files" : "Show Hidden Files", run: () => setHidden(!hidden) },
           { label: "Refresh", hint: "F5", run: () => load(path, "keep") },
         ];
@@ -385,6 +389,20 @@ export default function Files({ session, elevated, startPath, openApp, setTitle 
         </div>
       )}
 
+      {perm && (
+        <Permissions
+          id={id}
+          path={perm.path}
+          name={perm.name}
+          sudo={elevated}
+          onClose={() => setPerm(null)}
+          onDone={() => {
+            setPerm(null);
+            toast("Permissions updated");
+            load(path, "keep");
+          }}
+        />
+      )}
       {prompt && (
         <Modal
           title={prompt.title}

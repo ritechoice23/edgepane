@@ -10,6 +10,8 @@ const APP_KEYS = [
   ["cron", "Scheduled Tasks", "Ctrl+Alt+C"],
   ["updates", "Software Update", "Ctrl+Alt+U"],
   ["services", "Services", "Ctrl+Alt+V"],
+  ["firewall", "Firewall", "Ctrl+Alt+R"],
+  ["users", "Users & Groups", "Ctrl+Alt+P"],
   ["software", "Software", "Ctrl+Alt+S"],
   ["monitor", "System Monitor", "Ctrl+Alt+M"],
   ["shortcuts", "Keyboard Shortcuts", "Ctrl+Slash"],
