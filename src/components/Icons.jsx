@@ -111,3 +111,33 @@ export function UiIcon({ name, size = 16, stroke = 1.7, className = "" }) {
     </svg>
   );
 }
+
+// ---- Files app: sidebar places and file-type icons (colored line icons) ----
+const FS = {
+  home: ["M4 11l8-7 8 7M6 10v10h4v-6h4v6h4V10", "#3b9cff"],
+  computer: ["M4 5h16v10H4zM9 19h6M12 15v4", "#8b95a7"],
+  etc: ["M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM19.4 13a7.6 7.6 0 0 0 0-2l2-1.5-2-3.4-2.3.9a7.6 7.6 0 0 0-1.7-1L15 3.5h-4l-.4 2.5a7.6 7.6 0 0 0-1.7 1L6.6 6.1l-2 3.4 2 1.5a7.6 7.6 0 0 0 0 2l-2 1.5 2 3.4 2.3-.9a7.6 7.6 0 0 0 1.7 1l.4 2.5h4l.4-2.5a7.6 7.6 0 0 0 1.7-1l2.3.9 2-3.4z", "#8b95a7"],
+  logs: ["M7 3h7l5 5v12a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM14 3v5h5M9 13h6M9 17h6", "#f59e0b"],
+  web: ["M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c2.5 2.6 3.7 5.6 3.7 9s-1.2 6.4-3.7 9c-2.5-2.6-3.7-5.6-3.7-9S9.5 5.6 12 3z", "#14b8a6"],
+  opt: ["M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5L12 12l8-4.5M12 12v9", "#a78bfa"],
+  tmp: ["M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM12 8v4l3 2", "#94a3b8"],
+  folder: ["M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z", "#3b9cff"],
+  file: ["M7 3h7l5 5v12a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM14 3v5h5", "#94a3b8"],
+  image: ["M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M9 9.5h.01", "#ec4899"],
+  archive: ["M5 4h14v4H5zM6 8v11a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V8M10 12h4", "#f59e0b"],
+  code: ["M8 7l-5 5 5 5M16 7l5 5-5 5M14 4l-4 16", "#22c55e"],
+  config: ["M4 7h9M17 7h3M4 17h3M11 17h9M15 4v6M9 14v6", "#a78bfa"],
+  log: ["M7 3h7l5 5v12a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM14 3v5h5M9 13h6M9 17h4", "#f59e0b"],
+  pdf: ["M7 3h7l5 5v12a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM14 3v5h5M9 14h6M9 17h6", "#ef4444"],
+  text: ["M5 5h14M5 10h14M5 15h14M5 20h9", "#60a5fa"],
+  link: ["M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1", "#38bdf8"],
+};
+
+export function FsIcon({ kind, size = 16 }) {
+  const [d, color] = FS[kind] || FS.file;
+  return (
+    <svg className="fs-ico" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d={d} fill={kind === "folder" ? color + "33" : "none"} />
+    </svg>
+  );
+}

@@ -190,3 +190,10 @@
 .upd-badge.warn { background: var(--warn-bg); color: var(--warn); }
 .upd-badge.bad { background: var(--bad-bg); color: var(--bad); }
 .preset-row { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; }
+
+/* ---------- files icons ---------- */
+.fs-ico { flex: none; display: block; }
+.f-place { gap: 9px; }
+.f-place.on { background: var(--accent); color: var(--accent-fg); }
+.f-place.on .fs-ico { filter: brightness(0) invert(1); }
+.ficon { display: inline-flex; vertical-align: middle; margin-right: 8px; }

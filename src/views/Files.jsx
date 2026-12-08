@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, errText, open, save } from "../api.js";
 import Modal from "../components/Modal.jsx";
 import { useToast } from "../components/Toast.jsx";
+import { FsIcon } from "../components/Icons.jsx";
 
 const join = (dir, name) => (dir === "/" ? "/" + name : dir + "/" + name);
 const parent = (p) => p.replace(/\/[^/]+\/?$/, "") || "/";
@@ -20,19 +21,19 @@ function fmtSize(n) {
 const fmtDate = (s) => (s ? new Date(s * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "");
 
 const EXT = {
-  "🖼": "png jpg jpeg gif webp svg ico bmp avif",
-  "🗜": "zip tar gz tgz bz2 xz 7z rar deb rpm",
-  "📜": "js mjs ts tsx jsx py sh bash php rb go rs c h cpp java lua pl sql html css scss vue",
-  "⚙️": "conf cfg ini toml yaml yml json env service timer socket",
-  "🧾": "log out",
-  "📕": "pdf",
-  "📝": "md txt rst",
+  image: "png jpg jpeg gif webp svg ico bmp avif",
+  archive: "zip tar gz tgz bz2 xz 7z rar deb rpm",
+  code: "js mjs ts tsx jsx py sh bash php rb go rs c h cpp java lua pl sql html css scss vue",
+  config: "conf cfg ini toml yaml yml json env service timer socket",
+  log: "log out",
+  pdf: "pdf",
+  text: "md txt rst",
 };
-const iconFor = (e) => {
-  if (e.is_dir) return "📁";
-  if (e.is_link) return "🔗";
+const kindFor = (e) => {
+  if (e.is_dir) return "folder";
+  if (e.is_link) return "link";
   const x = e.name.split(".").pop().toLowerCase();
-  return Object.entries(EXT).find(([, list]) => list.split(" ").includes(x))?.[0] || "📄";
+  return Object.entries(EXT).find(([, list]) => list.split(" ").includes(x))?.[0] || "file";
 };
 
 const COLS = [
@@ -196,13 +197,13 @@ export default function Files({ session, elevated, startPath, openApp, setTitle 
   };
 
   const places = [
-    ["🏠", "Home", session.home],
-    ["💻", "Computer", "/"],
-    ["⚙️", "etc", "/etc"],
-    ["📜", "Logs", "/var/log"],
-    ["🌐", "Web", "/var/www"],
-    ["📦", "opt", "/opt"],
-    ["🗑", "tmp", "/tmp"],
+    ["home", "Home", session.home],
+    ["computer", "Computer", "/"],
+    ["etc", "etc", "/etc"],
+    ["logs", "Logs", "/var/log"],
+    ["web", "Web", "/var/www"],
+    ["opt", "opt", "/opt"],
+    ["tmp", "tmp", "/tmp"],
   ];
 
   const crumbs = path.split("/").filter(Boolean);
@@ -234,7 +235,7 @@ export default function Files({ session, elevated, startPath, openApp, setTitle 
         <div className="f-side-h">Favorites</div>
         {places.map(([ic, label, p]) => (
           <button key={p} className={`f-place ${path === p ? "on" : ""}`} onClick={() => load(p)}>
-            <span>{ic}</span>
+            <FsIcon kind={ic} size={17} />
             {label}
           </button>
         ))}
@@ -321,7 +322,9 @@ export default function Files({ session, elevated, startPath, openApp, setTitle 
                   }}
                 >
                   <td>
-                    <span className="ficon">{iconFor(e)}</span>
+                    <span className="ficon">
+                      <FsIcon kind={kindFor(e)} />
+                    </span>
                     {e.name}
                   </td>
                   <td>{fmtDate(e.mtime)}</td>
