@@ -1,0 +1,113 @@
+import {
+  siNginx, siApache, siCaddy, siHaproxy, siLetsencrypt, siPhp, siComposer, siNodedotjs, siPython, siPypi, siGo, siRust, siOpenjdk,
+  siRuby, siMariadb, siPostgresql, siRedis, siSqlite, siDocker, siGit, siAnsible, siCurl, siGnubash, siVim, siNeovim, siTmux,
+  siMysql, siMongodb, siLaravel, siWordpress, siUbuntu, siLinux, siFfmpeg, siWireguard, siZsh, siNpm,
+} from "simple-icons";
+
+// Official brand marks (bundled from simple-icons, so they work offline on the desktop).
+const BRAND = {
+  nginx: siNginx, apache: siApache, caddy: siCaddy, haproxy: siHaproxy, certbot: siLetsencrypt, php: siPhp, composer: siComposer,
+  nodejs: siNodedotjs, python3: siPython, pip: siPypi, golang: siGo, rust: siRust, java: siOpenjdk, ruby: siRuby, mariadb: siMariadb,
+  postgresql: siPostgresql, redis: siRedis, sqlite: siSqlite, docker: siDocker, git: siGit, ansible: siAnsible, curl: siCurl,
+  vim: siVim, neovim: siNeovim, tmux: siTmux, mysql: siMysql, mongodb: siMongodb, laravel: siLaravel, wordpress: siWordpress,
+  ubuntu: siUbuntu, linux: siLinux, bash: siGnubash, ffmpeg: siFfmpeg, wireguard: siWireguard, zsh: siZsh, npm: siNpm,
+  "mariadb-client": siMariadb, "postgresql-client": siPostgresql, "certbot-nginx": siLetsencrypt, "certbot-apache": siLetsencrypt,
+};
+const brandOf = (id) => BRAND[id] || (id.startsWith("php-") ? siPhp : null);
+
+const CAT = {
+  Tools: ["M14.7 6.3a4 4 0 0 0-5 5L3 18l3 3 6.7-6.7a4 4 0 0 0 5-5l-2.5 2.5-2-.5-.5-2z", ["#94a3b8", "#475569"]],
+  Security: ["M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z", ["#f472b6", "#be185d"]],
+  DevOps: ["M4 7h16M4 12h16M4 17h16M8 5v4M16 10v4M10 15v4", ["#818cf8", "#4f46e5"]],
+  Languages: ["M8 6l-5 6 5 6M16 6l5 6-5 6", ["#38bdf8", "#0369a1"]],
+  Databases: ["M4 7c0-2 3-3 8-3s8 1 8 3-3 3-8 3-8-1-8-3zM4 7v10c0 2 3 3 8 3s8-1 8-3V7M4 12c0 2 3 3 8 3s8-1 8-3", ["#f59e0b", "#b45309"]],
+  Web: ["M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c2.5 2.6 3.7 5.6 3.7 9s-1.2 6.4-3.7 9c-2.5-2.6-3.7-5.6-3.7-9S9.5 5.6 12 3z", ["#2dd4bf", "#0e8f87"]],
+};
+
+const lum = (hex) => {
+  const [r, g, b] = [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+
+// Tinted tile + glyph for things without a brand mark: [stroke path(s), hue pair]
+const PLAIN = {
+  supervisor: ["M4 7h16M4 12h16M4 17h16M8 5v4M16 10v4M10 15v4", ["#818cf8", "#4f46e5"]],
+  btop: ["M3 18l5-6 4 3 5-8 4 5", ["#34d399", "#0d9488"]],
+  htop: ["M3 18l5-6 4 3 5-8 4 5", ["#34d399", "#0d9488"]],
+  wget: ["M12 4v11m0 0l-4-4m4 4l4-4M5 20h14", ["#60a5fa", "#2563eb"]],
+  jq: ["M8 4c-2 0-3 1-3 3v2c0 1-1 3-2 3 1 0 2 2 2 3v2c0 2 1 3 3 3M16 4c2 0 3 1 3 3v2c0 1 1 3 2 3-1 0-2 2-2 3v2c0 2-1 3-3 3", ["#a78bfa", "#7c3aed"]],
+  rsync: ["M4 9a8 8 0 0 1 14-3l2 2M20 15a8 8 0 0 1-14 3l-2-2M20 4v4h-4M4 20v-4h4", ["#38bdf8", "#0369a1"]],
+  ncdu: ["M12 3a9 9 0 1 0 9 9h-9z", ["#fbbf24", "#d97706"]],
+  unzip: ["M5 8l7-4 7 4v8l-7 4-7-4zM12 4v16M8 6v2M8 11v2", ["#fb923c", "#ea580c"]],
+  memcached: ["M4 7c0-2 3-3 8-3s8 1 8 3-3 3-8 3-8-1-8-3zM4 7v10c0 2 3 3 8 3s8-1 8-3V7", ["#f472b6", "#be185d"]],
+  ufw: ["M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z", ["#f472b6", "#be185d"]],
+  fail2ban: ["M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6zM9 9l6 6M15 9l-6 6", ["#f87171", "#b91c1c"]],
+  cron: ["M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM12 8v4l3 2", ["#fb923c", "#c2410c"]],
+  _: ["M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5L12 12l8-4.5M12 12v9", ["#94a3b8", "#475569"]],
+};
+
+function Tile({ size, bg, children, round = 0.23 }) {
+  return (
+    <div className="brand-tile" style={{ width: size, height: size, borderRadius: size * round, background: bg }}>
+      {children}
+    </div>
+  );
+}
+
+/** App-store style icon: official brand mark when one exists, otherwise a drawn glyph. */
+export function BrandIcon({ id, size = 48, cat }) {
+  const b = brandOf(id);
+  if (b) {
+    const light = lum(b.hex) > 0.72;
+    return (
+      <Tile size={size} bg={`linear-gradient(150deg, #${b.hex}, #${b.hex}d0)`}>
+        <svg viewBox="0 0 24 24" width={size * 0.58} height={size * 0.58} fill={light ? "#1a1a1a" : "#fff"} aria-label={b.title}>
+          <path d={b.path} />
+        </svg>
+      </Tile>
+    );
+  }
+  const [d, [c1, c2]] = PLAIN[id] || CAT[cat] || PLAIN._;
+  return (
+    <Tile size={size} bg={`linear-gradient(150deg, ${c1}, ${c2})`}>
+      <svg viewBox="0 0 24 24" width={size * 0.55} height={size * 0.55} fill="none" stroke="#fff" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+        <path d={d} />
+      </svg>
+    </Tile>
+  );
+}
+
+// System app glyphs (24x24, stroke).
+const UI = {
+  files: "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",
+  terminal: "M4 6l5 5-5 5M12 18h8",
+  services: "M5 4h14a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zM5 14h14a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1zM7.5 7h.01M7.5 17h.01M12 7h5M12 17h5",
+  software: "M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5L12 12l8-4.5M12 12v9",
+  monitor: "M3 12h4l2.5-6 4 12 2.5-6H21",
+  editor: "M7 3h7l5 5v12a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM14 3v5h5M9 13h6M9 17h6",
+  websites: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c2.5 2.6 3.7 5.6 3.7 9s-1.2 6.4-3.7 9c-2.5-2.6-3.7-5.6-3.7-9S9.5 5.6 12 3z",
+  settings: "M4 7h9M17 7h3M4 17h3M11 17h9M15 4v6M9 14v6",
+  home: "M4 11l8-7 8 7M6 10v10h4v-6h4v6h4V10",
+  folder: "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",
+  lock: "M7 11V8a5 5 0 0 1 10 0v3M6 11h12a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1z",
+  plus: "M12 5v14M5 12h14",
+  git: "M6 4v10a4 4 0 0 0 4 4h4M6 4a2 2 0 1 0 0 .01M18 18a2 2 0 1 0 0 .01M6 8h6a4 4 0 0 1 4 4v2",
+  search: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM21 21l-5-5",
+  config: "M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM19.4 13a7.6 7.6 0 0 0 0-2l2-1.5-2-3.4-2.3.9a7.6 7.6 0 0 0-1.7-1L15 3.5h-4l-.4 2.5a7.6 7.6 0 0 0-1.7 1L6.6 6.1l-2 3.4 2 1.5a7.6 7.6 0 0 0 0 2l-2 1.5 2 3.4 2.3-.9a7.6 7.6 0 0 0 1.7 1l.4 2.5h4l.4-2.5a7.6 7.6 0 0 0 1.7-1l2.3.9 2-3.4z",
+  php: "M4 12c0-3 3.5-5 8-5s8 2 8 5-3.5 5-8 5-8-2-8-5zM8 14l1-4h2c1 0 1.5.5 1.2 1.3S11.5 12 10.5 12",
+  clock: "M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM12 8v4l3 2",
+  update: "M20 12a8 8 0 0 1-14 5.3M4 12a8 8 0 0 1 14-5.3M18 3v4h-4M6 21v-4h4",
+  trash: "M5 7h14M10 11v6M14 11v6M6 7l1 12a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-12M9 7V4h6v3",
+  external: "M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5",
+  doc: "M7 3h7l5 5v12a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM14 3v5h5",
+  shield: "M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z",
+  db: "M4 7c0-2 3-3 8-3s8 1 8 3-3 3-8 3-8-1-8-3zM4 7v10c0 2 3 3 8 3s8-1 8-3V7M4 12c0 2 3 3 8 3s8-1 8-3",
+};
+
+export function UiIcon({ name, size = 16, stroke = 1.7, className = "" }) {
+  return (
+    <svg className={className} width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={stroke} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d={UI[name] || UI.doc} />
+    </svg>
+  );
+}
