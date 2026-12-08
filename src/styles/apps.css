@@ -218,3 +218,38 @@
 .sc-reset:disabled { opacity: .25; cursor: default; }
 .sc-app { margin-bottom: 8px; }
 .sc-app > b { display: block; margin: 8px 0 0; font-size: var(--fs-sm); }
+
+/* ---------- config form (Editor "Form" view) ---------- */
+.ed-form { flex: 1; min-height: 0; overflow: auto; background: var(--surface); }
+.cf-body { padding: 16px 20px 24px; max-width: 860px; margin: 0 auto; }
+.cf-block > .set-group:first-child { margin-top: 0; }
+.set-row.stack { align-items: flex-start; flex-direction: column; gap: 8px; }
+.set-row.stack .set-control { width: 100%; }
+.set-input.wide input, .cf-line input { width: 280px; text-align: left; font-family: var(--font-mono); font-size: 12.5px; }
+.cf-line input.wide { width: 280px; }
+.cf-line { display: flex; align-items: center; gap: 6px; }
+.set-row.stack .cf-line input { flex: 1; width: auto; }
+.cf-multi { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; width: 100%; }
+.cf-multi .cf-line { width: 100%; }
+.cf-x { background: none; border: 0; color: var(--text-3); font-size: 18px; line-height: 1; cursor: pointer; padding: 0 5px; border-radius: 6px; flex: none; }
+.cf-x:hover { color: var(--bad); background: var(--bad-bg); }
+.cf-tags { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; width: 100%; padding: 4px 6px; border: 1px solid var(--hair); border-radius: var(--r-sm); background: var(--input-bg); }
+.cf-tags input { flex: 1; min-width: 120px; border: 0; background: transparent; box-shadow: none; padding: 3px 4px; outline: none; }
+.cf-tag { display: inline-flex; align-items: center; gap: 2px; padding: 2px 4px 2px 9px; border-radius: 99px; background: var(--fill); font: 12px var(--font-mono); }
+.cf-tag button { background: none; border: 0; color: var(--text-3); cursor: pointer; font-size: 15px; line-height: 1; padding: 0 4px; }
+.cf-tag button:hover { color: var(--bad); }
+.cf-card { border: 1px solid var(--hair); border-radius: 14px; margin: 0 0 16px; background: var(--surface); box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+.cf-card-head { display: flex; align-items: center; gap: 8px; padding: 8px 10px; background: var(--surface-2); border-radius: 14px 14px 0 0; }
+.cf-card-head:last-child { border-radius: 14px; }
+.cf-card > .cf-block { padding: 14px 14px 4px; border-top: 1px solid var(--hair); }
+.cf-card .cf-card { background: var(--surface-2); }
+.cf-card .cf-card .cf-card-head { background: var(--fill); }
+.cf-chev { background: none; border: 0; color: var(--text-2); cursor: pointer; display: grid; place-items: center; padding: 2px; border-radius: 6px; }
+.cf-chev:hover { background: var(--fill-hover); }
+.cf-args { flex: 0 1 300px; min-width: 100px; font-size: 12.5px; }
+.cf-sum { color: var(--text-2); font-size: var(--fs-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cf-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 4px 0 14px; }
+.cf-actions select { min-width: 170px; }
+.cf-custom { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 16px; }
+.cf-custom input { flex: 1; min-width: 140px; font-family: var(--font-mono); font-size: 12.5px; }
+.set-name.mono { font-family: var(--font-mono); font-size: 12.5px; font-weight: 500; }

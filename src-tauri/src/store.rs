@@ -4,6 +4,10 @@
 //! JSON Lines / text so it can be read, backed up or synced without this app.
 //!
 //! ```text
+//! <root>/manifest.json            folder id + format version (lets another machine recognise this folder)
+//! <root>/servers.json             saved servers (no secrets)
+//! <root>/vault.edgevault          encrypted passwords / keys / passphrases (see vault.rs)
+//! <root>/known_hosts.json         trusted server fingerprints
 //! <root>/settings.json            preferences
 //! <root>/audit/YYYY-MM.edgelog     one JSON object per line (JSON Lines), one line per action, append-only
 //! <root>/snapshots/<server>/      index.edgelog + <id>.snap (previous versions of edited config)
@@ -27,6 +31,8 @@ use crate::commands::{conn, AppState, Res};
 
 const MARKER: &str = ".edge-desktop";
 const SUBDIRS: [&str; 4] = ["audit", "snapshots", "state", "exports"];
+/// Files directly under the root that belong to the data folder (moved with it).
+const ROOT_FILES: [&str; 8] = ["settings.json", "README.txt", MARKER, "manifest.json", "servers.json", "known_hosts.json", "vault.edgevault", "vault.edgevault.bak"];
 const SNAP_MAX_BYTES: usize = 1_000_000;
 
 pub fn now() -> i64 {
@@ -89,11 +95,13 @@ pub struct Prefs {
     pub mem_pct: u32,
     pub load_per_cpu: f64,
     pub notify: bool,
+    /// lock the credential vault after this many idle minutes (0 = never)
+    pub vault_lock_mins: u32,
 }
 
 impl Default for Prefs {
     fn default() -> Self {
-        Self { audit_days: 365, snapshot_keep: 30, sampling: true, sample_secs: 30, disk_pct: 90, mem_pct: 92, load_per_cpu: 2.0, notify: true }
+        Self { audit_days: 365, snapshot_keep: 30, sampling: true, sample_secs: 30, disk_pct: 90, mem_pct: 92, load_per_cpu: 2.0, notify: true, vault_lock_mins: 30 }
     }
 }
 
@@ -295,6 +303,15 @@ fn init_layout(root: &Path) -> std::io::Result<()> {
     for d in SUBDIRS {
         fs::create_dir_all(root.join(d))?;
     }
+    let manifest = root.join("manifest.json");
+    if !manifest.exists() {
+        let id: String = {
+            let mut b = [0u8; 8];
+            let _ = getrandom::fill(&mut b);
+            b.iter().map(|x| format!("{x:02x}")).collect()
+        };
+        let _ = fs::write(manifest, serde_json::json!({ "app": "edge-desktop", "format": 1, "folderId": id, "created": now() }).to_string());
+    }
     let marker = root.join(MARKER);
     if !marker.exists() {
         fs::write(marker, "")?;
@@ -449,10 +466,33 @@ pub async fn data_dir_get(state: State<'_, AppState>) -> Res<DataInfo> {
     .map_err(|e| e.to_string())?)
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Probe {
+    /// already an Edge Desktop data folder (for example one copied from another computer)
+    existing: bool,
+    has_vault: bool,
+    servers: usize,
+}
+
+/// Look at a folder before switching to it, so the UI can say what will happen.
+#[tauri::command]
+pub async fn data_dir_probe(path: String) -> Res<Probe> {
+    let p = PathBuf::from(path.trim());
+    let servers = fs::read_to_string(p.join("servers.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .and_then(|v| v["servers"].as_array().map(|a| a.len()))
+        .unwrap_or(0);
+    Ok(Probe { existing: p.join(MARKER).exists(), has_vault: p.join("vault.edgevault").exists(), servers })
+}
+
 /// Point the app at a new data folder. An empty `path` restores the default.
 #[tauri::command]
 pub async fn data_dir_set(state: State<'_, AppState>, path: String, move_existing: bool) -> Res<DataInfo> {
     let s = &state.store;
+    // The unlocked secrets belong to the old folder's vault.
+    state.vault.lock();
     let old = s.root();
     let mut target = if path.trim().is_empty() { s.default_root.clone() } else { PathBuf::from(path.trim()) };
     if !target.is_absolute() {
@@ -473,7 +513,7 @@ pub async fn data_dir_set(state: State<'_, AppState>, path: String, move_existin
         let _ = fs::remove_file(probe);
         if move_existing && old.exists() {
             copy_tree(&old, &target).map_err(|e| format!("Could not copy existing data: {e}"))?;
-            for d in SUBDIRS.iter().copied().chain(["settings.json", "README.txt", MARKER]) {
+            for d in SUBDIRS.iter().copied().chain(ROOT_FILES) {
                 let p = old.join(d);
                 let _ = if p.is_dir() { fs::remove_dir_all(p) } else { fs::remove_file(p) };
             }
@@ -488,6 +528,8 @@ pub async fn data_dir_set(state: State<'_, AppState>, path: String, move_existin
     }
     let p = s.read_prefs();
     *s.prefs.write().unwrap() = p;
+    // A folder brought from another machine may remember this device's key: unlock silently.
+    state.vault.try_auto_unlock();
     Ok(info(s))
 }
 
@@ -504,6 +546,7 @@ pub async fn prefs_set(state: State<'_, AppState>, prefs: Prefs) -> Res<Prefs> {
     p.mem_pct = p.mem_pct.clamp(50, 100);
     p.load_per_cpu = p.load_per_cpu.clamp(0.5, 50.0);
     p.snapshot_keep = p.snapshot_keep.clamp(1, 500);
+    p.vault_lock_mins = p.vault_lock_mins.min(1440);
     let body = serde_json::to_string_pretty(&p).map_err(|e| e.to_string())?;
     fs::write(state.store.root().join("settings.json"), body).map_err(|e| e.to_string())?;
     *state.store.prefs.write().unwrap() = p.clone();

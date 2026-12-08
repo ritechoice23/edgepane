@@ -316,6 +316,9 @@ export default function TopBar({ session, wins, focusId, elevated, setElevated, 
         <span className="stat" title="Server address">
           {info?.ip || session.host}
         </span>
+        <button className="menu-btn" onClick={() => window.dispatchEvent(new CustomEvent("edge:action", { detail: "spotlight" }))} title={`Search everything (${formatCombo(keys.spotlight)})`} aria-label="Search">
+          <UiIcon name="search" size={15} />
+        </button>
         <Bell onAction={onAction} />
         {!session.isRoot && (
           <button className={`sudo ${elevated ? "on" : ""}`} onClick={() => setElevated(!elevated)} title={`When on, Files and the Editor run with sudo (${formatCombo(keys.toggleSudo)})`}>

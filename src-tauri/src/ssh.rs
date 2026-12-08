@@ -16,34 +16,50 @@ use serde_json::json;
 use tauri::{AppHandle, Emitter};
 use tokio::sync::mpsc;
 
+use crate::store::Store;
+
 // ---------------------------------------------------------------- known hosts
 
 /// Trust-on-first-use host key store: `host:port` -> SHA256 fingerprint.
+/// Lives in the data folder (`known_hosts.json`) so it follows the folder to another machine; when the folder
+/// changes, the new folder's file is loaded. A copy from before this moved (in the app's own folder) is adopted once.
 pub struct KnownHosts {
-    path: PathBuf,
-    map: Mutex<HashMap<String, String>>,
+    store: Arc<Store>,
+    legacy: PathBuf,
+    state: Mutex<(PathBuf, HashMap<String, String>)>,
 }
 
 impl KnownHosts {
-    pub fn load(path: PathBuf) -> Self {
-        let map = std::fs::read_to_string(&path)
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default();
-        Self { path, map: Mutex::new(map) }
+    pub fn load(store: Arc<Store>, legacy: PathBuf) -> Self {
+        let this = Self { store, legacy, state: Mutex::new((PathBuf::new(), HashMap::new())) };
+        this.sync(&mut this.state.lock().unwrap());
+        this
+    }
+
+    fn sync(&self, st: &mut (PathBuf, HashMap<String, String>)) {
+        let path = self.store.root().join("known_hosts.json");
+        if st.0 == path {
+            return;
+        }
+        let from = if path.exists() { path.clone() } else { self.legacy.clone() };
+        let map = std::fs::read_to_string(from).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+        *st = (path, map);
     }
 
     fn get(&self, id: &str) -> Option<String> {
-        self.map.lock().unwrap().get(id).cloned()
+        let mut st = self.state.lock().unwrap();
+        self.sync(&mut st);
+        st.1.get(id).cloned()
     }
 
     fn set(&self, id: &str, fp: &str) {
-        let mut map = self.map.lock().unwrap();
-        map.insert(id.to_string(), fp.to_string());
-        if let Some(dir) = self.path.parent() {
+        let mut st = self.state.lock().unwrap();
+        self.sync(&mut st);
+        st.1.insert(id.to_string(), fp.to_string());
+        if let Some(dir) = st.0.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        let _ = std::fs::write(&self.path, serde_json::to_string_pretty(&*map).unwrap_or_default());
+        let _ = std::fs::write(&st.0, serde_json::to_string_pretty(&st.1).unwrap_or_default());
     }
 }
 
@@ -101,6 +117,8 @@ impl client::Handler for Client {
 pub enum Auth {
     Password { password: String },
     Key { path: String, passphrase: Option<String> },
+    /// private key text taken from the vault
+    KeyData { pem: String, passphrase: Option<String> },
 }
 
 #[derive(Deserialize)]
@@ -144,7 +162,7 @@ pub fn sq(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
 
-fn expand_home(p: &str) -> PathBuf {
+pub fn expand_home(p: &str) -> PathBuf {
     if let Some(rest) = p.strip_prefix("~/").or_else(|| p.strip_prefix("~\\")) {
         if let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) {
             return PathBuf::from(home).join(rest);
@@ -191,9 +209,13 @@ impl Conn {
                 .await
                 .map_err(|e| e.to_string())?
                 .success(),
-            Auth::Key { path, passphrase } => {
-                let key = load_secret_key(expand_home(path), passphrase.as_deref())
-                    .map_err(|e| format!("Could not load key: {e}"))?;
+            Auth::Key { .. } | Auth::KeyData { .. } => {
+                let key = match &req.auth {
+                    Auth::Key { path, passphrase } => load_secret_key(expand_home(path), passphrase.as_deref()),
+                    Auth::KeyData { pem, passphrase } => decode_secret_key(pem, passphrase.as_deref()),
+                    _ => unreachable!(),
+                }
+                .map_err(|e| format!("Could not load key: {e}"))?;
                 let hash = handle
                     .best_supported_rsa_hash()
                     .await

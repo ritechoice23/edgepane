@@ -94,6 +94,7 @@
 .logs-out .ll.err { color: var(--bad); background: color-mix(in srgb, var(--bad) 9%, transparent); }
 .logs-out .ll.warn { color: var(--warn); }
 .logs-out .ts { color: var(--text-3); margin-right: 8px; }
+.logs-out .src { display: inline-block; min-width: 76px; margin-right: 8px; padding: 0 6px; border-radius: 4px; font-size: 11px; text-align: center; color: var(--text-2); background: color-mix(in srgb, var(--accent) 14%, transparent); }
 .logs-out mark { background: color-mix(in srgb, var(--accent) 45%, transparent); color: inherit; border-radius: 2px; }
 .logbar { display: flex; gap: 8px; align-items: center; padding: 8px 12px; border-bottom: 1px solid var(--hair); background: var(--surface-2); flex-wrap: wrap; }
 .logbar select { max-width: 200px; } .logbar input.q { width: 200px; }

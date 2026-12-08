@@ -9,6 +9,7 @@ mod observe;
 mod security;
 mod ssh;
 mod store;
+mod vault;
 
 use tauri::Manager;
 
@@ -24,10 +25,29 @@ fn main() {
             agent::init(app.handle());
             // Trim old audit / history files off the startup path.
             std::thread::spawn(move || store.prune());
+            // Lock the vault after the idle time set in Preferences.
+            let (vault, store) = { let st = app.state::<commands::AppState>(); (st.vault.clone(), st.store.clone()) };
+            std::thread::spawn(move || loop {
+                std::thread::sleep(std::time::Duration::from_secs(20));
+                vault.lock_if_idle(store.prefs().vault_lock_mins);
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             commands::connect,
+            commands::connect_saved,
+            commands::profile_meta,
+            vault::vault_status,
+            vault::vault_create,
+            vault::vault_unlock,
+            vault::vault_recover,
+            vault::vault_lock,
+            vault::vault_change_password,
+            vault::vault_forget_device,
+            vault::vault_put,
+            vault::vault_delete,
+            vault::vault_saved,
+            vault::vault_reveal,
             commands::disconnect,
             commands::system_info,
             commands::monitor_snapshot,
@@ -96,6 +116,7 @@ fn main() {
             commands::profile_delete,
             store::data_dir_get,
             store::data_dir_set,
+            store::data_dir_probe,
             store::prefs_get,
             store::prefs_set,
             store::audit_append,
@@ -108,6 +129,7 @@ fn main() {
             observe::overview,
             observe::history_query,
             observe::logs_query,
+            observe::find_paths,
             observe::changes,
             observe::baseline_set,
             observe::fp_info,

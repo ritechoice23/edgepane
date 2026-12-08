@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, errText, listen } from "./api.js";
 import { ToastProvider, useToast } from "./components/Toast.jsx";
+import { useVault, VaultProvider } from "./components/Vault.jsx";
 import Home from "./views/Home.jsx";
 import SettingsDialog from "./views/SettingsDialog.jsx";
 import Desktop from "./os/Desktop.jsx";
@@ -21,6 +22,7 @@ const toSession = (c, req, profile) => ({
 
 function Shell() {
   const toast = useToast();
+  const vault = useVault();
   const [sessions, setSessions] = useState([]);
   const [activeId, setActiveId] = useState(null);
   // activeId === null means the Home page (your servers).
@@ -76,7 +78,7 @@ function Shell() {
   );
 
   const onConnected = (c, req, profile) => {
-    creds.current[profile.id] = req;
+    if (req.auth) creds.current[profile.id] = req;
     const s = toSession(c, req, profile);
     setSessions((l) => [...l, s]);
     setActiveId(s.id);
@@ -93,12 +95,22 @@ function Shell() {
   /** Reconnect a saved server straight away when its credentials are still in memory. */
   const quickConnect = async (p) => {
     const req = creds.current[p.id];
-    if (!req) return startConnect({ profile: p });
     try {
-      const c = await api.connect({ ...req, acceptFingerprint: null });
-      onConnected(c, req, p);
+      if (req) return onConnected(await api.connect({ ...req, acceptFingerprint: null }), req, p);
+      // Not typed this run: use what the vault has saved for this server.
+      let c;
+      try {
+        c = await api.connectSaved(p.id);
+      } catch (e) {
+        if (errText(e) !== "VAULT_LOCKED") throw e;
+        if (!(await vault.require())) return;
+        c = await api.connectSaved(p.id);
+      }
+      onConnected(c, { host: p.host, port: p.port, user: p.user }, p);
     } catch (e) {
-      startConnect({ profile: p, error: errText(e) });
+      const msg = errText(e);
+      const unknownHost = msg.startsWith("HOSTKEY_UNKNOWN|");
+      startConnect({ profile: p, trust: unknownHost ? msg.split("|")[1] : null, error: msg === "NO_SECRET" || unknownHost ? "" : msg });
     }
   };
 
@@ -174,7 +186,9 @@ function Shell() {
 export default function App() {
   return (
     <ToastProvider>
-      <Shell />
+      <VaultProvider>
+        <Shell />
+      </VaultProvider>
     </ToastProvider>
   );
 }

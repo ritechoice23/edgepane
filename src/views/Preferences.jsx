@@ -38,6 +38,7 @@ export default function Preferences({ section = "data" }) {
   const [prefs, setPrefs] = useState(null);
   const [pending, setPending] = useState(null); // folder waiting for the "move existing data?" answer
   const [move, setMove] = useState(true);
+  const [probe, setProbe] = useState(null); // what is in the folder waiting to be used
   const [busy, setBusy] = useState(false);
   const timer = useRef(null);
 
@@ -66,7 +67,12 @@ export default function Preferences({ section = "data" }) {
 
   const choose = async () => {
     const dir = await open({ directory: true, multiple: false, title: "Choose where Edge Desktop keeps its data" }).catch(() => null);
-    if (dir) (setMove(true), setPending(dir));
+    if (!dir) return;
+    const probe = await api.dataDirProbe(dir).catch(() => null);
+    // A folder that is already an Edge Desktop folder (for example copied from another computer) is opened as it is.
+    setMove(!probe?.existing);
+    setPending(dir);
+    setProbe(probe);
   };
 
   const apply = async (path, moveExisting) => {
@@ -77,6 +83,8 @@ export default function Preferences({ section = "data" }) {
       setPrefs(await api.prefsGet());
       toast(`Data folder: ${d.path}`);
       setPending(null);
+      window.dispatchEvent(new CustomEvent("edge:data-changed"));
+      window.dispatchEvent(new CustomEvent("edge:vault-changed"));
     } catch (e) {
       toast(errText(e), "error");
     } finally {
@@ -114,7 +122,7 @@ export default function Preferences({ section = "data" }) {
           </div>
         </div>
         <p className="muted small" style={{ marginTop: 8 }}>
-          Only what you do in Edge Desktop is kept here: the activity log, previous versions of files you edited, and saved baselines for spotting changes. Server health, logs and system history stay on the server. Everything is plain JSON you can back up or sync. Passwords and keys are never saved.
+          Kept here: your saved servers, saved logins (encrypted), the activity log, previous versions of files you edited, and saved baselines for spotting changes. Server health, logs and system history stay on the server. Your server list is plain JSON. Saved passwords and keys are stored encrypted (vault.edgevault) and need your master password. To back up or move to another computer, copy this whole folder, then open it there with “Choose folder…”.
         </p>
       </div>
 
@@ -180,7 +188,7 @@ export default function Preferences({ section = "data" }) {
 
       {pending && (
         <Modal
-          title="Change data folder?"
+          title={probe?.existing ? "Open this data folder?" : "Change data folder?"}
           onClose={() => !busy && setPending(null)}
           footer={
             <>
@@ -196,11 +204,21 @@ export default function Preferences({ section = "data" }) {
           <p className="mono" style={{ wordBreak: "break-all" }}>
             {pending}
           </p>
-          <p className="muted small">If this folder already contains other files, Edge Desktop creates an “EdgeDesktop” folder inside it so nothing gets mixed up.</p>
-          <label className="switch-row" style={{ marginTop: 6 }}>
-            <input type="checkbox" checked={move} onChange={(e) => setMove(e.target.checked)} />
-            Move the existing activity log and file versions to the new folder
-          </label>
+          {probe?.existing ? (
+            <p>
+              This is an Edge Desktop data folder{probe.servers ? ` with ${probe.servers} saved server${probe.servers === 1 ? "" : "s"}` : ""}
+              {probe.hasVault ? " and a saved-logins vault" : ""}. Its servers, history and settings will be used as they are; nothing is moved or merged.
+              {probe.hasVault ? " You will be asked for its master password the first time you use a saved login." : ""}
+            </p>
+          ) : (
+            <>
+              <p className="muted small">If this folder already contains other files, Edge Desktop creates an “EdgeDesktop” folder inside it so nothing gets mixed up.</p>
+              <label className="switch-row" style={{ marginTop: 6 }}>
+                <input type="checkbox" checked={move} onChange={(e) => setMove(e.target.checked)} />
+                Move your servers, saved logins, activity log and file versions to the new folder
+              </label>
+            </>
+          )}
         </Modal>
       )}
     </div>

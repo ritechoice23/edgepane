@@ -2,20 +2,25 @@ import { useState } from "react";
 import { api, errText, open, uid } from "../api.js";
 import { BrandIcon, UiIcon } from "../components/Icons.jsx";
 import Modal from "../components/Modal.jsx";
+import { useToast } from "../components/Toast.jsx";
+import { useVault } from "../components/Vault.jsx";
 import { getMeta, osBrand } from "../lib/servermeta.js";
 
 export const blankServer = () => ({ id: uid(), name: "", host: "", port: 22, user: "root", auth: "password", keyPath: "" });
 
 /** Sign in to a server (saved or new) on a page of its own. */
-export default function Login({ initial, initialError, onConnected, onBack }) {
+export default function Login({ initial, initialError, initialTrust, onConnected, onBack }) {
+  const toast = useToast();
+  const vault = useVault();
   const saved = !!(initial && initial.host);
   const [form, setForm] = useState(initial ? { ...initial, keyPath: initial.keyPath || "" } : blankServer());
   const [secret, setSecret] = useState(""); // password or key passphrase
   const [sudoPw, setSudoPw] = useState("");
-  const [save, setSave] = useState(true);
+  const [save, setSave] = useState(true); // remember the server
+  const [saveLogin, setSaveLogin] = useState(true); // keep the password / key in the encrypted vault
   const [edit, setEdit] = useState(!saved);
   const [busy, setBusy] = useState(false);
-  const [trust, setTrust] = useState(null); // { fp }
+  const [trust, setTrust] = useState(initialTrust ? { fp: initialTrust, saved: true } : null); // { fp, saved? }
   const [error, setError] = useState(initialError || "");
   const meta = saved ? getMeta(form.id) : null;
 
@@ -23,6 +28,44 @@ export default function Login({ initial, initialError, onConnected, onBack }) {
   const browseKey = async () => {
     const f = await open({ multiple: false, title: "Select private key" });
     if (typeof f === "string") setForm({ ...form, keyPath: f });
+  };
+
+  /** Put what was typed into the encrypted vault (asking for / creating the master password first). */
+  const keepLogin = async () => {
+    try {
+      if (!(await vault.require())) return toast("Login not saved: the vault stayed locked.", "info");
+      await api.vaultPut(form.id, {
+        password: form.auth === "password" ? secret : null,
+        passphrase: form.auth === "key" ? secret : null,
+        sudo: sudoPw || null,
+        keyFile: form.auth === "key" ? form.keyPath : null,
+      });
+    } catch (e) {
+      toast(`Could not save the login: ${errText(e)}`, "error");
+    }
+  };
+
+  /** Sign in with what the vault already holds (no typing). */
+  const viaVault = async (fp) => {
+    setBusy(true);
+    setError("");
+    try {
+      let c;
+      try {
+        c = await api.connectSaved(form.id, fp || null);
+      } catch (e) {
+        if (errText(e) !== "VAULT_LOCKED") throw e;
+        if (!(await vault.require())) return;
+        c = await api.connectSaved(form.id, fp || null);
+      }
+      onConnected(c, { host: form.host, port: Number(form.port) || 22, user: form.user }, { id: form.id, name: form.name || `${form.user}@${form.host}` });
+    } catch (e) {
+      const msg = errText(e);
+      if (msg.startsWith("HOSTKEY_UNKNOWN|")) setTrust({ fp: msg.split("|")[1], saved: true });
+      else if (msg !== "NO_SECRET") setError(msg.startsWith("HOSTKEY_MISMATCH|") ? "The host key for this server CHANGED. This could be a man-in-the-middle attack, or the server was reinstalled. Remove its entry from known_hosts.json in the data folder if you are sure." : msg);
+    } finally {
+      setBusy(false);
+    }
   };
 
   const connect = async (acceptFingerprint) => {
@@ -41,6 +84,7 @@ export default function Login({ initial, initialError, onConnected, onBack }) {
       const name = form.name.trim() || `${req.user}@${req.host}`;
       if (save || saved) {
         await api.profileSave({ id: form.id, name, host: req.host, port: req.port, user: req.user, auth: form.auth, keyPath: form.auth === "key" ? form.keyPath : null });
+        if (saveLogin) await keepLogin();
       }
       onConnected(c, req, { id: form.id, name });
     } catch (e) {
@@ -138,7 +182,13 @@ export default function Login({ initial, initialError, onConnected, onBack }) {
           {!saved && (
             <label className="check">
               <input type="checkbox" checked={save} onChange={(e) => setSave(e.target.checked)} />
-              Remember this server (passwords are never saved)
+              Remember this server
+            </label>
+          )}
+          {(save || saved) && (
+            <label className="check">
+              <input type="checkbox" checked={saveLogin} onChange={(e) => setSaveLogin(e.target.checked)} />
+              Save the login so I don’t have to type it again (encrypted with your master password)
             </label>
           )}
         </div>
@@ -166,9 +216,9 @@ export default function Login({ initial, initialError, onConnected, onBack }) {
               <button
                 className="btn primary"
                 onClick={() => {
-                  const fp = trust.fp;
+                  const { fp, saved: fromVault } = trust;
                   setTrust(null);
-                  connect(fp);
+                  fromVault ? viaVault(fp) : connect(fp);
                 }}
               >
                 Trust and connect

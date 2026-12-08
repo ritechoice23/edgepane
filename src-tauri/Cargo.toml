@@ -13,6 +13,10 @@ tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2.9.0"
 getrandom = "0.3"
 tokio = { version = "1.54.1", features = ["full"] }
+argon2 = "0.6.0"
+chacha20poly1305 = "0.11.0"
+zeroize = "1.9.2"
+keyring = { version = "3", features = ["windows-native", "apple-native", "sync-secret-service"] }
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

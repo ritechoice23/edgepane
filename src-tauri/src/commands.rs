@@ -11,7 +11,9 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State};
 
 use crate::ssh::{sq, Conn, ConnectReq, KnownHosts, ShellCmd};
+use crate::ssh::Auth;
 use crate::store::{self, ConnMeta, Store};
+use crate::vault::Vault;
 
 pub(crate) type Res<T> = Result<T, String>;
 
@@ -21,20 +23,28 @@ pub struct AppState {
     /// background tasks (metric sampler) that live and die with a connection
     pub(crate) tasks: Mutex<HashMap<String, tauri::async_runtime::JoinHandle<()>>>,
     known: Arc<KnownHosts>,
-    profiles: PathBuf,
+    /// where servers.json lived before it moved into the data folder
+    legacy_profiles: PathBuf,
+    profiles_io: Mutex<()>,
     pub store: Arc<Store>,
+    pub vault: Arc<Vault>,
 }
 
 impl AppState {
     pub fn new(dir: PathBuf, home: PathBuf) -> Self {
         let _ = std::fs::create_dir_all(&dir);
+        let store = Arc::new(Store::new(&dir, &home));
+        let vault = Arc::new(Vault::new(store.clone()));
+        vault.try_auto_unlock();
         Self {
             conns: Mutex::new(HashMap::new()),
             meta: Mutex::new(HashMap::new()),
             tasks: Mutex::new(HashMap::new()),
-            known: Arc::new(KnownHosts::load(dir.join("known_hosts.json"))),
-            profiles: dir.join("profiles.json"),
-            store: Arc::new(Store::new(&dir, &home)),
+            known: Arc::new(KnownHosts::load(store.clone(), dir.join("known_hosts.json"))),
+            legacy_profiles: dir.join("profiles.json"),
+            profiles_io: Mutex::new(()),
+            store,
+            vault,
         }
     }
 
@@ -90,6 +100,35 @@ pub struct Connected {
 
 #[tauri::command]
 pub async fn connect(app: AppHandle, state: State<'_, AppState>, req: ConnectReq) -> Res<Connected> {
+    open_session(&app, &state, req).await
+}
+
+/// Connect to a saved server using what is stored for it (the vault supplies passwords and keys; the UI never
+/// sees them). Errors `VAULT_LOCKED` / `NO_SECRET` tell the UI to ask for the master password / the login.
+#[tauri::command]
+pub async fn connect_saved(app: AppHandle, state: State<'_, AppState>, id: String, accept_fingerprint: Option<String>) -> Res<Connected> {
+    let p = read_profiles(&state).into_iter().find(|p| p.id == id).ok_or("That server is no longer saved")?;
+    let secret = if state.vault.status().exists { state.vault.get(&id)?.unwrap_or_default() } else { Default::default() };
+    let auth = if p.auth == "key" {
+        let passphrase = secret.passphrase.clone();
+        match (&secret.key_pem, p.key_path.as_deref().filter(|k| !k.is_empty())) {
+            (Some(pem), _) => Auth::KeyData { pem: pem.clone(), passphrase },
+            (None, Some(path)) => Auth::Key { path: path.to_string(), passphrase },
+            _ => return Err("NO_SECRET".into()),
+        }
+    } else {
+        match secret.password.clone() {
+            Some(password) => Auth::Password { password },
+            None => return Err("NO_SECRET".into()),
+        }
+    };
+    let sudo_password = secret.sudo.clone().or_else(|| secret.password.clone());
+    let req = ConnectReq { host: p.host, port: p.port, user: p.user, auth, sudo_password, accept_fingerprint };
+    open_session(&app, &state, req).await
+}
+
+async fn open_session(app: &AppHandle, state: &AppState, req: ConnectReq) -> Res<Connected> {
+    let app = app.clone();
     let user = req.user.clone();
     let key = store::server_key(&req.user, &req.host, req.port);
     let label = format!("{}@{}", req.user, req.host);
@@ -108,7 +147,7 @@ pub async fn connect(app: AppHandle, state: State<'_, AppState>, req: ConnectReq
     );
     state.conns.lock().unwrap().insert(id.clone(), Arc::new(conn));
     state.meta.lock().unwrap().insert(id.clone(), ConnMeta { key: key.clone(), label });
-    store::audit_for(&state, &id, "system", "session", "Connected", &key, true, "", None);
+    store::audit_for(state, &id, "system", "session", "Connected", &key, true, "", None);
     crate::observe::start(&app, &id);
     Ok(Connected { id, user, is_root, home, key })
 }
@@ -822,6 +861,7 @@ pub fn shell_close(state: State<'_, AppState>, id: String, term: String) -> Res<
 
 // ----------------------------------------------------------------- profiles
 
+/// A saved server. No secrets: those are in the vault, keyed by `id`.
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct Profile {
@@ -833,41 +873,71 @@ pub struct Profile {
     /// "password" or "key"
     auth: String,
     key_path: Option<String>,
+    /// what we last learned about the server (os, ip, ...)
+    #[serde(default)]
+    meta: Option<serde_json::Value>,
 }
 
-fn read_profiles(path: &PathBuf) -> Vec<Profile> {
-    std::fs::read_to_string(path)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
+fn servers_path(state: &AppState) -> PathBuf {
+    state.store.root().join("servers.json")
 }
 
-fn write_profiles(path: &PathBuf, list: &[Profile]) -> Res<()> {
-    std::fs::write(
-        path,
-        serde_json::to_string_pretty(list).map_err(|e| e.to_string())?,
-    )
-    .map_err(|e| e.to_string())
+fn read_profiles(state: &AppState) -> Vec<Profile> {
+    let text = std::fs::read_to_string(servers_path(state)).or_else(|_| std::fs::read_to_string(&state.legacy_profiles));
+    let Ok(text) = text else { return Vec::new() };
+    let v: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+    // servers.json is {"v":1,"servers":[..]}; the older profiles.json was a bare array
+    let list = if v.is_array() { v } else { v["servers"].clone() };
+    serde_json::from_value(list).unwrap_or_default()
+}
+
+fn write_profiles(state: &AppState, list: &[Profile]) -> Res<()> {
+    let path = servers_path(state);
+    let body = serde_json::to_string_pretty(&serde_json::json!({ "v": 1, "servers": list })).map_err(|e| e.to_string())?;
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, body).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 pub fn profiles_list(state: State<'_, AppState>) -> Vec<Profile> {
-    read_profiles(&state.profiles)
+    read_profiles(&state)
 }
 
 #[tauri::command]
-pub fn profile_save(state: State<'_, AppState>, profile: Profile) -> Res<()> {
-    let mut list = read_profiles(&state.profiles);
+pub fn profile_save(state: State<'_, AppState>, mut profile: Profile) -> Res<()> {
+    let _g = state.profiles_io.lock().unwrap();
+    let mut list = read_profiles(&state);
     match list.iter_mut().find(|p| p.id == profile.id) {
-        Some(p) => *p = profile,
+        Some(p) => {
+            if profile.meta.is_none() {
+                profile.meta = p.meta.take();
+            }
+            *p = profile;
+        }
         None => list.push(profile),
     }
-    write_profiles(&state.profiles, &list)
+    write_profiles(&state, &list)
 }
 
 #[tauri::command]
+pub fn profile_meta(state: State<'_, AppState>, id: String, meta: serde_json::Value) -> Res<()> {
+    let _g = state.profiles_io.lock().unwrap();
+    let mut list = read_profiles(&state);
+    if let Some(p) = list.iter_mut().find(|p| p.id == id) {
+        p.meta = Some(meta);
+        write_profiles(&state, &list)?;
+    }
+    Ok(())
+}
+
+/// Forget a server and everything saved for it (including its vault entry).
+#[tauri::command]
 pub fn profile_delete(state: State<'_, AppState>, id: String) -> Res<()> {
-    let mut list = read_profiles(&state.profiles);
+    let _g = state.profiles_io.lock().unwrap();
+    let mut list = read_profiles(&state);
     list.retain(|p| p.id != id);
-    write_profiles(&state.profiles, &list)
+    write_profiles(&state, &list)?;
+    let _ = state.vault.remove(&id);
+    Ok(())
 }

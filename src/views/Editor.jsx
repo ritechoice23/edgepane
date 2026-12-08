@@ -1,6 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, errText } from "../api.js";
 import { useToast } from "../components/Toast.jsx";
+import { detectForm } from "../lib/confmodel.js";
+import ConfigForm from "./ConfigForm.jsx";
+
+// Form is the default for files we understand (web server, PHP, databases, SSH, systemd…); Text is always one click away.
+const VIEW_KEY = "edge.editor.view";
+const savedView = () => {
+  try {
+    return localStorage.getItem(VIEW_KEY) === "text" ? "text" : "form";
+  } catch {
+    return "form";
+  }
+};
 
 const LANGS = {
   js: "JavaScript", mjs: "JavaScript", ts: "TypeScript", tsx: "TSX", jsx: "JSX", py: "Python", sh: "Shell", bash: "Shell", php: "PHP", rb: "Ruby",
@@ -15,11 +27,14 @@ export default function Editor({ session, elevated, path, setTitle, guard }) {
   const [state, setState] = useState("loading"); // loading | ready | error
   const [error, setError] = useState("");
   const [pos, setPos] = useState({ ln: 1, col: 1 });
+  const [view, setViewState] = useState(savedView);
   const ta = useRef(null);
   const gutter = useRef(null);
   const dirty = state === "ready" && text !== orig;
   const dirtyRef = useRef(false);
   dirtyRef.current = dirty;
+  const textRef = useRef(text);
+  textRef.current = text;
   const name = path.split("/").pop();
   const ext = name.includes(".") ? name.split(".").pop().toLowerCase() : "";
   const lang = LANGS[ext] || (name.startsWith(".") ? "Config" : "Plain Text");
@@ -43,11 +58,23 @@ export default function Editor({ session, elevated, path, setTitle, guard }) {
   }, []);
 
   const lines = useMemo(() => text.split("\n").length, [text]);
+  // Decided from the file as it was opened, so the toggle never vanishes while you edit.
+  const form = useMemo(() => (state === "ready" ? detectForm(path, orig) : null), [state, path, orig]);
+  const showForm = !!form && view === "form";
+  const setView = (v) => {
+    setViewState(v);
+    try {
+      localStorage.setItem(VIEW_KEY, v);
+    } catch {
+      /* private mode: the choice just won't persist */
+    }
+  };
 
   const save = async () => {
     try {
-      await api.writeText(session.id, path, text, elevated);
-      setOrig(text);
+      const content = textRef.current;
+      await api.writeText(session.id, path, content, elevated);
+      setOrig(content);
       toast(`Saved ${name}`);
     } catch (e) {
       toast(errText(e), "error");
@@ -73,10 +100,29 @@ export default function Editor({ session, elevated, path, setTitle, guard }) {
       </div>
     );
 
+  // Form fields apply when they lose focus; settle that first so Ctrl+S never saves a stale file.
+  const saveFromForm = (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key === "s") {
+      e.preventDefault();
+      document.activeElement?.blur?.();
+      setTimeout(save, 0);
+    }
+  };
+
   return (
     <div className="editor-app">
       <div className="editor-bar">
         <span className="mono muted grow ed-path">{path}</span>
+        {form && (
+          <div className="seg" role="tablist" aria-label="View">
+            <button className={showForm ? "on" : ""} onClick={() => setView("form")} title="Edit with fields and switches">
+              Form
+            </button>
+            <button className={!showForm ? "on" : ""} onClick={() => setView("text")} title="Edit the raw file">
+              Text
+            </button>
+          </div>
+        )}
         {elevated && !session.isRoot && <span className="pill warn">sudo</span>}
         <button className="btn sm" disabled={!dirty} onClick={() => setText(orig)}>
           Revert
@@ -85,49 +131,57 @@ export default function Editor({ session, elevated, path, setTitle, guard }) {
           Save
         </button>
       </div>
-      <div className="ed-body">
-        <div className="ed-gutter" ref={gutter} aria-hidden>
-          <div>
-            {Array.from({ length: lines }, (_, i) => (
-              <div key={i} className={pos.ln === i + 1 ? "cur" : ""}>
-                {i + 1}
-              </div>
-            ))}
-          </div>
+      {showForm ? (
+        <div className="ed-form" onKeyDown={saveFromForm}>
+          <ConfigForm form={form} text={text} setText={setText} path={path} />
         </div>
-        <textarea
-          ref={ta}
-          className="ed-text"
-          spellCheck={false}
-          wrap="off"
-          value={text}
-          autoFocus
-          onChange={(e) => setText(e.target.value)}
-          onScroll={(e) => gutter.current && (gutter.current.scrollTop = e.target.scrollTop)}
-          onKeyUp={track}
-          onClick={track}
-          onSelect={track}
-          onKeyDown={(e) => {
-            if ((e.ctrlKey || e.metaKey) && e.key === "s") {
-              e.preventDefault();
-              save();
-            }
-            if (e.key === "Tab") {
-              e.preventDefault();
-              const t = e.target;
-              const s = t.selectionStart;
-              setText(text.slice(0, s) + "  " + text.slice(t.selectionEnd));
-              requestAnimationFrame(() => (t.selectionStart = t.selectionEnd = s + 2));
-            }
-          }}
-        />
-      </div>
+      ) : (
+        <div className="ed-body">
+          <div className="ed-gutter" ref={gutter} aria-hidden>
+            <div>
+              {Array.from({ length: lines }, (_, i) => (
+                <div key={i} className={pos.ln === i + 1 ? "cur" : ""}>
+                  {i + 1}
+                </div>
+              ))}
+            </div>
+          </div>
+          <textarea
+            ref={ta}
+            className="ed-text"
+            spellCheck={false}
+            wrap="off"
+            value={text}
+            autoFocus
+            onChange={(e) => setText(e.target.value)}
+            onScroll={(e) => gutter.current && (gutter.current.scrollTop = e.target.scrollTop)}
+            onKeyUp={track}
+            onClick={track}
+            onSelect={track}
+            onKeyDown={(e) => {
+              if ((e.ctrlKey || e.metaKey) && e.key === "s") {
+                e.preventDefault();
+                save();
+              }
+              if (e.key === "Tab") {
+                e.preventDefault();
+                const t = e.target;
+                const s = t.selectionStart;
+                setText(text.slice(0, s) + "  " + text.slice(t.selectionEnd));
+                requestAnimationFrame(() => (t.selectionStart = t.selectionEnd = s + 2));
+              }
+            }}
+          />
+        </div>
+      )}
       <div className="editor-status small">
-        <span>{lang}</span>
+        <span>{showForm ? "Form view" : lang}</span>
         <span className="grow" />
-        <span>
-          Ln {pos.ln}, Col {pos.col}
-        </span>
+        {!showForm && (
+          <span>
+            Ln {pos.ln}, Col {pos.col}
+          </span>
+        )}
         <span>{lines} lines</span>
         <span>{dirty ? "● Edited" : "Saved"}</span>
         <span>UTF-8</span>

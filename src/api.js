@@ -8,6 +8,7 @@ export { listen, open, save };
 // Thin wrappers so views never build command names by hand.
 const raw = {
   connect: (req) => invoke("connect", { req }),
+  connectSaved: (id, acceptFingerprint = null) => invoke("connect_saved", { id, acceptFingerprint }),
   disconnect: (id) => invoke("disconnect", { id }),
   systemInfo: (id) => invoke("system_info", { id }),
   snapshot: (id) => invoke("monitor_snapshot", { id }),
@@ -74,10 +75,25 @@ const raw = {
   profilesList: () => invoke("profiles_list"),
   profileSave: (profile) => invoke("profile_save", { profile }),
   profileDelete: (id) => invoke("profile_delete", { id }),
+  profileMeta: (id, meta) => invoke("profile_meta", { id, meta }),
+
+  // credential vault (encrypted, lives in the data folder)
+  vaultStatus: () => invoke("vault_status"),
+  vaultCreate: (password, remember) => invoke("vault_create", { password, remember }),
+  vaultUnlock: (password, remember) => invoke("vault_unlock", { password, remember }),
+  vaultRecover: (recoveryKey, newPassword) => invoke("vault_recover", { recoveryKey, newPassword }),
+  vaultLock: () => invoke("vault_lock"),
+  vaultChangePassword: (old, next) => invoke("vault_change_password", { old, new: next }),
+  vaultForgetDevice: () => invoke("vault_forget_device"),
+  vaultPut: (id, secret) => invoke("vault_put", { id, secret }),
+  vaultDelete: (id) => invoke("vault_delete", { id }),
+  vaultSaved: () => invoke("vault_saved"),
+  vaultReveal: (id, password) => invoke("vault_reveal", { id, password }),
 
   // data folder, preferences, audit log, versions
   dataDirGet: () => invoke("data_dir_get"),
   dataDirSet: (path, moveExisting) => invoke("data_dir_set", { path, moveExisting }),
+  dataDirProbe: (path) => invoke("data_dir_probe", { path }),
   prefsGet: () => invoke("prefs_get"),
   prefsSet: (prefs) => invoke("prefs_set", { prefs }),
   auditQuery: (query) => invoke("audit_query", { query }),
@@ -91,6 +107,7 @@ const raw = {
   overview: (id) => invoke("overview", { id }),
   historyQuery: (server, secs, points) => invoke("history_query", { server, secs, points }),
   logsQuery: (id, query) => invoke("logs_query", { id, query }),
+  findPaths: (id, text, sudo) => invoke("find_paths", { id, text, sudo }),
   changes: (id, since, baseline) => invoke("changes", { id, since, baseline }),
   baselineSet: (id) => invoke("baseline_set", { id }),
   fpInfo: (server) => invoke("fp_info", { server }),

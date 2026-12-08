@@ -6,6 +6,7 @@ import { useThemePref } from "../theme.js";
 const Agents = lazy(() => import("./Agents.jsx"));
 const Preferences = lazy(() => import("./Preferences.jsx"));
 const Shortcuts = lazy(() => import("./Shortcuts.jsx"));
+const VaultSettings = lazy(() => import("./VaultSettings.jsx"));
 
 function Appearance() {
   const [pref, setPref] = useThemePref();
@@ -35,6 +36,7 @@ function Appearance() {
 export const SECTIONS = [
   ["appearance", "Appearance", "palette", "Light, dark, or follow your system."],
   ["agents", "AI agents", "agent", "Let tools such as Claude Code, Codex and OpenCode work with your servers."],
+  ["vault", "Saved logins", "lock", "Passwords and SSH keys, encrypted with one master password."],
   ["monitoring", "Monitoring & alerts", "bell", "What to watch while you are connected, and when to tell you."],
   ["data", "Data & storage", "folder", "Where Edge Desktop keeps your activity log and file versions."],
   ["shortcuts", "Keyboard shortcuts", "keyboard", "See and change every shortcut."],
@@ -77,6 +79,7 @@ export default function SettingsDialog({ section, onSection, onClose }) {
               <Suspense fallback={<div className="center muted">Loading…</div>}>
                 {cur[0] === "appearance" && <Appearance />}
                 {cur[0] === "agents" && <Agents active />}
+                {cur[0] === "vault" && <VaultSettings />}
                 {cur[0] === "monitoring" && <Preferences section="monitoring" />}
                 {cur[0] === "data" && <Preferences section="data" />}
                 {cur[0] === "shortcuts" && <Shortcuts />}

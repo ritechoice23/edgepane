@@ -41,7 +41,9 @@ export default function Desktop({ session, onDisconnect, active = true, servers 
     const existing = a.single && winsRef.current.find((w) => w.app === app);
     zRef.current += 1;
     if (existing) {
-      setWins((l) => l.map((w) => (w.id === existing.id ? { ...w, min: false, z: zRef.current } : w)));
+      // Re-opening a single-window app with new props (a search hit) hands them to the running window.
+      const fresh = Object.keys(props).length ? { props: { ...props, n: Date.now() } } : {};
+      setWins((l) => l.map((w) => (w.id === existing.id ? { ...w, ...fresh, min: false, z: zRef.current } : w)));
       setFocusId(existing.id);
       return;
     }
@@ -255,7 +257,7 @@ export default function Desktop({ session, onDisconnect, active = true, servers 
         })}
 
         {mc && <MissionControl wins={wins} focusId={focusId} focus={focus} close={close} openApp={openApp} onClose={() => setMc(false)} />}
-        {spot && <Spotlight session={session} openApp={openApp} onHome={onHome} onSettings={onSettings} onDisconnect={onDisconnect} onClose={() => setSpot(false)} />}
+        {spot && <Spotlight session={session} elevated={elevated || session.isRoot} openApp={openApp} onHome={onHome} onSettings={onSettings} onDisconnect={onDisconnect} onClose={() => setSpot(false)} />}
 
         {menu && (
           <div className="ctx" style={{ left: menu.x, top: menu.y }} onPointerDown={(e) => e.stopPropagation()}>

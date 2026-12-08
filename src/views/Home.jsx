@@ -3,7 +3,7 @@ import { api, errText } from "../api.js";
 import { BrandIcon, UiIcon } from "../components/Icons.jsx";
 import SysButtons from "../components/SysButtons.jsx";
 import { useToast } from "../components/Toast.jsx";
-import { forgetMeta, getMeta, osBrand, saveMeta } from "../lib/servermeta.js";
+import { forgetMeta, getMeta, osBrand, saveMeta, seedMeta } from "../lib/servermeta.js";
 import { Bell, fmtUptime } from "../os/TopBar.jsx";
 import { useAlerts } from "../notifications.js";
 import { formatCombo, useBindings } from "../shortcuts.js";
@@ -163,10 +163,22 @@ export default function Home({ sessions, connecting, onEnter, onCloseServer, onC
   const [, setPref, resolved] = useThemePref();
   const [profiles, setProfiles] = useState(null);
 
-  const refresh = useCallback(() => api.profilesList().then(setProfiles).catch(() => setProfiles([])), []);
+  const refresh = useCallback(
+    () =>
+      api
+        .profilesList()
+        .then((l) => (seedMeta(l), setProfiles(l)))
+        .catch(() => setProfiles([])),
+    []
+  );
   useEffect(() => {
     refresh();
   }, [refresh, connecting]);
+  // Opening a different data folder brings in that folder's servers.
+  useEffect(() => {
+    window.addEventListener("edge:data-changed", refresh);
+    return () => window.removeEventListener("edge:data-changed", refresh);
+  }, [refresh]);
 
   const forget = async (p) => {
     try {
@@ -203,7 +215,7 @@ export default function Home({ sessions, connecting, onEnter, onCloseServer, onC
       </div>
 
       {connecting ? (
-        <Login key={connecting.profile?.id || "new"} initial={connecting.profile} initialError={connecting.error} onConnected={onConnected} onBack={onCancelConnect} />
+        <Login key={connecting.profile?.id || "new"} initial={connecting.profile} initialError={connecting.error} initialTrust={connecting.trust} onConnected={onConnected} onBack={onCancelConnect} />
       ) : (
         <main className="home-main">
           <div className="home-wrap">

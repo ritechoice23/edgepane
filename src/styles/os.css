@@ -110,6 +110,15 @@ body.dragging .win { pointer-events: auto; }
 .spot-row.on { background: var(--accent); color: var(--accent-fg); }
 .spot-sub { color: var(--text-2); }
 .spot-row.on .spot-sub { color: inherit; opacity: 0.85; }
+.spot-text { min-width: 0; flex: 1; }
+.spot-label, .spot-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.spot-label.mono { font: 12px var(--font-mono); }
+.spot-label mark { background: color-mix(in srgb, var(--accent) 40%, transparent); color: inherit; border-radius: 2px; }
+.spot-row.on .spot-label mark { background: rgba(255, 255, 255, 0.3); }
+.spot-group { padding: 8px 10px 3px; font-size: 11px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-3); }
+.spot-empty { padding: 16px 20px; border-top: 1px solid var(--hair); color: var(--text-2); }
+.spot-busy { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--hair); border-top-color: var(--accent); animation: spin 0.7s linear infinite; }
+
 
 .mc { position: absolute; inset: 0; z-index: 1500000; background: var(--scrim); backdrop-filter: blur(40px) saturate(1.2); display: flex; flex-direction: column; animation: fade 0.16s; color: var(--text); }
 .mc-head { text-align: center; padding: 22px 0 6px; font-size: var(--fs-lg); color: var(--text-2); }
