@@ -62,22 +62,20 @@ export default function Window({ win, focused, onFocus, onChange, onClose, onMin
       onPointerDown={onFocus}
     >
       <div className="win-title" onPointerDown={startDrag} onDoubleClick={onMaximize}>
-        <span className="win-name">{win.title}</span>
         <div className="win-btns">
-          <button className="wc" onClick={onMinimize} title="Minimize" aria-label="Minimize">
-            <svg width="10" height="10" viewBox="0 0 10 10"><path d="M1 5h8" stroke="currentColor" strokeWidth="1.2" /></svg>
+          <button className="wc min" onClick={onMinimize} title="Minimize" aria-label="Minimize">
+            <svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M2.5 6h7" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" /></svg>
           </button>
-          <button className="wc" onClick={onMaximize} title={win.max ? "Restore" : "Maximize"} aria-label="Maximize">
-            {win.max ? (
-              <svg width="10" height="10" viewBox="0 0 10 10" fill="none"><path d="M3 3V1h6v6H7M1 3h6v6H1z" stroke="currentColor" strokeWidth="1.1" /></svg>
-            ) : (
-              <svg width="10" height="10" viewBox="0 0 10 10" fill="none"><rect x="1.5" y="1.5" width="7" height="7" stroke="currentColor" strokeWidth="1.2" /></svg>
-            )}
+          <button className="wc max" onClick={onMaximize} title={win.max ? "Restore" : "Maximize"} aria-label="Maximize">
+            <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
+              {win.max ? <path d="M4 4V2.5h5.5V8H8M2.5 4H8v5.5H2.5z" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" /> : <rect x="2.5" y="2.5" width="7" height="7" rx="1.5" stroke="currentColor" strokeWidth="1.3" />}
+            </svg>
           </button>
           <button className="wc close" onClick={onClose} title="Close" aria-label="Close">
-            <svg width="10" height="10" viewBox="0 0 10 10"><path d="M1 1l8 8M9 1L1 9" stroke="currentColor" strokeWidth="1.2" /></svg>
+            <svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M3 3l6 6M9 3L3 9" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" /></svg>
           </button>
         </div>
+        <span className="win-name">{win.title}</span>
       </div>
       <div className="win-body">{children}</div>
       {!win.max && DIRS.map((d) => <div key={d} className={`rz rz-${d}`} onPointerDown={startResize(d)} />)}

@@ -4,6 +4,42 @@ import { useThemePref } from "../theme.js";
 import { formatCombo, useBindings } from "../shortcuts.js";
 import { useToast } from "../components/Toast.jsx";
 import Modal from "../components/Modal.jsx";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+
+const inTauri = () => typeof window !== "undefined" && !!window.__TAURI_INTERNALS__?.metadata;
+
+/** Minimize / maximize / close for the frameless app window (drag the bar to move it). */
+function SysButtons() {
+  const [max, setMax] = useState(false);
+  useEffect(() => {
+    if (!inTauri()) return;
+    const w = getCurrentWindow();
+    const sync = () => w.isMaximized().then(setMax).catch(() => {});
+    sync();
+    let off;
+    w.onResized(sync).then((f) => (off = f)).catch(() => {});
+    return () => off?.();
+  }, []);
+  if (!inTauri()) return null;
+  const w = getCurrentWindow();
+  return (
+    <div className="sys-btns">
+      <button className="sys-btn" title="Minimize" aria-label="Minimize" onClick={() => w.minimize()}>
+        <svg width="10" height="10" viewBox="0 0 10 10"><path d="M0 5h10" stroke="currentColor" strokeWidth="1" /></svg>
+      </button>
+      <button className="sys-btn" title={max ? "Restore" : "Maximize"} aria-label="Maximize" onClick={() => w.toggleMaximize()}>
+        {max ? (
+          <svg width="10" height="10" viewBox="0 0 10 10" fill="none"><path d="M2.5 2.5V.5h7v7h-2M.5 2.5h7v7h-7z" stroke="currentColor" strokeWidth="1" /></svg>
+        ) : (
+          <svg width="10" height="10" viewBox="0 0 10 10" fill="none"><rect x=".5" y=".5" width="9" height="9" stroke="currentColor" strokeWidth="1" /></svg>
+        )}
+      </button>
+      <button className="sys-btn close" title="Close" aria-label="Close" onClick={() => w.close()}>
+        <svg width="10" height="10" viewBox="0 0 10 10"><path d="M0 0l10 10M10 0L0 10" stroke="currentColor" strokeWidth="1" /></svg>
+      </button>
+    </div>
+  );
+}
 
 const SunIcon = () => (
   <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round">
@@ -236,8 +272,9 @@ export default function TopBar({ session, wins, focusId, elevated, setElevated, 
   const date = now.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
 
   return (
-    <div className="topbar">
-      <div className="tb-left">
+    <div className="topbar" data-tauri-drag-region>
+      <div className="tb-left" data-tauri-drag-region>
+      <ServerSwitcher session={session} servers={servers} activeId={activeId} active={active} onSwitch={onSwitch} onAdd={onAddServer} onClose={onCloseServer} />
         <button className="menu-btn desk-btn" onClick={showDesktop} title={`Show Desktop (${formatCombo(keys.showDesktop)})`}>
           <svg width="16" height="14" viewBox="0 0 15 13" fill="none">
             <rect x="1" y="1" width="13" height="8" rx="1.5" stroke="currentColor" strokeWidth="1.3" />
@@ -251,12 +288,11 @@ export default function TopBar({ session, wins, focusId, elevated, setElevated, 
             <rect x="1" y="7.5" width="13" height="4.5" rx="1" stroke="currentColor" strokeWidth="1.2" />
           </svg>
         </button>
-        <span className="tb-title">{cur ? cur.title : "Desktop"}</span>
+        <span className="tb-title" data-tauri-drag-region>{cur ? cur.title : "Desktop"}</span>
       </div>
 
-      <ServerSwitcher session={session} servers={servers} activeId={activeId} active={active} onSwitch={onSwitch} onAdd={onAddServer} onClose={onCloseServer} />
 
-      <div className="tb-right">
+      <div className="tb-right" data-tauri-drag-region>
         <span className="stat" title="Memory used">
           MEM <b className={mem > 85 ? "hot" : ""}>{info ? `${info.memPct}%` : "–"}</b>
         </span>
@@ -280,6 +316,7 @@ export default function TopBar({ session, wins, focusId, elevated, setElevated, 
         </span>
         <Menu label={resolved === "light" ? <SunIcon /> : <MoonIcon />} items={themeMenu} className="theme" title="Appearance" />
         <Menu label={<PowerIcon />} items={powerMenu} className="power" title="Power" />
+        <SysButtons />
       </div>
 
       {power && (

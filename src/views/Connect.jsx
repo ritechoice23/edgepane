@@ -3,6 +3,7 @@ import { api, errText, open, uid } from "../api.js";
 import Modal from "../components/Modal.jsx";
 import { useThemePref } from "../theme.js";
 import { useToast } from "../components/Toast.jsx";
+import edgeDesktopIcon from "../assets/edge-desktop.svg";
 
 const blank = () => ({
   id: uid(),
@@ -123,7 +124,10 @@ export default function Connect({ onConnected, onClose, initial, initialError })
       </div>
       <div className="connect-card">
         <div className="connect-side">
-          <h1>Edge Desktop</h1>
+          <h1 className="connect-brand">
+            <img src={edgeDesktopIcon} alt="" width="36" height="36" />
+            Edge Desktop
+          </h1>
           <p className="muted">Use any Linux server like a desktop.</p>
           <div className="profile-list">
             {profiles.length === 0 && <div className="muted small">No saved servers yet.</div>}
