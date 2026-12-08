@@ -2,6 +2,7 @@
 
 mod admin;
 mod agent;
+mod connectors;
 mod commands;
 mod manage;
 mod observe;
@@ -116,6 +117,9 @@ fn main() {
             agent::agent_rotate_token,
             agent::agent_pending,
             agent::agent_decide,
+            connectors::agents_detect,
+            connectors::agents_configure,
+            connectors::agents_remove,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Edge Desktop");

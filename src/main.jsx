@@ -10,6 +10,7 @@ import "./styles/monitor.css";
 import "./styles/apps.css";
 import "./styles/security.css";
 import "./styles/observe.css";
+import "./styles/home.css";
 
 initTheme();
 createRoot(document.getElementById("root")).render(<App />);

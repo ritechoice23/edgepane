@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, errText, listen } from "./api.js";
 import { ToastProvider, useToast } from "./components/Toast.jsx";
-import Connect from "./views/Connect.jsx";
+import Home from "./views/Home.jsx";
 import Desktop from "./os/Desktop.jsx";
 import { actionForEvent, recorder } from "./shortcuts.js";
 import { getPref, resolve, setPref } from "./theme.js";
@@ -22,7 +22,10 @@ function Shell() {
   const toast = useToast();
   const [sessions, setSessions] = useState([]);
   const [activeId, setActiveId] = useState(null);
-  const [adding, setAdding] = useState(null); // null | { profile?, error? }
+  // activeId === null means the Home page (all servers, notifications, agents, preferences).
+  const [page, setPage] = useState("servers");
+  const [connecting, setConnecting] = useState(null); // null | { profile?, error? }
+  const [launch, setLaunch] = useState(null); // an app a notification wants opened inside a server
   const sref = useRef({ sessions, activeId });
   sref.current = { sessions, activeId };
   // Connection details live in memory only for this run, so switching back to a server is instant
@@ -40,19 +43,45 @@ function Shell() {
   useEffect(() => {
     let off, seen = new Set();
     listen("agent-approval", (e) => {
-      for (const p of e.payload) if (!seen.has(p.id)) (seen.add(p.id), toast(`An AI agent wants to ${p.summary}. Open Agents to answer.`, "error"));
+      for (const p of e.payload) if (!seen.has(p.id)) (seen.add(p.id), toast(`An AI agent wants to ${p.summary}. Open the bell to answer.`, "error"));
     }).then((f) => (off = f)).catch(() => {});
     return () => off?.();
   }, [toast]);
 
   const switchTo = useCallback((id) => setActiveId(id), []);
+  const goHome = useCallback((p) => {
+    if (p) setPage(p);
+    setActiveId(null);
+  }, []);
+  const startConnect = useCallback((c = {}) => {
+    setPage("servers");
+    setActiveId(null);
+    setConnecting(c);
+  }, []);
+
+  /** A notification's button: open the app on its server, or the Home page it belongs to. */
+  const runAction = useCallback(
+    (a) => {
+      if (a?.app) {
+        if (sref.current.sessions.some((s) => s.id === a.conn)) {
+          setActiveId(a.conn);
+          setLaunch({ conn: a.conn, app: a.app, n: Date.now() });
+          return;
+        }
+        toast("That server is not open any more.", "info");
+        return goHome("servers");
+      }
+      goHome(a?.page || "notifications");
+    },
+    [goHome, toast]
+  );
 
   const onConnected = (c, req, profile) => {
     creds.current[profile.id] = req;
     const s = toSession(c, req, profile);
     setSessions((l) => [...l, s]);
     setActiveId(s.id);
-    setAdding(null);
+    setConnecting(null);
   };
 
   const closeSession = useCallback(async (id) => {
@@ -60,17 +89,18 @@ function Shell() {
     const left = sref.current.sessions.filter((s) => s.id !== id);
     setSessions(left);
     setActiveId((a) => (a === id ? left[left.length - 1]?.id ?? null : a));
+    if (!left.length) setPage("servers");
   }, []);
 
   /** Reconnect a saved server straight away when its credentials are still in memory. */
   const quickConnect = async (p) => {
     const req = creds.current[p.id];
-    if (!req) return setAdding({ profile: p });
+    if (!req) return startConnect({ profile: p });
     try {
       const c = await api.connect({ ...req, acceptFingerprint: null });
       onConnected(c, req, p);
     } catch (e) {
-      setAdding({ profile: p, error: errText(e) });
+      startConnect({ profile: p, error: errText(e) });
     }
   };
 
@@ -90,13 +120,15 @@ function Shell() {
         else toast(`No server in slot ${id.slice(7)}`, "info");
       } else if ((id === "nextServer" || id === "prevServer") && ss.length > 1) {
         setActiveId(ss[(idx + (id === "nextServer" ? 1 : ss.length - 1)) % ss.length].id);
-      } else if (id === "newServer") setAdding({});
+      } else if (id === "newServer") startConnect({});
+      else if (id === "home") goHome();
+      else if (id.startsWith("go:")) goHome(id.slice(3));
       else if (id === "toggleTheme") setPref(resolve(getPref()) === "dark" ? "light" : "dark");
       else window.dispatchEvent(new CustomEvent("edge:action", { detail: id }));
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [toast]);
+  }, [toast, goHome, startConnect]);
 
   return (
     <>
@@ -108,20 +140,30 @@ function Shell() {
             servers={sessions}
             activeId={activeId}
             onSwitch={switchTo}
-            onAddServer={(profile) => (profile ? quickConnect(profile) : setAdding({}))}
+            onAddServer={(profile) => (profile ? quickConnect(profile) : startConnect({}))}
             onDisconnect={() => closeSession(s.id)}
             onCloseServer={closeSession}
+            onHome={goHome}
+            onAction={runAction}
+            launch={launch?.conn === s.id ? launch : null}
+            onLaunched={() => setLaunch(null)}
           />
         </div>
       ))}
-      {(sessions.length === 0 || adding) && (
-        <div className={sessions.length ? "connect-overlay" : "connect-root"}>
-          <Connect
-            key={adding?.profile?.id || "new"}
-            initial={adding?.profile}
-            initialError={adding?.error}
+      {activeId === null && (
+        <div className="desk-layer active">
+          <Home
+            sessions={sessions}
+            page={page}
+            setPage={setPage}
+            connecting={connecting}
+            onEnter={switchTo}
+            onCloseServer={closeSession}
+            onConnectProfile={quickConnect}
+            onNewServer={() => setConnecting({})}
+            onCancelConnect={() => setConnecting(null)}
             onConnected={onConnected}
-            onClose={sessions.length ? () => setAdding(null) : null}
+            onAction={runAction}
           />
         </div>
       )}

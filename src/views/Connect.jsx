@@ -1,10 +1,6 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { api, errText, open, uid } from "../api.js";
 import Modal from "../components/Modal.jsx";
-import { useThemePref } from "../theme.js";
-import SysButtons from "../components/SysButtons.jsx";
-import { useToast } from "../components/Toast.jsx";
-import edgeDesktopIcon from "../assets/edge-desktop.svg";
 
 const blank = () => ({
   id: uid(),
@@ -16,10 +12,8 @@ const blank = () => ({
   keyPath: "",
 });
 
+/** Add or reconnect a server: a sheet over the Home page. */
 export default function Connect({ onConnected, onClose, initial, initialError }) {
-  const toast = useToast();
-  const [pref, setPref, resolved] = useThemePref();
-  const [profiles, setProfiles] = useState([]);
   const [form, setForm] = useState(initial ? { ...initial, keyPath: initial.keyPath || "" } : blank());
   const [secret, setSecret] = useState(""); // password or key passphrase
   const [sudoPw, setSudoPw] = useState("");
@@ -28,19 +22,7 @@ export default function Connect({ onConnected, onClose, initial, initialError })
   const [trust, setTrust] = useState(null); // { fp }
   const [error, setError] = useState(initialError || "");
 
-  const refresh = () => api.profilesList().then(setProfiles).catch(() => {});
-  useEffect(() => {
-    refresh();
-  }, []);
-
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
-
-  const pick = (p) => {
-    setForm({ ...p, keyPath: p.keyPath || "" });
-    setSecret("");
-    setSudoPw("");
-    setError("");
-  };
 
   const browseKey = async () => {
     const f = await open({ multiple: false, title: "Select private key" });
@@ -90,78 +72,32 @@ export default function Connect({ onConnected, onClose, initial, initialError })
     }
   };
 
-  const remove = async (e, p) => {
-    e.stopPropagation();
-    await api.profileDelete(p.id);
-    toast(`Removed ${p.name}`);
-    refresh();
-  };
-
   const canSubmit = form.host.trim() && form.user.trim() && (form.auth === "key" ? form.keyPath : secret);
 
-  const [now, setNow] = useState(new Date());
-  useEffect(() => {
-    const t = setInterval(() => setNow(new Date()), 10000);
-    return () => clearInterval(t);
-  }, []);
-
-  return (
-    <div className="connect">
-      <div className="conn-bar" data-tauri-drag-region>
-        <SysButtons />
-      </div>
-      {onClose && (
-        <button className="btn lock-close" onClick={onClose}>
-          ✕ Cancel
-        </button>
-      )}
-      <button
-        className="btn lock-theme"
-        title="Switch light / dark"
-        onClick={() => setPref(resolved === "dark" ? "light" : "dark")}
+    return (
+    <>
+      <Modal
+        title={initial?.id && initial.host ? `Connect to ${initial.name || initial.host}` : "Connect to a server"}
+        onClose={() => !trust && onClose?.()}
+        footer={
+          <>
+            <button type="button" className="btn" onClick={onClose}>
+              Cancel
+            </button>
+            <button type="submit" form="connect-form" className="btn primary" disabled={!canSubmit || busy}>
+              {busy ? "Connecting…" : "Connect"}
+            </button>
+          </>
+        }
       >
-        {resolved === "dark" ? "☀ Light" : "☾ Dark"}
-      </button>
-      <div className="lock-clock">
-        <div className="lock-date">{now.toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" })}</div>
-        <div className="lock-time">{now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })}</div>
-      </div>
-      <div className="connect-card">
-        <div className="connect-side">
-          <h1 className="connect-brand">
-            <img src={edgeDesktopIcon} alt="" width="36" height="36" />
-            Edge Desktop
-          </h1>
-          <p className="muted">Use any Linux server like a desktop.</p>
-          <div className="profile-list">
-            {profiles.length === 0 && <div className="muted small">No saved servers yet.</div>}
-            {profiles.map((p) => (
-              <div key={p.id} className={`profile ${p.id === form.id ? "active" : ""}`} onClick={() => pick(p)}>
-                <div>
-                  <div className="profile-name">{p.name}</div>
-                  <div className="muted small">
-                    {p.user}@{p.host}:{p.port}
-                  </div>
-                </div>
-                <button className="icon-btn" title="Remove" onClick={(e) => remove(e, p)}>
-                  ✕
-                </button>
-              </div>
-            ))}
-          </div>
-          <button className="btn ghost full" onClick={() => pick(blank())}>
-            + New server
-          </button>
-        </div>
-
         <form
+          id="connect-form"
           className="connect-form"
           onSubmit={(e) => {
             e.preventDefault();
             if (canSubmit && !busy) connect();
           }}
         >
-          <h2>Connect</h2>
           <label>
             Name
             <input value={form.name} onChange={set("name")} placeholder="My Ubuntu server" />
@@ -169,7 +105,7 @@ export default function Connect({ onConnected, onClose, initial, initialError })
           <div className="row">
             <label className="grow">
               Host
-              <input value={form.host} onChange={set("host")} placeholder="203.0.113.10" autoFocus />
+              <input value={form.host} onChange={set("host")} placeholder="203.0.113.10" autoFocus={!form.host} />
             </label>
             <label className="port">
               Port
@@ -192,7 +128,7 @@ export default function Connect({ onConnected, onClose, initial, initialError })
             <label>
               Private key file
               <div className="row">
-                <input className="grow" value={form.keyPath} onChange={set("keyPath")} placeholder="C:\Users\you\.ssh\id_ed25519" />
+                <input className="grow" value={form.keyPath} onChange={set("keyPath")} placeholder="C:Usersyou.sshid_ed25519" />
                 <button type="button" className="btn" onClick={browseKey}>
                   Browse
                 </button>
@@ -201,7 +137,7 @@ export default function Connect({ onConnected, onClose, initial, initialError })
           )}
           <label>
             {form.auth === "key" ? "Key passphrase (if any)" : "Password"}
-            <input type="password" value={secret} onChange={(e) => setSecret(e.target.value)} />
+            <input type="password" value={secret} onChange={(e) => setSecret(e.target.value)} autoFocus={!!form.host} />
           </label>
           {form.auth === "key" && (
             <label>
@@ -214,11 +150,8 @@ export default function Connect({ onConnected, onClose, initial, initialError })
             Remember this server (passwords are never saved)
           </label>
           {error && <div className="error-box">{error}</div>}
-          <button className="btn primary" disabled={!canSubmit || busy}>
-            {busy ? "Connecting…" : "Connect"}
-          </button>
         </form>
-      </div>
+      </Modal>
 
       {trust && (
         <Modal
@@ -248,6 +181,6 @@ export default function Connect({ onConnected, onClose, initial, initialError })
           <code className="fp">{trust.fp}</code>
         </Modal>
       )}
-    </div>
+    </>
   );
 }

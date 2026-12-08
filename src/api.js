@@ -102,6 +102,9 @@ const raw = {
   agentRotateToken: () => invoke("agent_rotate_token"),
   agentPending: () => invoke("agent_pending"),
   agentDecide: (id, approve) => invoke("agent_decide", { id, approve }),
+  agentsDetect: () => invoke("agents_detect"),
+  agentsConfigure: (ids = []) => invoke("agents_configure", { ids }),
+  agentsRemove: (ids = []) => invoke("agents_remove", { ids }),
 };
 
 const auditAppend = (id, entry) => invoke("audit_append", { id, entry }).catch(() => {});

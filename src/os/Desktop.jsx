@@ -6,7 +6,7 @@ import Spotlight from "./Spotlight.jsx";
 import MissionControl from "./MissionControl.jsx";
 import ErrorBoundary from "../components/ErrorBoundary.jsx";
 
-export default function Desktop({ session, onDisconnect, active = true, servers = [], activeId, onSwitch, onAddServer, onCloseServer }) {
+export default function Desktop({ session, onDisconnect, active = true, servers = [], activeId, onSwitch, onAddServer, onCloseServer, onHome, onAction, launch, onLaunched }) {
   const [wins, setWins] = useState([]);
   const [focusId, setFocusId] = useState(null);
   const [elevated, setElevated] = useState(false);
@@ -100,6 +100,14 @@ export default function Desktop({ session, onDisconnect, active = true, servers 
     }
   }, []);
 
+  // A notification asked for an app on this server.
+  useEffect(() => {
+    if (launch && APPS[launch.app]) {
+      openApp(launch.app);
+      onLaunched?.();
+    }
+  }, [launch, openApp, onLaunched]);
+
   const toggleMc = useCallback(() => setMc((v) => !v), []);
   const api = { openApp, focus, close, minimize, toggleMax, showDesktop, toggleMc };
 
@@ -156,7 +164,8 @@ export default function Desktop({ session, onDisconnect, active = true, servers 
     { label: "Software", run: () => openApp("software") },
     { label: "Server Settings", run: () => openApp("settings") },
     { label: "Services", run: () => openApp("services") },
-    { label: "Keyboard Shortcuts", run: () => openApp("shortcuts") },
+    { label: "Keyboard Shortcuts", run: () => onHome("shortcuts") },
+    { label: "Home (all servers)", run: () => onHome() },
     { sep: true },
     { label: "Disconnect", run: onDisconnect },
   ];
@@ -176,6 +185,8 @@ export default function Desktop({ session, onDisconnect, active = true, servers 
         onSwitch={onSwitch}
         onAddServer={onAddServer}
         onCloseServer={onCloseServer}
+        onHome={onHome}
+        onAction={onAction}
         {...api}
       />
       <div
@@ -243,7 +254,7 @@ export default function Desktop({ session, onDisconnect, active = true, servers 
         })}
 
         {mc && <MissionControl wins={wins} focusId={focusId} focus={focus} close={close} openApp={openApp} onClose={() => setMc(false)} />}
-        {spot && <Spotlight session={session} openApp={openApp} onDisconnect={onDisconnect} onClose={() => setSpot(false)} />}
+        {spot && <Spotlight session={session} openApp={openApp} onHome={onHome} onDisconnect={onDisconnect} onClose={() => setSpot(false)} />}
 
         {menu && (
           <div className="ctx" style={{ left: menu.x, top: menu.y }} onPointerDown={(e) => e.stopPropagation()}>

@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, errText, listen } from "../api.js";
 import { useToast } from "../components/Toast.jsx";
 import { ago } from "../lib/format.js";
+import AgentSetup from "./AgentSetup.jsx";
 
 const LEVELS = [
   ["read", "Look only", "Agents can read health, logs, services, files and the activity log. They cannot change anything."],
@@ -18,11 +19,15 @@ export default function Agents({ active }) {
   const [show, setShow] = useState(false);
   const [busy, setBusy] = useState(false);
 
+  const shown = useRef(null);
   const load = useCallback(async () => {
     try {
       const i = await api.agentGet();
+      const prev = shown.current;
+      shown.current = i;
       setInfo(i);
-      setDraft((d) => d || { enabled: i.enabled, port: i.port, level: i.level });
+      // Follow the server unless the user has unsaved edits.
+      setDraft((d) => (!d || !prev || (d.enabled === prev.enabled && Number(d.port) === prev.port && d.level === prev.level) ? { enabled: i.enabled, port: i.port, level: i.level } : d));
     } catch (e) {
       toast(errText(e), "error");
     }
@@ -68,8 +73,11 @@ export default function Agents({ active }) {
   const decide = (id, approve) => api.agentDecide(id, approve).catch((e) => toast(errText(e), "error"));
   const rotate = async () => {
     try {
+      // Agents we set up keep working: they get the new token straight away.
+      const ours = (await api.agentsDetect().catch(() => [])).filter((a) => a.configured).map((a) => a.id);
       setInfo(await api.agentRotateToken());
-      toast("New token created. Update any agent that used the old one.");
+      if (ours.length) await api.agentsConfigure(ours);
+      toast(ours.length ? "New token created and applied to the agents you had set up." : "New token created. Update any agent that used the old one.");
     } catch (e) {
       toast(errText(e), "error");
     }
@@ -103,6 +111,8 @@ export default function Agents({ active }) {
           </div>
         </div>
       )}
+
+      <AgentSetup info={info} onChanged={load} />
 
       <div className="pref-sec">
         <h3>
@@ -161,7 +171,7 @@ export default function Agents({ active }) {
 
       {info.enabled && (
         <div className="pref-sec">
-          <h3>Connect an agent</h3>
+          <h3>Connect another agent by hand</h3>
           <div className="pref-box">
             <div className="pref-path">
               {info.url}

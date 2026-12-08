@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 
 // Every global action, its group and default key. Users can rebind any of them (stored in localStorage).
-// "open:<app>" actions are handled by the active desktop, server actions by the app shell.
+// "open:<app>" actions are handled by the active desktop; server, "home" and "go:<page>" actions by the app shell.
 const APP_KEYS = [
   ["files", "Files", "Ctrl+Alt+F"],
   ["terminal", "Terminal", "Ctrl+Alt+T"],
@@ -18,9 +18,6 @@ const APP_KEYS = [
   ["activity", "Activity", "Ctrl+Alt+A"],
   ["logs", "Logs", "Ctrl+Alt+G"],
   ["security", "Security", "Ctrl+Alt+E"],
-  ["preferences", "Preferences", "Ctrl+Alt+I"],
-  ["agents", "Agents", "Ctrl+Alt+J"],
-  ["shortcuts", "Keyboard Shortcuts", "Ctrl+Slash"],
 ];
 
 export const ACTIONS = [
@@ -41,6 +38,12 @@ export const ACTIONS = [
   { id: "prevServer", group: "Servers", label: "Previous server", def: "Alt+BracketLeft" },
   { id: "newServer", group: "Servers", label: "Connect to another server", def: "Ctrl+Alt+N" },
   ...Array.from({ length: 9 }, (_, i) => ({ id: `server:${i + 1}`, group: "Servers", label: `Switch to server ${i + 1}`, def: `Alt+${i + 1}` })),
+
+  { id: "home", group: "Home", label: "Go to Home (all servers)", def: "Alt+Home" },
+  { id: "go:notifications", group: "Home", label: "Notifications", def: "Ctrl+Alt+B" },
+  { id: "go:agents", group: "Home", label: "AI agents", def: "Ctrl+Alt+J" },
+  { id: "go:preferences", group: "Home", label: "Preferences", def: "Ctrl+Alt+I" },
+  { id: "go:shortcuts", group: "Home", label: "Keyboard shortcuts", def: "Ctrl+Slash" },
 
   ...APP_KEYS.map(([id, label, def]) => ({ id: `open:${id}`, group: "Open app", label, def })),
 ];

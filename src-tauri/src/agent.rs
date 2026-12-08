@@ -594,3 +594,24 @@ mod tests {
         assert!(defs.as_array().unwrap().iter().all(|t| t["inputSchema"]["type"] == "object"));
     }
 }
+
+/// Address and token an agent needs to connect.
+pub fn endpoint() -> (String, String) {
+    let i = info();
+    (i.url, i.token)
+}
+
+/// Turn the agent server on (keeping its port and access level) when it is off.
+pub async fn ensure_enabled(app: &AppHandle) {
+    let was_off = {
+        let mut c = cfg_cell().lock().unwrap();
+        let off = !c.enabled;
+        c.enabled = true;
+        off
+    };
+    if was_off {
+        save_cfg();
+        restart(app);
+        tokio::time::sleep(Duration::from_millis(150)).await;
+    }
+}

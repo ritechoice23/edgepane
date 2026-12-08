@@ -9,15 +9,12 @@ const Sites = lazy(() => import("../views/Sites.jsx"));
 const Settings = lazy(() => import("../views/Settings.jsx"));
 const Cron = lazy(() => import("../views/Cron.jsx"));
 const Updates = lazy(() => import("../views/Updates.jsx"));
-const Shortcuts = lazy(() => import("../views/Shortcuts.jsx"));
 const Firewall = lazy(() => import("../views/Firewall.jsx"));
 const Users = lazy(() => import("../views/Users.jsx"));
 const Overview = lazy(() => import("../views/Overview.jsx"));
 const Activity = lazy(() => import("../views/Activity.jsx"));
 const Logs = lazy(() => import("../views/Logs.jsx"));
 const Security = lazy(() => import("../views/Security.jsx"));
-const Preferences = lazy(() => import("../views/Preferences.jsx"));
-const Agents = lazy(() => import("../views/Agents.jsx"));
 import { UiIcon } from "../components/Icons.jsx";
 
 // Every app the "OS" can launch. `single` apps reuse their one window.
@@ -37,13 +34,10 @@ export const APPS = {
   activity: { title: "Activity", icon: "history", color: ["#c084fc", "#7e22ce"], w: 980, h: 640, Component: Activity, desktop: true, single: true },
   logs: { title: "Logs", icon: "logs", color: ["#f59e0b", "#b45309"], w: 960, h: 600, Component: Logs, desktop: true, single: true },
   security: { title: "Security", icon: "shield", color: ["#f472b6", "#be185d"], w: 900, h: 620, Component: Security, desktop: true, single: true },
-  preferences: { title: "Preferences", icon: "config", color: ["#94a3b8", "#334155"], w: 640, h: 640, Component: Preferences, desktop: true, single: true },
-  agents: { title: "Agents", icon: "agent", color: ["#e879f9", "#a21caf"], w: 720, h: 660, Component: Agents, desktop: true, single: true },
-  shortcuts: { title: "Keyboard Shortcuts", icon: "keyboard", color: ["#818cf8", "#4f46e5"], w: 640, h: 600, Component: Shortcuts, desktop: true, single: true },
   editor: { title: "Text Editor", icon: "editor", color: ["#f472b6", "#d02f87"], w: 760, h: 520, Component: Editor },
 };
 
-export const PINNED = ["files", "terminal", "overview", "websites", "services", "firewall", "users", "software", "updates", "cron", "monitor", "activity", "logs", "security", "agents", "settings", "preferences"];
+export const PINNED = ["files", "terminal", "overview", "websites", "services", "firewall", "users", "software", "updates", "cron", "monitor", "activity", "logs", "security", "settings"];
 
 export function AppIcon({ app, size = 52, glyph }) {
   const a = APPS[app];

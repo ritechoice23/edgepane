@@ -5,7 +5,8 @@ import { formatCombo, useBindings } from "../shortcuts.js";
 import { useToast } from "../components/Toast.jsx";
 import Modal from "../components/Modal.jsx";
 import { UiIcon } from "../components/Icons.jsx";
-import { useAlerts } from "../useAlerts.js";
+import { useAlerts, useNotifications } from "../notifications.js";
+import Notifications from "../components/Notifications.jsx";
 import SysButtons from "../components/SysButtons.jsx";
 
 const SunIcon = () => (
@@ -45,8 +46,13 @@ const PlusIcon = () => (
 /** Centered server pill + dropdown: switch between open servers, reopen saved ones, add another. */
 function ServerSwitcher({ session, servers, activeId, active, onSwitch, onAdd, onClose }) {
   const keys = useBindings();
+  const allAlerts = useAlerts();
   const [open, setOpen] = useState(false);
   const [saved, setSaved] = useState([]);
+  const state = (id) => {
+    const a = allAlerts.filter((x) => x.conn === id);
+    return a.some((x) => x.severity === "crit") ? "bad" : a.length ? "warn" : "";
+  };
   const ref = useRef(null);
 
   useEffect(() => {
@@ -79,7 +85,7 @@ function ServerSwitcher({ session, servers, activeId, active, onSwitch, onAdd, o
   return (
     <div className="tb-center" ref={ref}>
       <button className={`server-pill ${open ? "open" : ""}`} onClick={() => setOpen(!open)} title={`Switch server (${formatCombo(keys.serverMenu)})`}>
-        <i className="dot" />
+        <i className={`dot ${state(session.id)}`} />
         <span className="srv-name">{session.label}</span>
         {servers.length > 1 && <span className="srv-count">{servers.length}</span>}
         <Chevron />
@@ -90,7 +96,7 @@ function ServerSwitcher({ session, servers, activeId, active, onSwitch, onAdd, o
           {servers.map((x, i) => (
             <div key={x.id} className={`srv-row ${x.id === activeId ? "cur" : ""}`}>
               <button className="srv-main" onClick={pick(() => onSwitch(x.id))}>
-                <i className="dot" />
+                <i className={`dot ${state(x.id)}`} />
                 <span className="srv-lbl">
                   <b>{x.label}</b>
                   <small>
@@ -125,6 +131,43 @@ function ServerSwitcher({ session, servers, activeId, active, onSwitch, onAdd, o
             </span>
             <span className="hint">{formatCombo(keys.newServer)}</span>
           </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** The bell: a list of what needs attention, each with a short explanation and a button that goes straight to the fix. */
+function Bell({ onAction, onHome }) {
+  const { count, crit } = useNotifications();
+  const [open, setOpen] = useState(false);
+  const ref = useRef(null);
+  useEffect(() => {
+    if (!open) return;
+    const off = (e) => !ref.current?.contains(e.target) && setOpen(false);
+    const esc = (e) => e.key === "Escape" && setOpen(false);
+    window.addEventListener("pointerdown", off);
+    window.addEventListener("keydown", esc);
+    return () => {
+      window.removeEventListener("pointerdown", off);
+      window.removeEventListener("keydown", esc);
+    };
+  }, [open]);
+  return (
+    <div className="menu bell-wrap" ref={ref}>
+      <button className={`menu-btn bell ${open ? "open" : ""} ${count && !crit ? "warn" : ""}`} onClick={() => setOpen(!open)} title={count ? `${count} need attention` : "Notifications"}>
+        <UiIcon name="bell" size={15} />
+        {count > 0 && <span className="count">{count}</span>}
+      </button>
+      {open && (
+        <div className="menu-pop bell-pop">
+          <div className="bell-head">
+            <b>Notifications</b>
+            <button className="btn ghost sm" onClick={() => (setOpen(false), onHome("notifications"))}>
+              See all
+            </button>
+          </div>
+          <Notifications compact limit={5} onAction={(a) => (setOpen(false), onAction(a))} />
         </div>
       )}
     </div>
@@ -184,10 +227,8 @@ export function fmtUptime(secs) {
   return `${m}m`;
 }
 
-export default function TopBar({ session, wins, focusId, elevated, setElevated, onDisconnect, showDesktop, toggleMc, active, servers, activeId, onSwitch, onAddServer, onCloseServer, openApp }) {
+export default function TopBar({ session, wins, focusId, elevated, setElevated, onDisconnect, showDesktop, toggleMc, active, servers, activeId, onSwitch, onAddServer, onCloseServer, onHome, onAction, openApp }) {
   const keys = useBindings();
-  const alerts = useAlerts(session.id);
-  const crit = alerts.some((a) => a.severity === "crit");
   const toast = useToast();
   const [pref, setPref, resolved] = useThemePref();
   const [info, setInfo] = useState(null);
@@ -243,6 +284,9 @@ export default function TopBar({ session, wins, focusId, elevated, setElevated, 
   return (
     <div className="topbar" data-tauri-drag-region>
       <div className="tb-left" data-tauri-drag-region>
+        <button className="menu-btn desk-btn home-btn" onClick={() => onHome()} title={`Home: all servers, notifications, agents and preferences (${formatCombo(keys.home)})`}>
+          <UiIcon name="home" size={15} />
+        </button>
       <ServerSwitcher session={session} servers={servers} activeId={activeId} active={active} onSwitch={onSwitch} onAdd={onAddServer} onClose={onCloseServer} />
         <button className="menu-btn desk-btn" onClick={showDesktop} title={`Show Desktop (${formatCombo(keys.showDesktop)})`}>
           <svg width="16" height="14" viewBox="0 0 15 13" fill="none">
@@ -274,10 +318,7 @@ export default function TopBar({ session, wins, focusId, elevated, setElevated, 
         <span className="stat" title="Server address">
           {info?.ip || session.host}
         </span>
-        <button className={`menu-btn bell ${alerts.length && !crit ? "warn" : ""}`} onClick={() => openApp("overview")} title={alerts.length ? alerts.map((a) => a.message).join(String.fromCharCode(10)) : "Everything looks fine"}>
-          <UiIcon name="bell" size={15} />
-          {alerts.length > 0 && <span className="count">{alerts.length}</span>}
-        </button>
+        <Bell onAction={onAction} onHome={onHome} />
         {!session.isRoot && (
           <button className={`sudo ${elevated ? "on" : ""}`} onClick={() => setElevated(!elevated)} title={`When on, Files and the Editor run with sudo (${formatCombo(keys.toggleSudo)})`}>
             <LockIcon open={elevated} />
