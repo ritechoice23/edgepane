@@ -36,6 +36,15 @@ function Shell() {
     return () => off?.();
   }, [toast]);
 
+  // An agent asking permission needs a human, whichever window is in front.
+  useEffect(() => {
+    let off, seen = new Set();
+    listen("agent-approval", (e) => {
+      for (const p of e.payload) if (!seen.has(p.id)) (seen.add(p.id), toast(`An AI agent wants to ${p.summary}. Open Agents to answer.`, "error"));
+    }).then((f) => (off = f)).catch(() => {});
+    return () => off?.();
+  }, [toast]);
+
   const switchTo = useCallback((id) => setActiveId(id), []);
 
   const onConnected = (c, req, profile) => {

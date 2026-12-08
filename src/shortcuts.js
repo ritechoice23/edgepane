@@ -19,6 +19,7 @@ const APP_KEYS = [
   ["logs", "Logs", "Ctrl+Alt+G"],
   ["security", "Security", "Ctrl+Alt+E"],
   ["preferences", "Preferences", "Ctrl+Alt+I"],
+  ["agents", "Agents", "Ctrl+Alt+J"],
   ["shortcuts", "Keyboard Shortcuts", "Ctrl+Slash"],
 ];
 

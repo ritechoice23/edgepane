@@ -233,12 +233,21 @@ async fn read_request(sock: &mut TcpStream) -> Option<(String, String, HashMap<S
     Some((method, path, headers, body))
 }
 
-async fn handle(app: AppHandle, mut sock: TcpStream) {
-    let Some((method, path, headers, body)) = read_request(&mut sock).await else { return };
+async fn handle(app: AppHandle, sock: TcpStream) {
     let (token, port) = {
         let c = cfg_cell().lock().unwrap();
         (c.token.clone(), c.port)
     };
+    serve(sock, token, port, |req| async move { rpc(&app, &req).await }).await;
+}
+
+/// One HTTP exchange: checks who is asking, then hands the JSON-RPC body to `dispatch`.
+async fn serve<F, Fut>(mut sock: TcpStream, token: String, port: u16, dispatch: F)
+where
+    F: FnOnce(Value) -> Fut,
+    Fut: std::future::Future<Output = Option<Value>>,
+{
+    let Some((method, path, headers, body)) = read_request(&mut sock).await else { return };
     let host_ok = headers.get("host").is_some_and(|h| *h == format!("127.0.0.1:{port}") || *h == format!("localhost:{port}"));
     // A web page must never be able to drive this, so anything that looks like a browser request is refused.
     let out = if !host_ok || headers.contains_key("origin") {
@@ -249,7 +258,7 @@ async fn handle(app: AppHandle, mut sock: TcpStream) {
         reply("405 Method Not Allowed", r#"{"error":"POST /mcp"}"#)
     } else {
         match serde_json::from_slice::<Value>(&body) {
-            Ok(req) => match rpc(&app, &req).await {
+            Ok(req) => match dispatch(req).await {
                 Some(resp) => reply("200 OK", &resp.to_string()),
                 None => reply("202 Accepted", ""),
             },
@@ -500,6 +509,64 @@ pub async fn agent_decide(app: AppHandle, id: String, approve: bool) -> Res<()> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Send one raw HTTP request to `serve` over a real socket; returns (status line, body).
+    async fn exchange(token: &str, request: impl Fn(u16) -> String) -> (String, String) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let token = token.to_string();
+        let server = tokio::spawn(async move {
+            let (sock, _) = listener.accept().await.unwrap();
+            serve(sock, token, port, |req| async move {
+                (req["method"] == "ping").then(|| json!({ "jsonrpc": "2.0", "id": req["id"], "result": {} })).or_else(|| (req["method"] != "notify").then(|| json!({ "echo": true })))
+            })
+            .await;
+        });
+        let mut c = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        let req = request(port);
+        c.write_all(req.as_bytes()).await.unwrap();
+        let mut out = String::new();
+        tokio::time::timeout(Duration::from_secs(3), c.read_to_string(&mut out)).await.unwrap_or_else(|_| panic!("no answer to: {req:?}")).unwrap();
+        server.await.unwrap();
+        let (head, body) = out.split_once("\r\n\r\n").unwrap_or((&out, ""));
+        (head.lines().next().unwrap_or("").to_string(), body.to_string())
+    }
+
+    fn post(port: u16, extra: &str, body: &str) -> String {
+        format!("POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{extra}Content-Length: {}\r\n\r\n{body}", body.len())
+    }
+
+    const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    #[tokio::test]
+    async fn http_requires_the_token() {
+        let (st, _) = exchange(TOKEN, |p| post(p, "", "{}")).await;
+        assert!(st.contains("401"), "{st}");
+        let (st, _) = exchange(TOKEN, |p| post(p, "Authorization: Bearer nope\r\n", "{}")).await;
+        assert!(st.contains("401"), "{st}");
+        let (st, body) = exchange(TOKEN, |p| post(p, &format!("Authorization: Bearer {TOKEN}\r\n"), r#"{"jsonrpc":"2.0","id":7,"method":"ping"}"#)).await;
+        assert!(st.contains("200"), "{st}");
+        assert_eq!(serde_json::from_str::<Value>(&body).unwrap()["id"], 7);
+    }
+
+    #[tokio::test]
+    async fn http_rejects_browsers_and_odd_requests() {
+        let auth = format!("Authorization: Bearer {TOKEN}\r\n");
+        // a web page (Origin header) can never reach it, even with a leaked token
+        let (st, _) = exchange(TOKEN, |p| post(p, &format!("{auth}Origin: https://evil.example\r\n"), "{}")).await;
+        assert!(st.contains("403"), "{st}");
+        // DNS rebinding: wrong Host header
+        let (st, _) = exchange(TOKEN, |p| format!("POST /mcp HTTP/1.1\r\nHost: evil.example:{p}\r\n{auth}Content-Length: 2\r\n\r\n{{}}")).await;
+        assert!(st.contains("403"), "{st}");
+        // only POST /mcp
+        let (st, _) = exchange(TOKEN, |p| format!("GET /mcp HTTP/1.1\r\nHost: 127.0.0.1:{p}\r\n{auth}\r\n")).await;
+        assert!(st.contains("405"), "{st}");
+        let (st, _) = exchange(TOKEN, |p| post(p, &auth, "not json")).await;
+        assert!(st.contains("400"), "{st}");
+        // notifications (no response body) are acknowledged with 202
+        let (st, body) = exchange(TOKEN, |p| post(p, &auth, r#"{"jsonrpc":"2.0","method":"notify"}"#)).await;
+        assert!(st.contains("202") && body.is_empty(), "{st}");
+    }
 
     #[test]
     fn secrets_are_not_readable() {

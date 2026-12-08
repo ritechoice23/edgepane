@@ -95,6 +95,13 @@ const raw = {
   baselineSet: (id) => invoke("baseline_set", { id }),
   fpInfo: (server) => invoke("fp_info", { server }),
   loginReview: (id) => invoke("login_review", { id }),
+
+  // local agent interface
+  agentGet: () => invoke("agent_get"),
+  agentSet: (enabled, port, level) => invoke("agent_set", { enabled, port, level }),
+  agentRotateToken: () => invoke("agent_rotate_token"),
+  agentPending: () => invoke("agent_pending"),
+  agentDecide: (id, approve) => invoke("agent_decide", { id, approve }),
 };
 
 const auditAppend = (id, entry) => invoke("audit_append", { id, entry }).catch(() => {});
