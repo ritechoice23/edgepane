@@ -70,7 +70,7 @@ export const NGINX = {
         { key: "error_log", label: "Error log", type: "text", placeholder: "/var/log/nginx/example.error.log" },
       ] },
     ],
-    add: [["location", "Location (a URL path)", "/", [["try_files", "$uri $uri/ =404"]]]],
+    add: [["location", "Location (a URL path)", "/new-path", [["try_files", "$uri $uri/ =404"]]]],
   },
   location: {
     title: "Location",
@@ -132,7 +132,7 @@ export const APACHE = {
       ] },
       { group: "Includes", fields: [{ key: "IncludeOptional", label: "Included files", type: "multi", placeholder: "conf-enabled/*.conf" }] },
     ],
-    add: [["VirtualHost", "Website (VirtualHost)", "*:80", [["ServerName", "example.com"], ["DocumentRoot", "/var/www/html"]]], ["Directory", "Folder rules (Directory)", "/var/www/", [["Require", "all granted"]]]],
+    add: [["VirtualHost", "Website (VirtualHost)", "*:80", [["ServerName", "example.com"], ["DocumentRoot", "/var/www/html"]]], ["Directory", "Folder rules (Directory)", "/var/www/new-folder", [["Require", "all granted"]]]],
   },
   VirtualHost: {
     title: "Website",
@@ -169,7 +169,7 @@ export const APACHE = {
         { key: "LogLevel", label: "Log detail", type: "select", def: "warn", options: [["error", "Errors only"], ["warn", "Warnings"], ["info", "Info"], ["debug", "Debug"]] },
       ] },
     ],
-    add: [["Directory", "Folder rules (Directory)", "/var/www/example", [["Options", "-Indexes +FollowSymLinks"], ["AllowOverride", "All"], ["Require", "all granted"]]], ["Location", "URL rules (Location)", "/", [["Require", "all granted"]]]],
+    add: [["Directory", "Folder rules (Directory)", "/var/www/new-folder", [["Options", "-Indexes +FollowSymLinks"], ["AllowOverride", "All"], ["Require", "all granted"]]], ["Location", "URL rules (Location)", "/new-path", [["Require", "all granted"]]]],
   },
   Directory: dirRules("Folder rules"),
   Location: dirRules("URL rules"),

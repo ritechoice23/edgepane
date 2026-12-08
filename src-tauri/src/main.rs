@@ -72,6 +72,7 @@ fn main() {
             manage::paths_exist,
             manage::conf_read,
             manage::conf_apply,
+            manage::conf_write,
             manage::units_apply,
             admin::power_action,
             admin::cron_read,

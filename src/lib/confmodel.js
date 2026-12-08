@@ -344,8 +344,16 @@ export function setKv(text, style, section, key, value) {
     lines.splice(example + 1, 0, make(lines[example].match(/^\s*/)[0], defSep));
     return lines.join("\n");
   }
-  let at = sc.to;
-  while (at > sc.from && !lines[at - 1].trim()) at--;
+  // A brand-new key with no section given goes with the file's main settings (php.ini's [PHP]),
+  // not at the very end under whatever the last section happens to be.
+  let ins = sc;
+  if (section === undefined && style !== "space") {
+    const all = scopes(lines, style);
+    const used = (s) => lines.slice(s.from, s.to).some((l) => l.trim() && !isComment(l) && re.test(l));
+    ins = all.find((s) => s.name === null && used(s)) || all.find((s) => s.name !== null) || all[0];
+  }
+  let at = ins.to;
+  while (at > ins.from && !lines[at - 1].trim()) at--;
   lines.splice(at, 0, make("", defSep));
   return lines.join("\n");
 }

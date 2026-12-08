@@ -740,6 +740,61 @@ pub async fn conf_apply(
     }
 }
 
+/// Save a whole config file from the editor: back it up, write it, let the server check it, and put the
+/// old file back if the check fails. Only then reload. Same safety net as `conf_apply`, for full text.
+#[tauri::command]
+pub async fn conf_write(
+    state: State<'_, AppState>,
+    id: String,
+    path: String,
+    content: String,
+    check: String,
+    units: Vec<String>,
+    mode: String,
+) -> Res<ApplyResult> {
+    if !valid_path(&path) || !path.starts_with("/etc/") {
+        return Err("Only files under /etc can be checked and reloaded here".into());
+    }
+    if content.len() > 2 * 1024 * 1024 {
+        return Err("File is larger than 2 MB".into());
+    }
+    let check = check_cmd(&check)?;
+    let c = conn(&state, &id)?;
+    let old = read_conf_file(&c, &path).await.ok();
+    if let Some(text) = &old {
+        state.store.snap_put(&crate::store::meta(&state, &id).key, "file", &path, text, "before edit", true);
+    }
+    let bak = format!("{path}.edge-bak");
+    if old.is_some() {
+        let o = c.run(&format!("cp -p -- {} {}", sq(&path), sq(&bak)), true, None).await?;
+        if o.code != Some(0) {
+            return Err(format!("Cannot back up {path}: {}", o.stderr.trim()));
+        }
+    }
+    let o = c.run(&format!("cat > {}", sq(&path)), true, Some(content.into_bytes())).await?;
+    if o.code != Some(0) {
+        return Err(format!("Cannot write {path}: {}", o.stderr.trim()));
+    }
+    if let Some(cmd) = check {
+        let o = c.run(&cmd, true, None).await?;
+        if o.code != Some(0) {
+            if old.is_some() {
+                let _ = c.run(&format!("cp -p -- {} {}", sq(&bak), sq(&path)), true, None).await;
+            }
+            return Err(format!("The server rejected this configuration, so nothing was changed.\n{}{}", o.stdout, o.stderr).trim().to_string());
+        }
+    }
+    if mode != "reload" || units.is_empty() {
+        return Ok(ApplyResult { message: "Saved".into() });
+    }
+    let o = c.run(&unit_script(&units, "reload")?, true, None).await?;
+    if o.code == Some(0) {
+        Ok(ApplyResult { message: "Saved and reloaded".into() })
+    } else {
+        Err(format!("Saved, but the service could not be reloaded: {}{}", o.stdout, o.stderr).trim().to_string())
+    }
+}
+
 #[tauri::command]
 pub async fn units_apply(state: State<'_, AppState>, id: String, units: Vec<String>, mode: String) -> Res<String> {
     let c = conn(&state, &id)?;

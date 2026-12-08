@@ -14,6 +14,16 @@ const savedView = () => {
   }
 };
 
+/** Files whose service can validate them and reload; null means a plain save. Only /etc is supported by the backend. */
+function applyPlan(path, form) {
+  if (!form || !path.startsWith("/etc/")) return null;
+  if (form.kind === "tree") {
+    return form.syntax === "nginx" ? { check: "nginx", units: ["nginx"], mode: "reload" } : { check: "apache", units: ["apache2", "httpd"], mode: "reload" };
+  }
+  const m = form.target?.meta(path);
+  return m && m.mode === "reload" ? { check: m.check, units: m.units, mode: "reload" } : null;
+}
+
 const LANGS = {
   js: "JavaScript", mjs: "JavaScript", ts: "TypeScript", tsx: "TSX", jsx: "JSX", py: "Python", sh: "Shell", bash: "Shell", php: "PHP", rb: "Ruby",
   go: "Go", rs: "Rust", c: "C", cpp: "C++", java: "Java", sql: "SQL", html: "HTML", css: "CSS", json: "JSON", yml: "YAML", yaml: "YAML", toml: "TOML",
@@ -73,9 +83,17 @@ export default function Editor({ session, elevated, path, setTitle, guard }) {
   const save = async () => {
     try {
       const content = textRef.current;
-      await api.writeText(session.id, path, content, elevated);
-      setOrig(content);
-      toast(`Saved ${name}`);
+      const plan = elevated ? applyPlan(path, form) : null;
+      if (plan) {
+        // the server checks the new config first and the old file is restored if it refuses
+        const r = await api.confWrite(session.id, path, content, plan.check, plan.units, plan.mode);
+        setOrig(content);
+        toast(r.message);
+      } else {
+        await api.writeText(session.id, path, content, elevated);
+        setOrig(content);
+        toast(`Saved ${name}`);
+      }
     } catch (e) {
       toast(errText(e), "error");
     }

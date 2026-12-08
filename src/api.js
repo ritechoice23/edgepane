@@ -33,6 +33,7 @@ const raw = {
   pathsExist: (id, patterns) => invoke("paths_exist", { id, patterns }),
   confRead: (id, path, style, keys) => invoke("conf_read", { id, path, style, keys }),
   confApply: (id, path, style, changes, check, units, mode) => invoke("conf_apply", { id, path, style, changes, check, units, mode }),
+  confWrite: (id, path, content, check, units, mode) => invoke("conf_write", { id, path, content, check, units, mode }),
   unitsApply: (id, units, mode) => invoke("units_apply", { id, units, mode }),
   powerAction: (id, action) => invoke("power_action", { id, action }),
   cronRead: (id, scope) => invoke("cron_read", { id, scope }),

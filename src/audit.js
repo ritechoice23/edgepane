@@ -21,6 +21,7 @@ export const AUDITED = {
   appRemove: ["software", (job, pm, pkgs) => ["Removed software", list(pkgs), pm]],
   siteToggle: ["sites", (server, name, enable) => [`${onOff(enable, "Enabled", "Disabled")} site ${name}`, name, server]],
   siteCreate: ["sites", (job, site) => ["Created site", site?.domain || site?.name || ""]],
+  confWrite: ["settings", (path) => ["Saved config", path, ""]],
   confApply: ["settings", (path, style, changes) => ["Changed settings", path, list((changes || []).map((c) => c.key), 6)]],
   powerAction: ["power", (action) => [action === "reboot" ? "Rebooted the server" : "Shut the server down"]],
   cronWrite: ["cron", (scope) => ["Edited crontab", scope]],

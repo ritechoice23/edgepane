@@ -136,6 +136,9 @@ assert.equal(setKv(INI, "ini", undefined, "memory_limit", "1G").includes("memory
 o = setKv(SSH, "space", undefined, "X11Forwarding", "no");
 assert.ok(o.indexOf("X11Forwarding no") < o.indexOf("Match User bob"), o);
 assert.equal(getKv(SSH, "space", undefined, "PasswordAuthentication"), "yes");
+o = setKv(INI, "ini", undefined, "display_errors", "Off");
+assert.ok(o.indexOf("display_errors = Off") > o.indexOf("expose_php") && o.indexOf("display_errors") < o.indexOf("[Date]"), "new php.ini keys go in [PHP]");
+assert.equal(setKv("a = 1\n", "eq", undefined, "b", "2"), "a = 1\nb = 2\n");
 
 // ---- detection
 assert.deepEqual(detectForm("/etc/nginx/sites-available/x", "server {}"), { kind: "tree", syntax: "nginx" });
