@@ -1,0 +1,144 @@
+/*
+ * Design tokens. Components never use raw colors: they read these semantic
+ * variables, and [data-theme] swaps the whole palette.
+ */
+
+:root {
+  /* type */
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "SF Mono", "Cascadia Mono", "JetBrains Mono", Consolas, ui-monospace, monospace;
+  --fs-xs: 11.5px;
+  --fs-sm: 12.5px;
+  --fs-md: 13.5px;
+  --fs-lg: 16px;
+  --fs-xl: 20px;
+
+  /* shape + motion */
+  --r-sm: 6px;
+  --r-md: 9px;
+  --r-lg: 14px;
+  --r-win: 11px;
+  --ease: cubic-bezier(0.2, 0.9, 0.3, 1.1);
+
+  --accent: #0a84ff;
+  --accent-fg: #ffffff;
+}
+
+/* ------------------------------------------------------------------ dark */
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  --bg: #0e1118;
+  --surface: #161a25; /* window body */
+  --surface-2: #1d2230; /* toolbars, titlebars, table heads */
+  --surface-3: #262c3e;
+  --glass: rgba(36, 40, 58, 0.74); /* menus, sheets, spotlight */
+  --glass-strong: rgba(30, 33, 48, 0.94);
+  --bar-bg: rgba(16, 18, 30, 0.55);
+  --bar-fg: #eef1fa;
+
+  --text: #e8ecf6;
+  --text-2: #a3adc4;
+  --text-3: #6f7a92;
+
+  --hair: rgba(255, 255, 255, 0.085);
+  --hair-strong: rgba(0, 0, 0, 0.55);
+  --fill: rgba(255, 255, 255, 0.06);
+  --fill-hover: rgba(255, 255, 255, 0.11);
+  --fill-active: rgba(255, 255, 255, 0.16);
+  --input-bg: rgba(0, 0, 0, 0.28);
+
+  --ok: #34d399;
+  --ok-bg: rgba(52, 211, 153, 0.14);
+  --warn: #fbbf24;
+  --warn-bg: rgba(251, 191, 36, 0.14);
+  --bad: #fb7185;
+  --bad-bg: rgba(251, 113, 133, 0.14);
+
+  --shadow-win: 0 10px 30px rgba(0, 0, 0, 0.45), 0 0 0 0.5px #000;
+  --shadow-win-focus: 0 30px 80px rgba(0, 0, 0, 0.65), 0 0 0 0.5px #000;
+  --shadow-pop: 0 18px 50px rgba(0, 0, 0, 0.55);
+
+  --desk-fg: #ffffff;
+  --desk-shadow: 0 1px 3px rgba(0, 0, 0, 0.75);
+  --wall:
+    radial-gradient(1100px 700px at 12% 8%, #8b3dff 0%, transparent 58%),
+    radial-gradient(1000px 700px at 92% 18%, #2d6bff 0%, transparent 58%),
+    radial-gradient(900px 600px at 62% 105%, #ff7a2f 0%, transparent 62%),
+    radial-gradient(800px 600px at 0% 100%, #ff3d8b 0%, transparent 60%), #0d1022;
+  --wall-veil: linear-gradient(transparent, rgba(0, 0, 0, 0.16));
+  --scrim: rgba(6, 8, 18, 0.6);
+
+  /* terminal */
+  --term-bg: #0b0e14;
+  --term-fg: #d6dbe6;
+
+  /* monitor meters (htop palette, tuned) */
+  --m-user: #34d399;
+  --m-nice: #60a5fa;
+  --m-sys: #fb7185;
+  --m-virt: #22d3ee;
+  --m-buf: #60a5fa;
+  --m-cache: #fbbf24;
+  --m-track: rgba(255, 255, 255, 0.07);
+}
+
+/* ----------------------------------------------------------------- light */
+[data-theme="light"] {
+  color-scheme: light;
+
+  --bg: #eceef5;
+  --surface: #ffffff;
+  --surface-2: #f4f5fa;
+  --surface-3: #e8eaf2;
+  --glass: rgba(255, 255, 255, 0.78);
+  --glass-strong: rgba(255, 255, 255, 0.96);
+  --bar-bg: rgba(255, 255, 255, 0.55);
+  --bar-fg: #1c2132;
+
+  --text: #1b2030;
+  --text-2: #5a6479;
+  --text-3: #8b94a7;
+
+  --hair: rgba(15, 20, 40, 0.1);
+  --hair-strong: rgba(15, 20, 40, 0.2);
+  --fill: rgba(15, 20, 40, 0.05);
+  --fill-hover: rgba(15, 20, 40, 0.085);
+  --fill-active: rgba(15, 20, 40, 0.13);
+  --input-bg: #ffffff;
+
+  --accent: #0a72ec;
+
+  --ok: #14925a;
+  --ok-bg: rgba(20, 146, 90, 0.12);
+  --warn: #b86e00;
+  --warn-bg: rgba(184, 110, 0, 0.12);
+  --bad: #d4304a;
+  --bad-bg: rgba(212, 48, 74, 0.1);
+
+  --shadow-win: 0 8px 28px rgba(30, 40, 80, 0.2), 0 0 0 0.5px rgba(15, 20, 40, 0.3);
+  --shadow-win-focus: 0 26px 70px rgba(30, 40, 80, 0.32), 0 0 0 0.5px rgba(15, 20, 40, 0.35);
+  --shadow-pop: 0 16px 44px rgba(30, 40, 80, 0.25);
+
+  --desk-fg: #1b2030;
+  --desk-shadow: 0 1px 2px rgba(255, 255, 255, 0.8);
+  --wall:
+    radial-gradient(1100px 700px at 10% 5%, #ffc9e3 0%, transparent 58%),
+    radial-gradient(1000px 700px at 95% 15%, #bcd6ff 0%, transparent 58%),
+    radial-gradient(900px 600px at 60% 105%, #ffe2b8 0%, transparent 62%),
+    radial-gradient(800px 600px at 0% 100%, #d6ccff 0%, transparent 60%), #eef0fa;
+  --wall-veil: linear-gradient(transparent, rgba(255, 255, 255, 0.1));
+  --scrim: rgba(235, 238, 248, 0.55);
+
+  --term-bg: #fbfbfe;
+  --term-fg: #1f2430;
+
+  --m-user: #12a066;
+  --m-nice: #2f6fe4;
+  --m-sys: #e0405a;
+  --m-virt: #0e93b4;
+  --m-buf: #2f6fe4;
+  --m-cache: #e0a100;
+  --m-track: rgba(15, 20, 40, 0.07);
+}

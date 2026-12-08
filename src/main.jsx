@@ -1,0 +1,13 @@
+import React from "react";
+import { createRoot } from "react-dom/client";
+import App from "./App.jsx";
+import { initTheme } from "./theme.js";
+import "@xterm/xterm/css/xterm.css";
+import "./styles/tokens.css";
+import "./styles/base.css";
+import "./styles/os.css";
+import "./styles/monitor.css";
+import "./styles/apps.css";
+
+initTheme();
+createRoot(document.getElementById("root")).render(<App />);
