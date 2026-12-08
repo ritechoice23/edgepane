@@ -1,0 +1,667 @@
+//! Server administration: power, cron, package updates and repositories.
+
+use base64::Engine;
+use serde::Serialize;
+use tauri::{AppHandle, State};
+
+use crate::commands::{conn, safe_name, AppState, Res};
+use crate::manage::{apply_changes, Change, Style};
+use crate::ssh::{sq, Conn};
+
+const PM_SCRIPT: &str = "for p in apt-get dnf yum pacman apk zypper; do command -v $p >/dev/null 2>&1 && { echo $p; break; }; done";
+
+async fn detect_pm(c: &Conn) -> Res<String> {
+    let pm = c.run_ok(PM_SCRIPT, false).await?.trim().to_string();
+    if pm.is_empty() {
+        Err("No supported package manager found (apt, dnf, yum, pacman, apk, zypper)".into())
+    } else {
+        Ok(pm)
+    }
+}
+
+fn fail_text(o: &crate::ssh::ExecOut) -> String {
+    let t = format!("{}{}", o.stdout, o.stderr);
+    let t = t.trim();
+    if t.is_empty() { format!("Command failed (exit {:?})", o.code) } else { t.to_string() }
+}
+
+// -------------------------------------------------------------------- power
+
+#[tauri::command]
+pub async fn power_action(state: State<'_, AppState>, id: String, action: String) -> Res<()> {
+    let verb = match action.as_str() {
+        "reboot" => "reboot",
+        "poweroff" => "poweroff",
+        _ => return Err("Unknown power action".into()),
+    };
+    let c = conn(&state, &id)?;
+    // Detach so the SSH command returns before the machine goes down.
+    let cmd = format!("nohup sh -c 'sleep 2; systemctl {verb} || {verb}' >/dev/null 2>&1 </dev/null &");
+    let o = c.run(&cmd, true, None).await?;
+    if o.code == Some(0) { Ok(()) } else { Err(fail_text(&o)) }
+}
+
+// --------------------------------------------------------------------- cron
+
+fn scope_sudo(scope: &str) -> Res<bool> {
+    match scope {
+        "user" => Ok(false),
+        "root" => Ok(true),
+        _ => Err("Unknown crontab".into()),
+    }
+}
+
+#[tauri::command]
+pub async fn cron_read(state: State<'_, AppState>, id: String, scope: String) -> Res<String> {
+    let sudo = scope_sudo(&scope)?;
+    let c = conn(&state, &id)?;
+    let o = c.run("crontab -l 2>&1", sudo, None).await?;
+    if o.code == Some(0) {
+        Ok(o.stdout)
+    } else if o.stdout.contains("no crontab") {
+        Ok(String::new())
+    } else if o.stdout.contains("not found") {
+        Err("cron is not installed on this server. Install it from Software.".into())
+    } else {
+        Err(fail_text(&o))
+    }
+}
+
+#[tauri::command]
+pub async fn cron_write(state: State<'_, AppState>, id: String, scope: String, text: String) -> Res<()> {
+    let sudo = scope_sudo(&scope)?;
+    if text.len() > 200_000 || text.contains('\0') {
+        return Err("Crontab is too large or invalid".into());
+    }
+    let mut text = text;
+    if !text.ends_with('\n') {
+        text.push('\n');
+    }
+    let c = conn(&state, &id)?;
+    let o = c
+        .run("crontab -l > \"$HOME/.edge-crontab.bak\" 2>/dev/null; crontab - 2>&1", sudo, Some(text.into_bytes()))
+        .await?;
+    if o.code == Some(0) { Ok(()) } else { Err(fail_text(&o)) }
+}
+
+#[derive(Serialize)]
+pub struct Timer {
+    unit: String,
+    state: String,
+    next: String,
+    last: String,
+    runs: String,
+    desc: String,
+}
+
+#[derive(Serialize)]
+pub struct CronInfo {
+    service: Option<String>,
+    service_state: String,
+    service_enabled: String,
+    timers: Vec<Timer>,
+    system: Vec<String>,
+}
+
+#[tauri::command]
+pub async fn cron_info(state: State<'_, AppState>, id: String) -> Res<CronInfo> {
+    let c = conn(&state, &id)?;
+    let script = r#"
+for s in cron crond; do systemctl cat $s >/dev/null 2>&1 && { echo "@@SVC|$s|$(systemctl is-active $s 2>/dev/null)|$(systemctl is-enabled $s 2>/dev/null)"; break; }; done
+for u in $(systemctl list-units --type=timer --all --no-legend --plain 2>/dev/null | awk '{print $1}'); do
+  echo "@@TIMER|$u|$(systemctl is-active $u 2>/dev/null)|$(systemctl show -p NextElapseUSecRealtime --value $u 2>/dev/null)|$(systemctl show -p LastTriggerUSec --value $u 2>/dev/null)|$(systemctl show -p Unit --value $u 2>/dev/null)|$(systemctl show -p Description --value $u 2>/dev/null)"
+done
+for d in d hourly daily weekly monthly; do
+  for f in /etc/cron.$d/*; do [ -f "$f" ] && echo "@@SYS|cron.$d/$(basename "$f")"; done
+done
+true
+"#;
+    let out = c.run_ok(script, false).await.unwrap_or_default();
+    let mut info = CronInfo { service: None, service_state: String::new(), service_enabled: String::new(), timers: vec![], system: vec![] };
+    for line in out.lines() {
+        let p: Vec<&str> = line.split('|').collect();
+        match p.first().copied() {
+            Some("@@SVC") if p.len() >= 4 => {
+                info.service = Some(p[1].into());
+                info.service_state = p[2].into();
+                info.service_enabled = p[3].into();
+            }
+            Some("@@TIMER") if p.len() >= 7 => info.timers.push(Timer {
+                unit: p[1].into(),
+                state: p[2].into(),
+                next: p[3].into(),
+                last: p[4].into(),
+                runs: p[5].into(),
+                desc: p[6..].join("|"),
+            }),
+            Some("@@SYS") if p.len() >= 2 => info.system.push(p[1].into()),
+            _ => {}
+        }
+    }
+    Ok(info)
+}
+
+#[tauri::command]
+pub async fn cron_logs(state: State<'_, AppState>, id: String) -> Res<String> {
+    let c = conn(&state, &id)?;
+    let cmd = "journalctl -u cron -u crond -n 120 --no-pager -o short 2>&1 || grep -i cron /var/log/syslog 2>/dev/null | tail -120";
+    let plain = c.run(cmd, false, None).await?;
+    if plain.stdout.trim().is_empty() || plain.stdout.contains("not seeing messages") || plain.stdout.contains("No journal files") {
+        let o = c.run(cmd, true, None).await?;
+        if !o.stdout.trim().is_empty() {
+            return Ok(o.stdout);
+        }
+    }
+    Ok(plain.stdout)
+}
+
+// ------------------------------------------------------------------ updates
+
+#[derive(Serialize, Debug, PartialEq)]
+pub struct Upgradable {
+    name: String,
+    from: String,
+    to: String,
+    security: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateInfo {
+    pm: String,
+    upgradable: Vec<Upgradable>,
+    reboot_required: bool,
+    checked_at: Option<u64>,
+}
+
+fn parse_apt(out: &str) -> Vec<Upgradable> {
+    out.lines()
+        .filter(|l| l.contains("[upgradable"))
+        .filter_map(|l| {
+            let (head, tail) = l.split_once(' ')?;
+            let (name, suites) = head.split_once('/')?;
+            let to = tail.split_whitespace().next()?.to_string();
+            let from = l.split("from:").nth(1).map(|s| s.trim().trim_end_matches(']').trim().to_string()).unwrap_or_default();
+            Some(Upgradable { name: name.into(), from, to, security: suites.contains("security") })
+        })
+        .collect()
+}
+
+fn parse_dnf(out: &str) -> Vec<Upgradable> {
+    out.lines()
+        .take_while(|l| !l.trim().is_empty() && !l.starts_with("Obsoleting"))
+        .filter_map(|l| {
+            let p: Vec<&str> = l.split_whitespace().collect();
+            if p.len() < 3 {
+                return None;
+            }
+            Some(Upgradable { name: p[0].rsplit_once('.').map(|x| x.0).unwrap_or(p[0]).into(), from: String::new(), to: p[1].into(), security: false })
+        })
+        .collect()
+}
+
+fn parse_pacman(out: &str) -> Vec<Upgradable> {
+    out.lines()
+        .filter_map(|l| {
+            let p: Vec<&str> = l.split_whitespace().collect();
+            (p.len() >= 4).then(|| Upgradable { name: p[0].into(), from: p[1].into(), to: p[3].into(), security: false })
+        })
+        .collect()
+}
+
+fn parse_zypper(out: &str) -> Vec<Upgradable> {
+    out.lines()
+        .filter_map(|l| {
+            let p: Vec<&str> = l.split('|').map(str::trim).collect();
+            (p.len() >= 6 && p[0] == "v").then(|| Upgradable { name: p[2].into(), from: p[3].into(), to: p[4].into(), security: false })
+        })
+        .collect()
+}
+
+fn parse_apk(out: &str) -> Vec<Upgradable> {
+    out.lines()
+        .filter_map(|l| {
+            let (left, to) = l.split_once(" < ")?;
+            let left = left.trim();
+            let mut parts: Vec<&str> = left.rsplitn(3, '-').collect();
+            parts.reverse();
+            let name = if parts.len() == 3 { parts[0] } else { left };
+            Some(Upgradable { name: name.into(), from: left.trim_start_matches(name).trim_start_matches('-').into(), to: to.trim().into(), security: false })
+        })
+        .collect()
+}
+
+#[tauri::command]
+pub async fn updates_check(state: State<'_, AppState>, id: String) -> Res<UpdateInfo> {
+    let c = conn(&state, &id)?;
+    let pm = detect_pm(&c).await?;
+    let list_cmd = match pm.as_str() {
+        "apt-get" => "apt list --upgradable 2>/dev/null",
+        "dnf" | "yum" => "{pm} check-update -q 2>/dev/null",
+        "pacman" => "pacman -Qu 2>/dev/null",
+        "apk" => "apk version -l '<' 2>/dev/null",
+        _ => "zypper --quiet --non-interactive list-updates 2>/dev/null",
+    }
+    .replace("{pm}", &pm);
+    // dnf exits 100 when updates exist, so the exit code is ignored on purpose.
+    let o = c.run(&list_cmd, false, None).await?;
+    let upgradable = match pm.as_str() {
+        "apt-get" => parse_apt(&o.stdout),
+        "dnf" | "yum" => parse_dnf(&o.stdout),
+        "pacman" => parse_pacman(&o.stdout),
+        "apk" => parse_apk(&o.stdout),
+        _ => parse_zypper(&o.stdout),
+    };
+    let meta = c
+        .run_ok(
+            "[ -f /var/run/reboot-required ] && echo reboot=1 || echo reboot=0; stat -c 'checked=%Y' /var/lib/apt/lists /var/cache/dnf /var/lib/pacman/sync 2>/dev/null | sort | tail -1",
+            false,
+        )
+        .await
+        .unwrap_or_default();
+    let reboot_required = meta.contains("reboot=1");
+    let checked_at = meta.lines().find_map(|l| l.strip_prefix("checked=")).and_then(|v| v.trim().parse().ok());
+    Ok(UpdateInfo { pm, upgradable, reboot_required, checked_at })
+}
+
+#[tauri::command]
+pub async fn updates_run(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+    job: String,
+    action: String,
+    packages: Option<Vec<String>>,
+) -> Res<()> {
+    let c = conn(&state, &id)?;
+    let pm = detect_pm(&c).await?;
+    let pk = packages.unwrap_or_default();
+    if !pk.iter().all(|p| safe_name(p)) {
+        return Err("Invalid package name".into());
+    }
+    let list = pk.iter().map(|p| sq(p)).collect::<Vec<_>>().join(" ");
+    let apt = "export DEBIAN_FRONTEND=noninteractive; apt-get";
+    let cmd = match (pm.as_str(), action.as_str()) {
+        ("apt-get", "refresh") => format!("{apt} update"),
+        ("apt-get", "upgrade") if !pk.is_empty() => format!("{apt} install -y --only-upgrade -o Dpkg::Options::=--force-confold {list}"),
+        ("apt-get", "upgrade") => format!("{apt} -y -o Dpkg::Options::=--force-confold upgrade"),
+        ("apt-get", "full") => format!("{apt} -y -o Dpkg::Options::=--force-confold dist-upgrade"),
+        ("apt-get", "autoremove") => format!("{apt} -y autoremove"),
+        ("apt-get", "clean") => format!("{apt} clean && echo 'Package cache cleared.'"),
+        ("dnf" | "yum", "refresh") => format!("{pm} makecache"),
+        ("dnf" | "yum", "upgrade" | "full") => format!("{pm} -y upgrade {list}"),
+        ("dnf" | "yum", "autoremove") => format!("{pm} -y autoremove"),
+        ("dnf" | "yum", "clean") => format!("{pm} clean all"),
+        ("pacman", "refresh") => "pacman -Sy".into(),
+        ("pacman", "upgrade" | "full") => "pacman -Syu --noconfirm".into(),
+        ("pacman", "autoremove") => "orphans=$(pacman -Qdtq); [ -n \"$orphans\" ] && pacman -Rns --noconfirm $orphans || echo 'Nothing to remove.'".into(),
+        ("pacman", "clean") => "pacman -Sc --noconfirm".into(),
+        ("apk", "refresh") => "apk update".into(),
+        ("apk", "upgrade" | "full") => "apk upgrade".into(),
+        ("apk", "clean") => "apk cache clean".into(),
+        ("zypper", "refresh") => "zypper --non-interactive refresh".into(),
+        ("zypper", "upgrade") => "zypper --non-interactive update".into(),
+        ("zypper", "full") => "zypper --non-interactive dist-upgrade".into(),
+        ("zypper", "clean") => "zypper clean".into(),
+        _ => return Err(format!("'{action}' is not available with {pm}")),
+    };
+    tokio::spawn(async move { c.run_job(&app, &job, &cmd, true).await });
+    Ok(())
+}
+
+// ------------------------------------------------------------- repositories
+
+#[derive(Serialize, Default, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Repo {
+    id: String,
+    file: String,
+    kind: String,
+    /// line number (list) or stanza / section index
+    index: usize,
+    name: String,
+    uri: String,
+    suite: String,
+    components: String,
+    enabled: bool,
+    removable: bool,
+    section: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct Repos {
+    pm: String,
+    repos: Vec<Repo>,
+}
+
+fn host_of(uri: &str) -> String {
+    uri.split("://").nth(1).unwrap_or(uri).split('/').next().unwrap_or(uri).to_string()
+}
+
+/// One `deb ...` line, possibly commented out with `# `. Returns (enabled, uri, suite, components).
+fn parse_deb_line(line: &str) -> Option<(bool, String, String, String)> {
+    let t = line.trim();
+    let (enabled, body) = match t.strip_prefix('#') {
+        Some(r) => (false, r.trim_start()),
+        None => (true, t),
+    };
+    let body = body.strip_prefix("deb ")?.trim_start();
+    let mut toks: Vec<&str> = body.split_whitespace().collect();
+    if toks.first().map(|t| t.starts_with('[')).unwrap_or(false) {
+        // drop [options ...] which may contain spaces
+        let end = toks.iter().position(|t| t.ends_with(']'))?;
+        toks.drain(..=end);
+    }
+    if toks.len() < 2 || !toks[0].contains("://") && !toks[0].starts_with("file:") {
+        return None;
+    }
+    Some((enabled, toks[0].into(), toks[1].into(), toks[2..].join(" ")))
+}
+
+fn parse_repos(path: &str, text: &str) -> Vec<Repo> {
+    let removable = path.contains("sources.list.d") || path.contains("yum.repos.d");
+    let mut out = Vec::new();
+    if path.ends_with(".list") {
+        for (i, l) in text.lines().enumerate() {
+            if let Some((enabled, uri, suite, components)) = parse_deb_line(l) {
+                out.push(Repo {
+                    id: format!("{path}:{i}"),
+                    file: path.into(),
+                    kind: "list".into(),
+                    index: i,
+                    name: host_of(&uri),
+                    uri,
+                    suite,
+                    components,
+                    enabled,
+                    removable,
+                    section: None,
+                });
+            }
+        }
+    } else if path.ends_with(".sources") {
+        for (n, stanza) in text.split("\n\n").enumerate() {
+            let get = |k: &str| {
+                stanza
+                    .lines()
+                    .find_map(|l| l.strip_prefix(k).and_then(|r| r.strip_prefix(':')))
+                    .map(|v| v.trim().to_string())
+                    .unwrap_or_default()
+            };
+            let uri = get("URIs");
+            if uri.is_empty() {
+                continue;
+            }
+            out.push(Repo {
+                id: format!("{path}:{n}"),
+                file: path.into(),
+                kind: "sources".into(),
+                index: n,
+                name: host_of(uri.split_whitespace().next().unwrap_or(&uri)),
+                uri,
+                suite: get("Suites"),
+                components: get("Components"),
+                enabled: !get("Enabled").eq_ignore_ascii_case("no"),
+                removable,
+                section: None,
+            });
+        }
+    } else if path.ends_with(".repo") {
+        let mut cur: Option<Repo> = None;
+        for l in text.lines() {
+            let t = l.trim();
+            if t.starts_with('[') && t.ends_with(']') {
+                if let Some(r) = cur.take() {
+                    out.push(r);
+                }
+                let sec = t[1..t.len() - 1].to_string();
+                cur = Some(Repo {
+                    id: format!("{path}:{sec}"),
+                    file: path.into(),
+                    kind: "repo".into(),
+                    index: out.len(),
+                    name: sec.clone(),
+                    enabled: true,
+                    removable,
+                    section: Some(sec),
+                    ..Default::default()
+                });
+            } else if let (Some(r), Some((k, v))) = (cur.as_mut(), t.split_once('=')) {
+                let (k, v) = (k.trim(), v.trim());
+                match k {
+                    "name" => r.suite = v.to_string(),
+                    "baseurl" | "metalink" | "mirrorlist" if r.uri.is_empty() => r.uri = v.split_whitespace().next().unwrap_or(v).to_string(),
+                    "enabled" => r.enabled = v != "0",
+                    _ => {}
+                }
+            }
+        }
+        if let Some(r) = cur.take() {
+            out.push(r);
+        }
+        for r in &mut out {
+            r.components = String::new();
+            if r.uri.is_empty() {
+                r.uri = "(from mirror list)".into();
+            }
+        }
+    }
+    out
+}
+
+fn repo_file_ok(path: &str) -> bool {
+    let ok_name = |n: &str, ext: &str| n.ends_with(ext) && n.len() > ext.len() && n.chars().all(|c| c.is_ascii_alphanumeric() || "._-+".contains(c));
+    if path == "/etc/apt/sources.list" {
+        return true;
+    }
+    for (dir, exts) in [("/etc/apt/sources.list.d/", &[".list", ".sources"][..]), ("/etc/yum.repos.d/", &[".repo"][..])] {
+        if let Some(n) = path.strip_prefix(dir) {
+            return !n.contains('/') && exts.iter().any(|e| ok_name(n, e));
+        }
+    }
+    false
+}
+
+#[tauri::command]
+pub async fn repos_list(state: State<'_, AppState>, id: String) -> Res<Repos> {
+    let c = conn(&state, &id)?;
+    let pm = detect_pm(&c).await?;
+    let globs = match pm.as_str() {
+        "apt-get" => "/etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources",
+        "dnf" | "yum" => "/etc/yum.repos.d/*.repo",
+        _ => return Ok(Repos { pm, repos: vec![] }),
+    };
+    let script = format!("for f in {globs}; do [ -f \"$f\" ] && {{ echo \"@@FILE $f\"; cat \"$f\"; }}; done; true");
+    let out = c.run_ok(&script, false).await.unwrap_or_default();
+    let mut repos = Vec::new();
+    let mut cur: Option<(String, String)> = None;
+    let flush = |cur: &mut Option<(String, String)>, repos: &mut Vec<Repo>| {
+        if let Some((p, t)) = cur.take() {
+            repos.extend(parse_repos(&p, &t));
+        }
+    };
+    for line in out.split('\n') {
+        if let Some(p) = line.strip_prefix("@@FILE ") {
+            flush(&mut cur, &mut repos);
+            cur = Some((p.trim().to_string(), String::new()));
+        } else if let Some((_, t)) = cur.as_mut() {
+            t.push_str(line);
+            t.push('\n');
+        }
+    }
+    flush(&mut cur, &mut repos);
+    Ok(Repos { pm, repos })
+}
+
+async fn read_file(c: &Conn, path: &str) -> Res<String> {
+    let o = c.run(&format!("cat -- {}", sq(path)), false, None).await?;
+    if o.code == Some(0) {
+        return Ok(o.stdout);
+    }
+    let o = c.run(&format!("cat -- {}", sq(path)), true, None).await?;
+    if o.code == Some(0) { Ok(o.stdout) } else { Err(fail_text(&o)) }
+}
+
+fn toggle_deb_line(text: &str, line: usize, enable: bool) -> Res<String> {
+    let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+    let l = lines.get(line).ok_or("That repository entry has changed. Reload the list.")?;
+    parse_deb_line(l).ok_or("That repository entry has changed. Reload the list.")?;
+    let t = l.trim_start();
+    lines[line] = if enable { t.trim_start_matches('#').trim_start().to_string() } else if t.starts_with('#') { l.clone() } else { format!("# {t}") };
+    Ok(lines.join("\n") + "\n")
+}
+
+fn toggle_sources(text: &str, stanza: usize, enable: bool) -> Res<String> {
+    let mut stanzas: Vec<String> = text.split("\n\n").map(str::to_string).collect();
+    let s = stanzas.get_mut(stanza).ok_or("That repository entry has changed. Reload the list.")?;
+    let val = if enable { "yes" } else { "no" };
+    let mut lines: Vec<String> = s.lines().map(str::to_string).collect();
+    match lines.iter().position(|l| l.starts_with("Enabled:")) {
+        Some(i) => lines[i] = format!("Enabled: {val}"),
+        None => lines.push(format!("Enabled: {val}")),
+    }
+    *s = lines.join("\n");
+    Ok(stanzas.join("\n\n").trim_end().to_string() + "\n")
+}
+
+#[tauri::command]
+pub async fn repo_toggle(
+    state: State<'_, AppState>,
+    id: String,
+    file: String,
+    kind: String,
+    index: usize,
+    section: Option<String>,
+    enable: bool,
+) -> Res<()> {
+    if !repo_file_ok(&file) {
+        return Err("Not a repository file".into());
+    }
+    let c = conn(&state, &id)?;
+    let text = read_file(&c, &file).await?;
+    let updated = match kind.as_str() {
+        "list" => toggle_deb_line(&text, index, enable)?,
+        "sources" => toggle_sources(&text, index, enable)?,
+        "repo" => {
+            let sec = section.ok_or("Missing repository id")?;
+            let ch = Change { key: "enabled".into(), value: if enable { "1".into() } else { "0".into() }, section: Some(sec) };
+            apply_changes(&text, Style::Eq, &[ch])?
+        }
+        _ => return Err("Unknown repository type".into()),
+    };
+    let o = c.run(&format!("cp -p -- {f} {f}.edge-bak && cat > {f}", f = sq(&file)), true, Some(updated.into_bytes())).await?;
+    if o.code == Some(0) { Ok(()) } else { Err(fail_text(&o)) }
+}
+
+#[tauri::command]
+pub async fn repo_add(app: AppHandle, state: State<'_, AppState>, id: String, job: String, spec: String) -> Res<()> {
+    let spec = spec.trim().to_string();
+    let c = conn(&state, &id)?;
+    if detect_pm(&c).await? != "apt-get" {
+        return Err("Adding repositories from here is supported on Debian and Ubuntu servers".into());
+    }
+    let cmd = if let Some(ppa) = spec.strip_prefix("ppa:") {
+        let ok = ppa.split('/').count() == 2 && ppa.chars().all(|c| c.is_ascii_alphanumeric() || "/._-".contains(c));
+        if !ok {
+            return Err("A PPA looks like ppa:owner/name".into());
+        }
+        format!(
+            "export DEBIAN_FRONTEND=noninteractive; command -v add-apt-repository >/dev/null || apt-get install -y software-properties-common; add-apt-repository -y {} && apt-get update",
+            sq(&spec)
+        )
+    } else if spec.starts_with("deb ") && !spec.contains(['\n', '\r', '\0']) && parse_deb_line(&spec).is_some() {
+        let slug: String = spec.chars().filter(|c| c.is_ascii_alphanumeric()).take(24).collect();
+        let b64 = base64::engine::general_purpose::STANDARD.encode(format!("{spec}\n"));
+        format!(
+            "export DEBIAN_FRONTEND=noninteractive; echo {} | base64 -d > /etc/apt/sources.list.d/edge-{slug}.list && echo 'Added.' && apt-get update",
+            sq(&b64)
+        )
+    } else {
+        return Err("Enter a PPA (ppa:owner/name) or a full line starting with 'deb http…'".into());
+    };
+    tokio::spawn(async move { c.run_job(&app, &job, &cmd, true).await });
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn repo_remove(state: State<'_, AppState>, id: String, file: String) -> Res<()> {
+    if !repo_file_ok(&file) || file == "/etc/apt/sources.list" {
+        return Err("This file cannot be removed from here".into());
+    }
+    let c = conn(&state, &id)?;
+    let o = c.run(&format!("mkdir -p /root/.edge-removed 2>/dev/null; cp -p -- {f} /root/.edge-removed/ 2>/dev/null; rm -f -- {f}", f = sq(&file)), true, None).await?;
+    if o.code == Some(0) { Ok(()) } else { Err(fail_text(&o)) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn apt_upgradable() {
+        let o = "Listing...\nopenssl/jammy-updates,jammy-security 3.0.2-0ubuntu1.18 amd64 [upgradable from: 3.0.2-0ubuntu1.15]\nhtop/jammy 3.2.1-1 amd64 [upgradable from: 3.0.5-7build2]\n";
+        let u = parse_apt(o);
+        assert_eq!(u.len(), 2);
+        assert_eq!(u[0].name, "openssl");
+        assert!(u[0].security);
+        assert_eq!(u[0].from, "3.0.2-0ubuntu1.15");
+        assert_eq!(u[1].to, "3.2.1-1");
+        assert!(!u[1].security);
+    }
+
+    #[test]
+    fn dnf_and_pacman() {
+        let d = parse_dnf("\nkernel.x86_64   5.14.0-1   baseos\nbash.x86_64  5.1.8-9  baseos\n\nObsoleting Packages\nfoo.x86_64 1 2\n");
+        assert_eq!(d.len(), 0, "leading blank line ends the list");
+        let d = parse_dnf("kernel.x86_64   5.14.0-1   baseos\nbash.x86_64  5.1.8-9  baseos\n\nObsoleting Packages\nfoo.x86_64 1 2\n");
+        assert_eq!(d.iter().map(|u| u.name.as_str()).collect::<Vec<_>>(), vec!["kernel", "bash"]);
+        let p = parse_pacman("linux 6.1.1-1 -> 6.1.2-1\n");
+        assert_eq!(p[0].to, "6.1.2-1");
+    }
+
+    #[test]
+    fn deb_lines() {
+        assert_eq!(parse_deb_line("deb http://archive.ubuntu.com/ubuntu jammy main universe"), Some((true, "http://archive.ubuntu.com/ubuntu".into(), "jammy".into(), "main universe".into())));
+        let r = parse_deb_line("# deb [arch=amd64 signed-by=/x.gpg] https://dl.example.com/apt stable main").unwrap();
+        assert!(!r.0);
+        assert_eq!(r.1, "https://dl.example.com/apt");
+        assert!(parse_deb_line("# this is just a comment").is_none());
+        assert!(parse_deb_line("deb-src http://x y z").is_none());
+    }
+
+    #[test]
+    fn toggling() {
+        let t = "deb http://a.com/x y main\n# deb http://b.com/x y main\n";
+        let off = toggle_deb_line(t, 0, false).unwrap();
+        assert!(off.starts_with("# deb http://a.com/x y main\n"));
+        let on = toggle_deb_line(t, 1, true).unwrap();
+        assert!(on.ends_with("deb http://b.com/x y main\n"));
+        assert!(toggle_deb_line("# plain\n", 0, true).is_err());
+        let s = "Types: deb\nURIs: https://a.com\nSuites: x\n\nTypes: deb\nURIs: https://b.com\nSuites: y\nEnabled: no\n";
+        let r = parse_repos("/etc/apt/sources.list.d/z.sources", s);
+        assert_eq!(r.len(), 2);
+        assert!(r[0].enabled && !r[1].enabled);
+        let t2 = toggle_sources(s, 1, true).unwrap();
+        assert!(t2.contains("Enabled: yes"));
+    }
+
+    #[test]
+    fn rpm_repo_files() {
+        let t = "[epel]\nname=Extra Packages\nmetalink=https://mirrors.fedoraproject.org/metalink?repo=epel\nenabled=0\n\n[baseos]\nname=BaseOS\nbaseurl=https://x.com/os\nenabled=1\n";
+        let r = parse_repos("/etc/yum.repos.d/epel.repo", t);
+        assert_eq!(r.len(), 2);
+        assert!(!r[0].enabled);
+        assert_eq!(r[1].uri, "https://x.com/os");
+        let ch = Change { key: "enabled".into(), value: "1".into(), section: Some("epel".into()) };
+        assert!(apply_changes(t, Style::Eq, &[ch]).unwrap().contains("[epel]\nname=Extra Packages\nmetalink=https://mirrors.fedoraproject.org/metalink?repo=epel\nenabled = 1\n"));
+    }
+
+    #[test]
+    fn repo_paths_are_restricted() {
+        assert!(repo_file_ok("/etc/apt/sources.list.d/docker.list"));
+        assert!(repo_file_ok("/etc/yum.repos.d/epel.repo"));
+        assert!(!repo_file_ok("/etc/passwd"));
+        assert!(!repo_file_ok("/etc/apt/sources.list.d/../../passwd"));
+        assert!(!repo_file_ok("/etc/apt/sources.list.d/a/b.list"));
+    }
+}
