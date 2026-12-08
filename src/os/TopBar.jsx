@@ -71,8 +71,8 @@ function ServerSwitcher({ session, servers, activeId, active, onSwitch, onAdd, o
   useEffect(() => {
     if (!active) return;
     const on = (e) => e.detail === "serverMenu" && setOpen((o) => !o);
-    window.addEventListener("edge:action", on);
-    return () => window.removeEventListener("edge:action", on);
+    window.addEventListener("edgepane:action", on);
+    return () => window.removeEventListener("edgepane:action", on);
   }, [active]);
 
   const openIds = new Set(servers.map((x) => x.profileId));
@@ -316,7 +316,7 @@ export default function TopBar({ session, wins, focusId, elevated, setElevated, 
         <span className="stat" title="Server address">
           {info?.ip || session.host}
         </span>
-        <button className="menu-btn" onClick={() => window.dispatchEvent(new CustomEvent("edge:action", { detail: "spotlight" }))} title={`Search everything (${formatCombo(keys.spotlight)})`} aria-label="Search">
+        <button className="menu-btn" onClick={() => window.dispatchEvent(new CustomEvent("edgepane:action", { detail: "spotlight" }))} title={`Search everything (${formatCombo(keys.spotlight)})`} aria-label="Search">
           <UiIcon name="search" size={15} />
         </button>
         <Bell onAction={onAction} />

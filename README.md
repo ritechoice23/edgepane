@@ -1,4 +1,6 @@
-# Edge Desktop
+# EdgePane
+
+**A workspace for the machines you run.**
 
 Connect to any Linux server over SSH and use it like a desktop: windows, a Files app, Terminal, Services, Software store, Websites, Server Settings, Scheduled Tasks, Software Update, a Firewall, Users & Groups and a System Monitor. Built with Tauri 2 (Rust) and React.
 
@@ -20,6 +22,7 @@ Requires Node 20+ and the Rust toolchain (plus WebView2 on Windows).
 node src/views/cron.test.mjs      # crontab parsing and schedule descriptions
 node src/views/firewall.test.mjs  # port matching, rule exposure, validation
 node src/views/perms.test.mjs     # chmod bits and plain-language descriptions
+node src/lib/dbutil.test.mjs      # database explorer: quoting, exporters, error codes
 cd src-tauri; cargo test          # config, site, repository, firewall and user parsers
 ```
 

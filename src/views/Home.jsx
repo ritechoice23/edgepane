@@ -8,7 +8,7 @@ import { Bell, fmtUptime } from "../os/TopBar.jsx";
 import { useAlerts } from "../notifications.js";
 import { formatCombo, useBindings } from "../shortcuts.js";
 import { useThemePref } from "../theme.js";
-import edgeDesktopIcon from "../assets/edge-desktop.svg";
+import edgePaneIcon from "../assets/edgepane.svg";
 import Login from "./Login.jsx";
 
 const tone = (pct, warn = 75, bad = 90) => (pct >= bad ? "bad" : pct >= warn ? "warn" : "ok");
@@ -176,8 +176,8 @@ export default function Home({ sessions, connecting, onEnter, onCloseServer, onC
   }, [refresh, connecting]);
   // Opening a different data folder brings in that folder's servers.
   useEffect(() => {
-    window.addEventListener("edge:data-changed", refresh);
-    return () => window.removeEventListener("edge:data-changed", refresh);
+    window.addEventListener("edgepane:data-changed", refresh);
+    return () => window.removeEventListener("edgepane:data-changed", refresh);
   }, [refresh]);
 
   const forget = async (p) => {
@@ -199,8 +199,8 @@ export default function Home({ sessions, connecting, onEnter, onCloseServer, onC
     <div className="home">
       <div className="home-bar" data-tauri-drag-region>
         <div className="home-brand" data-tauri-drag-region>
-          <img src={edgeDesktopIcon} alt="" width="20" height="20" />
-          Edge Desktop
+          <img src={edgePaneIcon} alt="" width="20" height="20" />
+          EdgePane
         </div>
         <div className="home-bar-r">
           <Bell onAction={onAction} />
@@ -221,7 +221,7 @@ export default function Home({ sessions, connecting, onEnter, onCloseServer, onC
           <div className="home-wrap">
             {empty ? (
               <div className="home-hero">
-                <img src={edgeDesktopIcon} alt="" width="72" height="72" />
+                <img src={edgePaneIcon} alt="" width="72" height="72" />
                 <h1>Use any Linux server like a desktop</h1>
                 <p>Files, terminal, services, firewall and more, over a plain SSH connection. Nothing to install on the server.</p>
                 <button className="btn primary big" onClick={onNewServer}>

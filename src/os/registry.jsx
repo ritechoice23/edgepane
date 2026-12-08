@@ -16,6 +16,7 @@ const Overview = lazy(() => import("../views/Overview.jsx"));
 const Activity = lazy(() => import("../views/Activity.jsx"));
 const Logs = lazy(() => import("../views/Logs.jsx"));
 const Security = lazy(() => import("../views/Security.jsx"));
+const Database = lazy(() => import("../views/Database.jsx"));
 import { UiIcon } from "../components/Icons.jsx";
 
 // Every app the "OS" can launch. `single` apps reuse their one window.
@@ -36,10 +37,11 @@ export const APPS = {
   activity: { title: "Activity", icon: "history", color: ["#c084fc", "#7e22ce"], w: 980, h: 640, Component: Activity, desktop: true, single: true },
   logs: { title: "Logs", icon: "logs", color: ["#f59e0b", "#b45309"], w: 960, h: 600, Component: Logs, desktop: true, single: true },
   security: { title: "Security", icon: "shield", color: ["#f472b6", "#be185d"], w: 900, h: 620, Component: Security, desktop: true, single: true },
+  database: { title: "Databases", icon: "db", color: ["#f59e0b", "#b45309"], w: 1120, h: 700, Component: Database, desktop: true, single: true },
   editor: { title: "Text Editor", icon: "editor", color: ["#f472b6", "#d02f87"], w: 760, h: 520, Component: Editor },
 };
 
-export const PINNED = ["files", "terminal", "overview", "websites", "services", "firewall", "certificates", "users", "software", "updates", "cron", "monitor", "activity", "logs", "security", "settings"];
+export const PINNED = ["files", "terminal", "overview", "websites", "services", "firewall", "certificates", "users", "software", "database", "updates", "cron", "monitor", "activity", "logs", "security", "settings"];
 
 export function AppIcon({ app, size = 52, glyph }) {
   const a = APPS[app];

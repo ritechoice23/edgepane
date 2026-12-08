@@ -662,7 +662,7 @@ pub async fn site_https(app: AppHandle, state: State<'_, AppState>, id: String, 
             edit_vhost = false;
         }
         "custom" | "selfsigned" => {
-            let dir = format!("/etc/ssl/edge/{}", req.name);
+            let dir = format!("/etc/ssl/edgepane/{}", req.name);
             cert_path = format!("{dir}/fullchain.pem");
             key_path = format!("{dir}/privkey.pem");
             s += &format!("umask 077\nD={}\nmkdir -p \"$D\"\n", sq(&dir));
@@ -720,16 +720,16 @@ echo 'Certificate saved.'
         let text = read_conf_file(&c, &req.file).await?;
         let new = rewrite_vhost(&req.server, &text, &req.domains, &cert_path, &key_path, req.redirect)?;
         let f = sq(&req.file);
-        s += &format!("F={f}\ncp -p \"$F\" \"$F.edge-bak\"\necho {} | base64 -d > \"$F\"\n", sq(&b64(&new)));
+        s += &format!("F={f}\ncp -p \"$F\" \"$F.edgepane-bak\"\necho {} | base64 -d > \"$F\"\n", sq(&b64(&new)));
         if nginx {
-            s += "echo 'Testing nginx configuration...'\nif ! nginx -t 2>&1; then cp -p \"$F.edge-bak\" \"$F\"; echo 'Configuration test failed, the site was left unchanged.'; exit 1; fi\n";
+            s += "echo 'Testing nginx configuration...'\nif ! nginx -t 2>&1; then cp -p \"$F.edgepane-bak\" \"$F\"; echo 'Configuration test failed, the site was left unchanged.'; exit 1; fi\n";
             s += "systemctl reload nginx 2>/dev/null || systemctl start nginx\n";
         } else {
             s += "a2enmod ssl >/dev/null 2>&1 || true\n";
-            s += "echo 'Testing Apache configuration...'\nif ! { apache2ctl configtest || apachectl configtest; } 2>&1; then cp -p \"$F.edge-bak\" \"$F\"; echo 'Configuration test failed, the site was left unchanged.'; exit 1; fi\n";
+            s += "echo 'Testing Apache configuration...'\nif ! { apache2ctl configtest || apachectl configtest; } 2>&1; then cp -p \"$F.edgepane-bak\" \"$F\"; echo 'Configuration test failed, the site was left unchanged.'; exit 1; fi\n";
             s += "systemctl reload apache2 2>/dev/null || systemctl reload httpd 2>/dev/null || systemctl start apache2 2>/dev/null || systemctl start httpd\n";
         }
-        s += "rm -f \"$F.edge-bak\"\necho; echo 'HTTPS is now on for this site.'\n";
+        s += "rm -f \"$F.edgepane-bak\"\necho; echo 'HTTPS is now on for this site.'\n";
     }
     tokio::spawn(async move { c.run_job(&app, &job, &s, true).await });
     Ok(())
@@ -762,7 +762,7 @@ sha256 Fingerprint=AA:BB
 X509v3 Subject Alternative Name:
     DNS:example.com, DNS:www.example.com
 @@EPOCH 1864000
-@@CERT /etc/ssl/edge/app/fullchain.pem
+@@CERT /etc/ssl/edgepane/app/fullchain.pem
 subject=CN = app.local
 issuer=CN = app.local
 notBefore=Jan  1 00:00:00 2026 GMT

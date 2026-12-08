@@ -703,7 +703,7 @@ getent passwd | awk -F: '{print "@@U|"$1"|"$3"|"$4"|"$5"|"$6"|"$7}'
 getent group | awk -F: '{print "@@G|"$1"|"$3"|"$4}'
 grep -v '^#' /etc/shells 2>/dev/null | awk 'NF{print "@@SH|"$1}'
 [ -r /etc/shadow ] && awk -F: '{s="pass"; if($2=="")s="empty"; else if($2 ~ /^[!*]+$/)s="none"; else if($2 ~ /^!/)s="locked"; print "@@S|"$1"|"s"|"$8}' /etc/shadow
-for f in /etc/sudoers.d/90-edge-*; do [ -f "$f" ] && echo "@@N|${f##*/90-edge-}"; done
+for f in /etc/sudoers.d/90-edgepane-*; do [ -f "$f" ] && echo "@@N|${f##*/90-edgepane-}"; done
 getent passwd | while IFS=: read -r n _ u g c h s; do
   [ -f "$h/.ssh/authorized_keys" ] && echo "@@K|$n|$(grep -cvE '^[[:space:]]*(#|$)' "$h/.ssh/authorized_keys")"
   case "$s" in */nologin|*/false|"") continue;; esac
@@ -985,7 +985,7 @@ pub async fn user_nopasswd(state: State<'_, AppState>, id: String, name: String,
         return Err("Invalid user".into());
     }
     let c = conn(&state, &id)?;
-    let file = format!("/etc/sudoers.d/90-edge-{name}");
+    let file = format!("/etc/sudoers.d/90-edgepane-{name}");
     if !enable && name == whoami(&c).await? && !c.is_root {
         return Err("Passwordless sudo can't be turned off for the account this app is signed in with.".into());
     }
@@ -1016,7 +1016,7 @@ pub async fn user_delete(state: State<'_, AppState>, id: String, name: String, r
     let s = format!(
         "set -e\n{}u=$(id -u {n})\n[ \"$u\" -ge 1000 ] && [ \"$u\" -lt 60000 ] || {{ echo 'System accounts can only be removed from the terminal.' >&2; exit 2; }}\nuserdel {flag}{n}\nrm -f {}",
         user_exists_check(&name),
-        sq(&format!("/etc/sudoers.d/90-edge-{name}"))
+        sq(&format!("/etc/sudoers.d/90-edgepane-{name}"))
     );
     sh(&c, &s, None).await.map(|_| ())
 }

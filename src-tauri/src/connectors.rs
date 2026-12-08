@@ -1,7 +1,7 @@
 //! One-click setup of the AI agents installed on this computer.
 //!
 //! Each supported agent (Claude Code, Codex, OpenCode, Gemini CLI, Cursor) keeps its tool-server list in
-//! a small config file in the user's home folder. We add (or refresh) one entry named `edge-desktop`
+//! a small config file in the user's home folder. We add (or refresh) one entry named `edgepane`
 //! pointing at the local agent server, and touch nothing else in the file. A copy of the original is kept
 //! the first time we change a file. Files we cannot parse are left alone and reported.
 
@@ -16,7 +16,7 @@ use tauri::{AppHandle, Manager};
 
 use crate::commands::Res;
 
-const NAME: &str = "edge-desktop";
+const NAME: &str = "edgepane";
 
 #[derive(Clone, Copy)]
 enum Format {
@@ -172,7 +172,7 @@ fn backup_once(path: &Path) {
         return;
     }
     let mut bak = path.as_os_str().to_owned();
-    bak.push(".edge-desktop.bak");
+    bak.push(".edgepane.bak");
     let bak = PathBuf::from(bak);
     if !bak.exists() {
         let _ = fs::copy(path, bak);
@@ -373,13 +373,13 @@ mod tests {
 
     #[test]
     fn toml_section_is_replaced_in_place_and_others_survive() {
-        let text = "model = \"x\"\n\n[mcp_servers.keep]\ncommand = \"a\"\n\n[mcp_servers.edge-desktop]\nurl = \"old\"\n\n[mcp_servers.edge-desktop.env]\nA = \"1\"\n\n[other]\nb = 2\n";
+        let text = "model = \"x\"\n\n[mcp_servers.keep]\ncommand = \"a\"\n\n[mcp_servers.edgepane]\nurl = \"old\"\n\n[mcp_servers.edgepane.env]\nA = \"1\"\n\n[other]\nb = 2\n";
         let out = toml_put(text, URL, "tok");
         assert!(out.contains("[mcp_servers.keep]\ncommand = \"a\""));
         assert!(out.contains("[other]\nb = 2"));
         assert!(!out.contains("url = \"old\""));
-        assert!(!out.contains("edge-desktop.env"));
-        assert_eq!(out.matches("[mcp_servers.edge-desktop]").count(), 1);
+        assert!(!out.contains("edgepane.env"));
+        assert_eq!(out.matches("[mcp_servers.edgepane]").count(), 1);
         assert!(out.contains(&format!("url = \"{URL}\"")));
         // Idempotent.
         assert_eq!(toml_put(&out, URL, "tok"), out);
@@ -391,7 +391,7 @@ mod tests {
         let out = toml_put(text, URL, "t");
         assert!(out.contains("\r\n") && !out.replace("\r\n", "").contains('\n'));
         let back = toml_remove(&out.replace("\r\n", "\n"));
-        assert!(!back.contains("edge-desktop"));
+        assert!(!back.contains("edgepane"));
         assert!(back.contains("model"));
         assert!(toml_section("[a]\nb=1\n").is_none());
     }

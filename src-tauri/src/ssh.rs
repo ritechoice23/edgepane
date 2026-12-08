@@ -396,6 +396,88 @@ impl Conn {
         if code == Some(0) { Ok(()) } else { Err(String::from_utf8_lossy(&err).trim().to_string()) }
     }
 
+    /// Run `cmd` and write its stdout to a local file (backups). Returns stderr text on failure.
+    pub async fn pipe_out(&self, cmd: &str, local: &str, sudo: bool) -> Result<(), String> {
+        use std::io::Write;
+        let mut file = std::fs::File::create(local).map_err(|e| e.to_string())?;
+        let (line, prefix) = self.wrap(cmd, sudo);
+        let stdin = if prefix.is_empty() { None } else { Some(prefix) };
+        let (mut err, mut werr) = (Vec::new(), None);
+        let code = self
+            .exec_with(&line, stdin, |s, d| match s {
+                Stream::Out => {
+                    if werr.is_none() {
+                        if let Err(e) = file.write_all(d) {
+                            werr = Some(e.to_string());
+                        }
+                    }
+                }
+                Stream::Err => err.extend_from_slice(d),
+            })
+            .await?;
+        if let Some(e) = werr {
+            return Err(e);
+        }
+        if code == Some(0) {
+            Ok(())
+        } else {
+            let _ = std::fs::remove_file(local);
+            Err(String::from_utf8_lossy(&err).trim().to_string())
+        }
+    }
+
+    /// Feed a local file to `cmd` on its stdin (restores). Returns the command's stderr on failure.
+    pub async fn pipe_in(&self, local: &str, cmd: &str, sudo: bool) -> Result<(), String> {
+        let file = tokio::fs::File::open(local).await.map_err(|e| e.to_string())?;
+        let (line, prefix) = self.wrap(cmd, sudo);
+        let mut ch = self.handle.channel_open_session().await.map_err(|e| e.to_string())?;
+        ch.exec(true, line.as_str()).await.map_err(|e| e.to_string())?;
+        if !prefix.is_empty() {
+            ch.data(&prefix[..]).await.map_err(|e| e.to_string())?;
+        }
+        ch.data(file).await.map_err(|e| e.to_string())?;
+        ch.eof().await.map_err(|e| e.to_string())?;
+        let (mut code, mut err) = (None, Vec::new());
+        while let Some(msg) = ch.wait().await {
+            match msg {
+                ChannelMsg::ExtendedData { data, .. } => err.extend_from_slice(&data[..]),
+                ChannelMsg::ExitStatus { exit_status } => code = Some(exit_status),
+                _ => {}
+            }
+        }
+        if code == Some(0) { Ok(()) } else { Err(String::from_utf8_lossy(&err).trim().to_string()) }
+    }
+
+    // ----------------------------------------------------------------- tunnel
+
+    /// Listen on a free `127.0.0.1` port and forward every connection through this SSH session to
+    /// `host:port` as the server sees it. Returns the local port and the task that serves it (abort it to close).
+    pub async fn forward(self: &Arc<Self>, host: String, port: u16) -> Result<(u16, tokio::task::JoinHandle<()>), String> {
+        // Fail early, with a useful message, when the server cannot reach the target.
+        let probe = self
+            .handle
+            .channel_open_direct_tcpip(host.clone(), port as u32, "127.0.0.1", 0)
+            .await
+            .map_err(|_| format!("The server could not open {host}:{port}. Is the database running and listening there?"))?;
+        let _ = probe.close().await;
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.map_err(|e| e.to_string())?;
+        let local = listener.local_addr().map_err(|e| e.to_string())?.port();
+        let conn = self.clone();
+        let task = tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, peer)) = listener.accept().await else { break };
+                let (conn, host) = (conn.clone(), host.clone());
+                tokio::spawn(async move {
+                    if let Ok(ch) = conn.handle.channel_open_direct_tcpip(host, port as u32, "127.0.0.1", peer.port() as u32).await {
+                        let mut stream = ch.into_stream();
+                        let _ = tokio::io::copy_bidirectional(&mut sock, &mut stream).await;
+                    }
+                });
+            }
+        });
+        Ok((local, task))
+    }
+
     // ------------------------------------------------------------------ shell
 
     pub async fn open_shell(

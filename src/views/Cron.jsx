@@ -365,7 +365,7 @@ export default function Cron({ session }) {
         >
           <textarea className="mono raw-area" spellCheck="false" value={raw} onChange={(e) => setRaw(e.target.value)} />
           <p className="muted small" style={{ margin: "8px 0 0" }}>
-            The server checks the syntax when saving. The previous version is kept in ~/.edge-crontab.bak.
+            The server checks the syntax when saving. The previous version is kept in ~/.edgepane-crontab.bak.
           </p>
         </Modal>
       )}

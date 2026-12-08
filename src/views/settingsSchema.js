@@ -150,20 +150,20 @@ export const TARGETS = [
   { id: "php-pool", brand: "php", cat: "PHP", style: "ini", groups: PHP_POOL, presets: P_POOL, paths: ["/etc/php/*/fpm/pool.d/www.conf", "/etc/php-fpm.d/www.conf"],
     meta: (p) => { const v = phpVer(p); return { title: `PHP ${v || ""} workers`.replace("  ", " "), sub: "PHP-FPM pool", check: `php-fpm:${v}`, units: phpUnits(v), mode: "reload" }; } },
   { id: "php-fpm", brand: "php", cat: "PHP", style: "ini", groups: PHP_INI, presets: P_PHP, paths: ["/etc/php/*/fpm/php.ini", "/etc/php.ini"],
-    meta: (p) => { const v = phpVer(p); return { title: `PHP ${v || ""} settings`.replace("  ", " "), sub: "For websites (FPM)", check: `php-fpm:${v}`, units: phpUnits(v), mode: "reload" }; } },
+    meta: (p) => { const v = phpVer(p); return { title: `PHP ${v || ""} settings`.replace("  ", " "), sub: "For websites (FPM)", probe: `php-fpm:${v}`, check: `php-fpm:${v}`, units: phpUnits(v), mode: "reload" }; } },
   { id: "php-cli", brand: "php", cat: "PHP", style: "ini", groups: PHP_INI, presets: P_PHP, paths: ["/etc/php/*/cli/php.ini"],
-    meta: (p) => ({ title: `PHP ${phpVer(p)} command line`, sub: "For artisan, composer, cron", check: "none", units: [], mode: "none" }) },
+    meta: (p) => ({ title: `PHP ${phpVer(p)} command line`, sub: "For artisan, composer, cron", probe: `php-cli:${phpVer(p)}`, check: "none", units: [], mode: "none" }) },
   { id: "php-apache", brand: "php", cat: "PHP", style: "ini", groups: PHP_INI, presets: P_PHP, paths: ["/etc/php/*/apache2/php.ini"],
     meta: (p) => ({ title: `PHP ${phpVer(p)} for Apache`, sub: "mod_php", check: "apache", units: ["apache2"], mode: "reload" }) },
   { id: "mysql", brand: "mariadb", cat: "Databases", style: "eq", groups: MYSQL, presets: P_MYSQL,
     paths: ["/etc/mysql/mariadb.conf.d/50-server.cnf", "/etc/mysql/mysql.conf.d/mysqld.cnf", "/etc/my.cnf.d/mariadb-server.cnf", "/etc/my.cnf.d/server.cnf"],
-    meta: () => ({ title: "MariaDB / MySQL", sub: "Database server", check: "none", units: ["mariadb", "mysql", "mysqld"], mode: "restart", needsRestart: true }) },
+    meta: () => ({ title: "MariaDB / MySQL", sub: "Database server", probe: "mysql", check: "none", units: ["mariadb", "mysql", "mysqld"], mode: "restart", needsRestart: true }) },
   { id: "postgres", brand: "postgresql", cat: "Databases", style: "eq", groups: POSTGRES, presets: P_PG, paths: ["/etc/postgresql/*/main/postgresql.conf"],
-    meta: (p) => ({ title: `PostgreSQL ${p.match(/postgresql\/([\d.]+)\//)?.[1] || ""}`.trim(), sub: "Database server", check: "none", units: ["postgresql"], mode: "restart", needsRestart: true }) },
+    meta: (p) => ({ title: `PostgreSQL ${p.match(/postgresql\/([\d.]+)\//)?.[1] || ""}`.trim(), sub: "Database server", probe: "postgres", check: "none", units: ["postgresql"], mode: "restart", needsRestart: true }) },
   { id: "redis", brand: "redis", cat: "Databases", style: "space", groups: REDIS, presets: P_REDIS, paths: ["/etc/redis/redis.conf", "/etc/redis.conf"],
-    meta: () => ({ title: "Redis", sub: "In-memory store", check: "none", units: ["redis-server", "redis"], mode: "restart", needsRestart: true }) },
+    meta: () => ({ title: "Redis", sub: "In-memory store", probe: "redis", check: "none", units: ["redis-server", "redis"], mode: "restart", needsRestart: true }) },
   { id: "sshd", brand: "linux", cat: "Security", style: "space", groups: SSHD, presets: P_SSH, paths: ["/etc/ssh/sshd_config"], danger: "A mistake here can lock you out of this server. The change is validated first, but keep this connection open until you have tested a new one.",
-    meta: () => ({ title: "SSH server", sub: "Remote access", check: "sshd", units: ["ssh", "sshd"], mode: "reload" }) },
+    meta: () => ({ title: "SSH server", sub: "Remote access", probe: "sshd", check: "sshd", units: ["ssh", "sshd"], mode: "reload" }) },
 ];
 
 export const allPatterns = () => [...new Set(TARGETS.flatMap((t) => t.paths))];
@@ -174,3 +174,12 @@ export const fieldsOf = (target) => target.groups.flatMap((g) => g.fields);
 
 const ON = ["on", "1", "true", "yes"];
 export const isOn = (f, raw) => (raw === undefined || raw === null ? !!f.def : ON.includes(String(raw).toLowerCase()));
+
+/** Compare two values the way the service would: "On" = "1" = "yes", "256M" = "256m". */
+export const sameValue = (f, a, b) => {
+  if (a == null || b == null) return a == b;
+  const x = String(a).trim().toLowerCase();
+  const y = String(b).trim().toLowerCase();
+  if (f.type === "toggle") return ON.includes(x) === ON.includes(y);
+  return x === y;
+};

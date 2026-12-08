@@ -42,11 +42,11 @@ export default function VaultSettings() {
 
   useEffect(() => {
     load();
-    window.addEventListener("edge:vault-changed", load);
-    window.addEventListener("edge:data-changed", load);
+    window.addEventListener("edgepane:vault-changed", load);
+    window.addEventListener("edgepane:data-changed", load);
     return () => {
-      window.removeEventListener("edge:vault-changed", load);
-      window.removeEventListener("edge:data-changed", load);
+      window.removeEventListener("edgepane:vault-changed", load);
+      window.removeEventListener("edgepane:data-changed", load);
     };
   }, [load]);
 
@@ -93,7 +93,7 @@ export default function VaultSettings() {
                   {![5, 15, 30, 120, 0].includes(prefs.vaultLockMins) && <option value={prefs.vaultLockMins}>{prefs.vaultLockMins} minutes</option>}
                 </select>
               </Row>
-              <Row name="Remembered on this computer" help={st.remembered ? "Edge Desktop unlocks the vault by itself here, using this computer's secure storage." : "The master password is asked each time the app starts."}>
+              <Row name="Remembered on this computer" help={st.remembered ? "EdgePane unlocks the vault by itself here, using this computer's secure storage." : "The master password is asked each time the app starts."}>
                 {st.remembered ? <button className="btn" disabled={busy} onClick={() => act(() => api.vaultForgetDevice(), "This computer no longer unlocks the vault by itself")}>Forget this computer</button> : <span className="muted small">Off</span>}
               </Row>
               <Row name="Master password">

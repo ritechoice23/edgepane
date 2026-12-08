@@ -5,6 +5,8 @@ mod certs;
 mod agent;
 mod connectors;
 mod commands;
+mod db;
+mod dbsql;
 mod manage;
 mod observe;
 mod security;
@@ -72,6 +74,7 @@ fn main() {
             manage::site_create,
             manage::paths_exist,
             manage::conf_read,
+            manage::conf_live,
             manage::conf_apply,
             manage::conf_write,
             manage::units_apply,
@@ -150,7 +153,36 @@ fn main() {
             connectors::agents_detect,
             connectors::agents_configure,
             connectors::agents_remove,
+            db::db_detect,
+            db::db_connect,
+            db::db_disconnect,
+            db::db_forget_saved,
+            db::db_remove_access,
+            db::db_set_readonly,
+            db::db_databases,
+            db::db_tree,
+            db::db_describe,
+            db::db_object_source,
+            db::db_rows,
+            db::db_count,
+            db::db_query,
+            db::db_cancel,
+            db::db_build,
+            db::db_row_update,
+            db::db_row_insert,
+            db::db_row_delete,
+            db::db_users,
+            db::db_grants,
+            db::db_processes,
+            db::db_kill,
+            db::db_variables,
+            db::db_export_table,
+            db::db_write_file,
+            db::db_csv_head,
+            db::db_import_csv,
+            db::db_backup,
+            db::db_restore,
         ])
         .run(tauri::generate_context!())
-        .expect("error while running Edge Desktop");
+        .expect("error while running EdgePane");
 }

@@ -333,7 +333,7 @@ export default function Updates({ session }) {
           }
         >
           <p>
-            <b>{removing.name}</b> will be deleted from <code>{removing.file}</code>. A copy is kept in /root/.edge-removed. Packages already installed from it stay, but stop receiving updates.
+            <b>{removing.name}</b> will be deleted from <code>{removing.file}</code>. A copy is kept in /root/.edgepane-removed. Packages already installed from it stay, but stop receiving updates.
           </p>
         </Modal>
       )}

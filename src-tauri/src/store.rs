@@ -1,6 +1,6 @@
 //! Local data folder: audit log, config snapshots, drift baselines and preferences.
 //!
-//! Everything lives under one folder (default `~/EdgeDesktop`, changeable in Preferences) as plain
+//! Everything lives under one folder (default `~/EdgePane`, changeable in Preferences) as plain
 //! JSON Lines / text so it can be read, backed up or synced without this app.
 //!
 //! ```text
@@ -29,7 +29,7 @@ use tauri::{AppHandle, Manager, State};
 
 use crate::commands::{conn, AppState, Res};
 
-const MARKER: &str = ".edge-desktop";
+const MARKER: &str = ".edgepane";
 const SUBDIRS: [&str; 4] = ["audit", "snapshots", "state", "exports"];
 /// Files directly under the root that belong to the data folder (moved with it).
 const ROOT_FILES: [&str; 8] = ["settings.json", "README.txt", MARKER, "manifest.json", "servers.json", "known_hosts.json", "vault.edgevault", "vault.edgevault.bak"];
@@ -118,7 +118,7 @@ pub struct Store {
 
 impl Store {
     pub fn new(app_dir: &Path, home: &Path) -> Self {
-        let default_root = home.join("EdgeDesktop");
+        let default_root = home.join("EdgePane");
         let pointer = app_dir.join("location.json");
         let root = fs::read_to_string(&pointer)
             .ok()
@@ -310,14 +310,14 @@ fn init_layout(root: &Path) -> std::io::Result<()> {
             let _ = getrandom::fill(&mut b);
             b.iter().map(|x| format!("{x:02x}")).collect()
         };
-        let _ = fs::write(manifest, serde_json::json!({ "app": "edge-desktop", "format": 1, "folderId": id, "created": now() }).to_string());
+        let _ = fs::write(manifest, serde_json::json!({ "app": "edgepane", "format": 1, "folderId": id, "created": now() }).to_string());
     }
     let marker = root.join(MARKER);
     if !marker.exists() {
         fs::write(marker, "")?;
         let _ = fs::write(
             root.join("README.txt"),
-            "Edge Desktop data folder.\n\naudit/      every action taken through Edge Desktop (.edgelog = JSON Lines: one JSON object per line, field v = schema version)\nsnapshots/  previous versions of config files you edited\nhistory/    CPU, memory, disk and network samples\nstate/      server fingerprints used to detect changes\nexports/    exports you created\nsettings.json  preferences\n\nSafe to back up or sync. Do not store secrets here: passwords are never written to this folder.\n",
+            "EdgePane data folder.\n\naudit/      every action taken through EdgePane (.edgelog = JSON Lines: one JSON object per line, field v = schema version)\nsnapshots/  previous versions of config files you edited\nhistory/    CPU, memory, disk and network samples\nstate/      server fingerprints used to detect changes\nexports/    exports you created\nsettings.json  preferences\n\nSafe to back up or sync. Do not store secrets here: passwords are never written to this folder.\n",
         );
     }
     Ok(())
@@ -469,7 +469,7 @@ pub async fn data_dir_get(state: State<'_, AppState>) -> Res<DataInfo> {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Probe {
-    /// already an Edge Desktop data folder (for example one copied from another computer)
+    /// already an EdgePane data folder (for example one copied from another computer)
     existing: bool,
     has_vault: bool,
     servers: usize,
@@ -500,7 +500,7 @@ pub async fn data_dir_set(state: State<'_, AppState>, path: String, move_existin
     }
     // Picking a folder that already holds other files: use a subfolder so nothing gets mixed in.
     if target.is_dir() && !target.join(MARKER).exists() && fs::read_dir(&target).map(|mut d| d.next().is_some()).unwrap_or(false) {
-        target = target.join("EdgeDesktop");
+        target = target.join("EdgePane");
     }
     if target == old {
         return Ok(info(s));

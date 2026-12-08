@@ -213,7 +213,7 @@ function Timeline({ session, active, elevated }) {
       </div>
       <div className="obs-scroll">
         {err && <div className="error-box">{err}</div>}
-        {!err && rows.length === 0 && <div className="empty-note">Nothing recorded for this filter yet. Actions you take in Edge Desktop show up here.</div>}
+        {!err && rows.length === 0 && <div className="empty-note">Nothing recorded for this filter yet. Actions you take in EdgePane show up here.</div>}
         {days.map((d) => (
           <div key={d.label}>
             <div className="tl-day">{d.label}</div>
@@ -338,7 +338,7 @@ function Changes({ session, active }) {
             {outside > 0 && (
               <>
                 {" "}
-                · <b style={{ color: "var(--bad)" }}>{outside} not made through Edge Desktop</b>
+                · <b style={{ color: "var(--bad)" }}>{outside} not made through EdgePane</b>
               </>
             )}
             {info?.baseline && since !== -1 && <> · baseline from {ago(info.baseline)}</>}
@@ -375,7 +375,7 @@ function Changes({ session, active }) {
                     {describe(c)}
                     <small>
                       {sectionLabel(c.section)} ·{" "}
-                      {c.via.length ? `Done in Edge Desktop: ${c.via[0].action} (${ago(c.via[0].ts)})` : "Not made through Edge Desktop"}
+                      {c.via.length ? `Done in EdgePane: ${c.via[0].action} (${ago(c.via[0].ts)})` : "Not made through EdgePane"}
                     </small>
                   </div>
                   <span className={`tag ${c.via.length ? "ok" : c.severity === "high" ? "bad" : ""}`}>{c.via.length ? "you" : "outside"}</span>

@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Edge Desktop",
+  "productName": "EdgePane",
   "version": "0.1.0",
-  "identifier": "dev.edgedesktop.app",
+  "identifier": "dev.edgepane.app",
   "build": {
     "frontendDist": "../dist",
     "devUrl": "http://localhost:1420",
@@ -12,7 +12,7 @@
   "app": {
     "withGlobalTauri": false,
     "windows": [
-      { "title": "Edge Desktop", "width": 1280, "height": 820, "minWidth": 960, "minHeight": 620, "decorations": false }
+      { "title": "EdgePane", "width": 1280, "height": 820, "minWidth": 960, "minHeight": 620, "decorations": false }
     ],
     "security": {
       "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src ipc: http://ipc.localhost"

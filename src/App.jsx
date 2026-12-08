@@ -135,7 +135,7 @@ function Shell() {
       else if (id === "settings") openSettings();
       else if (id.startsWith("go:")) openSettings(id.slice(3));
       else if (id === "toggleTheme") setPref(resolve(getPref()) === "dark" ? "light" : "dark");
-      else window.dispatchEvent(new CustomEvent("edge:action", { detail: id }));
+      else window.dispatchEvent(new CustomEvent("edgepane:action", { detail: id }));
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);

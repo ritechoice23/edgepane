@@ -3,21 +3,37 @@ import { api, errText } from "../api.js";
 import { useToast } from "../components/Toast.jsx";
 import Modal from "../components/Modal.jsx";
 import { BrandIcon, UiIcon } from "../components/Icons.jsx";
-import { TARGETS, allPatterns, fieldsOf, globToRe, isOn } from "./settingsSchema.js";
+import { TARGETS, allPatterns, fieldsOf, globToRe, isOn, sameValue } from "./settingsSchema.js";
 
 const CAT_ORDER = ["Web", "PHP", "Databases", "Security"];
 
-function Field({ f, raw, draft, setDraft }) {
+const show = (v) => (v === "" ? "(empty)" : String(v));
+
+function Field({ f, raw, live, draft, setDraft }) {
   const edited = draft !== undefined;
-  const shown = edited ? draft : raw;
+  const known = (v) => v !== undefined && v !== null;
+  const base = known(raw) ? raw : live; // what the server is really using, if we could find out
+  const shown = edited ? draft : base;
+  const slot = f.key + "@" + (f.section || "");
   const reset = () =>
     setDraft((d) => {
       const n = { ...d };
-      delete n[f.key + "@" + (f.section || "")];
+      delete n[slot];
       return n;
     });
-  const set = (v) => setDraft((d) => ({ ...d, [f.key + "@" + (f.section || "")]: v }));
-  const unset = raw === undefined || raw === null;
+  const set = (v) => setDraft((d) => ({ ...d, [slot]: v }));
+  const nothing = !known(base);
+
+  let note = null;
+  if (edited) {
+    if (known(base)) note = `Currently ${show(base)}`;
+  } else if (nothing) {
+    note = `Not set on this server. Software default is ${f.def === "" || f.def === undefined ? "empty" : f.type === "toggle" ? (f.def ? f.on : f.off) : f.def}.`;
+  } else if (!known(raw)) {
+    note = `Not set in this file. The server is using ${show(live)}.`;
+  } else if (known(live) && !sameValue(f, raw, live)) {
+    note = `File says ${show(raw)}, but the running server uses ${show(live)} (set elsewhere, or a restart is pending).`;
+  }
 
   return (
     <div className={`set-row ${edited ? "edited" : ""}`}>
@@ -31,17 +47,18 @@ function Field({ f, raw, draft, setDraft }) {
           )}
         </div>
         {f.help && <div className="set-help">{f.help}</div>}
-        {unset && !edited && <div className="set-help dim">Not set in the file, using the default.</div>}
+        {note && <div className={`set-help ${edited || !nothing ? "" : "dim"}`}>{note}</div>}
       </div>
-      <div className="set-control">
+      <div className="set-control" style={nothing && !edited ? { opacity: 0.55 } : undefined}>
         {f.type === "toggle" && (
           <button className={`switch ${isOn(f, shown) ? "on" : ""}`} onClick={() => set(isOn(f, shown) ? f.off : f.on)} aria-pressed={isOn(f, shown)}>
             <i />
           </button>
         )}
         {f.type === "select" && (
-          <select value={shown ?? f.def} onChange={(e) => set(e.target.value)}>
-            {!f.options.some(([v]) => v === (shown ?? f.def)) && <option value={shown ?? f.def}>{shown ?? f.def}</option>}
+          <select value={shown ?? ""} onChange={(e) => set(e.target.value)}>
+            {shown === undefined && <option value="">Not set (server default)</option>}
+            {shown !== undefined && !f.options.some(([v]) => v === shown) && <option value={shown}>{shown}</option>}
             {f.options.map(([v, l]) => (
               <option key={v} value={v}>
                 {l}
@@ -69,6 +86,8 @@ function Editor({ session, inst, openApp }) {
   const toast = useToast();
   const { target, path, meta } = inst;
   const [vals, setVals] = useState(null);
+  const [live, setLive] = useState({}); // what the running service reports, by key
+  const [liveState, setLiveState] = useState(meta.probe ? "loading" : "none");
   const [draft, setDraft] = useState({});
   const [err, setErr] = useState("");
   const [saving, setSaving] = useState(false);
@@ -86,29 +105,54 @@ function Editor({ session, inst, openApp }) {
       setErr("");
     } catch (e) {
       setErr(errText(e));
+      return;
     }
-  }, [session.id, path, target, keys]);
+    if (!meta.probe) return;
+    try {
+      const names = keys.map((k) => k.key);
+      const r = await api.confLive(session.id, meta.probe, names);
+      const l = {};
+      r.forEach((v) => v.value != null && (l[v.key] = v.value));
+      setLive(l);
+      setLiveState(Object.keys(l).length ? "ok" : "none");
+    } catch {
+      setLiveState("none");
+    }
+  }, [session.id, path, target, keys, meta.probe]);
 
   useEffect(() => {
     setVals(null);
+    setLive({});
+    setLiveState(meta.probe ? "loading" : "none");
     setDraft({});
     setPending(false);
     load();
-  }, [load]);
+  }, [load, meta.probe]);
 
   const slot = (f) => f.key + "@" + (f.section || "");
-  const effective = (f) => (draft[slot(f)] !== undefined ? draft[slot(f)] : vals?.[slot(f)]);
+  // What the server is using right now: the file's value, else the running service's.
+  const baseOf = (f) => vals?.[slot(f)] ?? live[f.key];
+  const effective = (f) => (draft[slot(f)] !== undefined ? draft[slot(f)] : baseOf(f));
   const changes = fieldsOf(target)
-    .filter((f) => draft[slot(f)] !== undefined && String(draft[slot(f)]).trim() !== "" && draft[slot(f)] !== (vals?.[slot(f)] ?? undefined))
+    .filter((f) => draft[slot(f)] !== undefined && String(draft[slot(f)]).trim() !== "" && !sameValue(f, draft[slot(f)], baseOf(f)))
     .map((f) => ({ key: f.key, value: String(draft[slot(f)]).trim(), section: f.section || null }));
 
   const applyPreset = (p) => {
+    // Only touch what would actually change; leave the server's own values alone otherwise.
     const next = {};
+    let same = 0;
     for (const f of fieldsOf(target)) {
-      if (p.values[f.key] !== undefined) next[slot(f)] = p.values[f.key];
+      if (p.values[f.key] === undefined) continue;
+      if (sameValue(f, baseOf(f), p.values[f.key])) same++;
+      else next[slot(f)] = p.values[f.key];
     }
+    const n = Object.keys(next).length;
     setDraft((d) => ({ ...d, ...next }));
-    toast(`${p.label}: review the highlighted settings, then Save`);
+    toast(
+      n
+        ? `${p.label}: ${n} setting${n > 1 ? "s" : ""} will change${same ? `, ${same} already match` : ""}. Review, then Save`
+        : `${p.label}: this server already matches`
+    );
   };
 
   const save = async (mode) => {
@@ -151,6 +195,10 @@ function Editor({ session, inst, openApp }) {
         </button>
       </div>
 
+      {liveState === "ok" && <div className="muted small">Showing what this server is using now. Nothing changes until you press Save.</div>}
+      {liveState === "none" && meta.probe && (
+        <div className="muted small">Couldn't read the running service (is it stopped?), so only the config file is shown. Nothing changes until you press Save.</div>
+      )}
       {target.danger && <div className="warn-box">{target.danger}</div>}
       {vals && target.presets?.length > 0 && (
         <div className="preset-row">
@@ -185,7 +233,7 @@ function Editor({ session, inst, openApp }) {
               <h4>{g.group}</h4>
               <div className="set-card">
                 {shown.map((f) => (
-                  <Field key={slot(f)} f={f} raw={vals[slot(f)]} draft={draft[slot(f)]} setDraft={setDraft} />
+                  <Field key={slot(f)} f={f} raw={vals[slot(f)]} live={live[f.key]} draft={draft[slot(f)]} setDraft={setDraft} />
                 ))}
               </div>
             </section>
@@ -194,7 +242,7 @@ function Editor({ session, inst, openApp }) {
 
       <div className={`set-bar ${changes.length ? "on" : ""}`}>
         <span className="muted small">
-          {changes.length ? `${changes.length} unsaved change${changes.length > 1 ? "s" : ""}` : "A backup (.edge-bak) is kept each time you save."}
+          {changes.length ? `${changes.length} unsaved change${changes.length > 1 ? "s" : ""}` : "A backup (.edgepane-bak) is kept each time you save."}
         </span>
         <span className="grow" />
         <button className="btn" disabled={!changes.length || saving} onClick={() => setDraft({})}>

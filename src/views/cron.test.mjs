@@ -1,7 +1,7 @@
 import assert from "node:assert";
 import { parseCron, serializeCron, describe, buildSched, validSched } from "./cron.js";
 
-const text = "# Edit this file\n# m h dom mon dow command\nMAILTO=me@x.com\n# Nightly backup\n30 2 * * * /usr/local/bin/backup.sh\n#edge-off: */5 * * * * /bin/ping\n@reboot /opt/start.sh\n";
+const text = "# Edit this file\n# m h dom mon dow command\nMAILTO=me@x.com\n# Nightly backup\n30 2 * * * /usr/local/bin/backup.sh\n#edgepane-off: */5 * * * * /bin/ping\n@reboot /opt/start.sh\n";
 const items = parseCron(text);
 assert.equal(items.filter((i) => i.type === "job").length, 3);
 const j = items.filter((i) => i.type === "job");

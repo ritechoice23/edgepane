@@ -27,7 +27,7 @@ export function VaultProvider({ children }) {
     dlg?.resolve(ok);
     pending.current = null;
     setDlg(null);
-    if (ok) window.dispatchEvent(new CustomEvent("edge:vault-changed"));
+    if (ok) window.dispatchEvent(new CustomEvent("edgepane:vault-changed"));
   };
 
   return (

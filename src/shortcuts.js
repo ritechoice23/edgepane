@@ -47,7 +47,7 @@ export const ACTIONS = [
   ...APP_KEYS.map(([id, label, def]) => ({ id: `open:${id}`, group: "Open app", label, def })),
 ];
 
-const KEY = "edge.keys";
+const KEY = "edgepane.keys";
 const read = () => {
   try {
     return JSON.parse(localStorage.getItem(KEY) || "{}");
@@ -62,7 +62,7 @@ export function bindings() {
   return Object.fromEntries(ACTIONS.map((a) => [a.id, a.id in o ? o[a.id] : a.def]));
 }
 
-const emit = () => window.dispatchEvent(new Event("edge:keys"));
+const emit = () => window.dispatchEvent(new Event("edgepane:keys"));
 
 export function setBinding(id, combo) {
   const o = read();
@@ -88,8 +88,8 @@ export function useBindings() {
   const [b, setB] = useState(bindings());
   useEffect(() => {
     const on = () => setB(bindings());
-    window.addEventListener("edge:keys", on);
-    return () => window.removeEventListener("edge:keys", on);
+    window.addEventListener("edgepane:keys", on);
+    return () => window.removeEventListener("edgepane:keys", on);
   }, []);
   return b;
 }

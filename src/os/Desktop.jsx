@@ -113,7 +113,7 @@ export default function Desktop({ session, onDisconnect, active = true, servers 
   const toggleMc = useCallback(() => setMc((v) => !v), []);
   const api = { openApp, focus, close, minimize, toggleMax, showDesktop, toggleMc };
 
-  // Shortcuts arrive from the app shell as "edge:action" events; only the visible desktop answers.
+  // Shortcuts arrive from the app shell as "edgepane:action" events; only the visible desktop answers.
   const focusRef = useRef(null);
   focusRef.current = focusId;
   const elevRef = useRef(elevated);
@@ -140,8 +140,8 @@ export default function Desktop({ session, onDisconnect, active = true, servers 
       else if (id === "nextWindow") cycle(1);
       else if (id === "prevWindow") cycle(-1);
     };
-    window.addEventListener("edge:action", on);
-    return () => window.removeEventListener("edge:action", on);
+    window.addEventListener("edgepane:action", on);
+    return () => window.removeEventListener("edgepane:action", on);
   }, [active, openApp, focus, close, minimize, toggleMax, showDesktop, session.isRoot]);
 
   const desktopIcons = [

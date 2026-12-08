@@ -671,6 +671,128 @@ pub async fn conf_read(state: State<'_, AppState>, id: String, path: String, sty
     Ok(read_values(&text, style, &keys))
 }
 
+/// Turn a byte count into the compact form a config file would use (`256M`, `1G`), or leave it alone.
+fn humanize_bytes(v: &str, upper: bool) -> String {
+    let Ok(n) = v.parse::<u64>() else { return v.to_string() };
+    if n == 0 {
+        return v.to_string();
+    }
+    let (num, unit) = if n % (1 << 30) == 0 {
+        (n >> 30, "G")
+    } else if n % (1 << 20) == 0 {
+        (n >> 20, "M")
+    } else {
+        return v.to_string();
+    };
+    if upper { format!("{num}{unit}") } else { format!("{num}{}b", unit.to_lowercase()) }
+}
+
+/// Shell that prints what the *running* service is using for `keys`, in a format `parse_live` understands.
+fn live_script(kind: &str, ver: &str, keys: &[String]) -> Res<String> {
+    if !ver.chars().all(|c| c.is_ascii_digit() || c == '.') {
+        return Err("Invalid version".into());
+    }
+    let list = keys.join(" ");
+    Ok(match kind {
+        "php-fpm" | "php-cli" => {
+            let bins = if kind == "php-fpm" {
+                format!("php-fpm{ver} php-fpm /usr/sbin/php-fpm{ver} /usr/sbin/php-fpm")
+            } else {
+                format!("php{ver} php")
+            };
+            let alt = keys.iter().map(|k| k.replace('.', "\\.")).collect::<Vec<_>>().join("|");
+            format!("for b in {bins}; do if command -v \"$b\" >/dev/null 2>&1; then \"$b\" -i 2>/dev/null | grep -E '^({alt}) =>'; exit 0; fi; done; exit 1")
+        }
+        "mysql" => {
+            let names = keys.iter().map(|k| format!("'{}'", k.replace('-', "_"))).collect::<Vec<_>>().join(",");
+            format!("c=$(command -v mariadb || command -v mysql) || exit 1; \"$c\" -NBe \"SHOW GLOBAL VARIABLES WHERE Variable_name IN ({names})\" 2>/dev/null")
+        }
+        "postgres" => format!(
+            "for k in {list}; do v=$(runuser -u postgres -- psql -Atqc \"SHOW $k\" 2>/dev/null || su -s /bin/sh postgres -c \"psql -Atqc 'SHOW $k'\" 2>/dev/null) && echo \"$k=$v\"; done"
+        ),
+        "redis" => format!(
+            "for k in {list}; do o=$(redis-cli --no-auth-warning CONFIG GET \"$k\" 2>/dev/null); case \"$o\" in \"$k\"*) echo \"$k=$(echo \"$o\" | sed -n 2p)\";; esac; done"
+        ),
+        "sshd" => "(sshd -T || /usr/sbin/sshd -T) 2>/dev/null".to_string(),
+        _ => return Err("Unknown probe".into()),
+    })
+}
+
+fn parse_live(kind: &str, out: &str, keys: &[String]) -> Vec<ConfValue> {
+    use std::collections::HashMap;
+    let mut m: HashMap<String, String> = HashMap::new();
+    for line in out.lines() {
+        let (k, v) = match kind {
+            "php-fpm" | "php-cli" => {
+                let mut p = line.split(" => ");
+                match (p.next(), p.next()) {
+                    (Some(k), Some(v)) => (k.trim().to_string(), if v.trim() == "no value" { String::new() } else { v.trim().to_string() }),
+                    _ => continue,
+                }
+            }
+            "mysql" => match line.split_once('\t') {
+                Some((k, v)) => {
+                    let v = v.trim();
+                    // 10.000000 -> 10, 134217728 -> 128M
+                    let v = if v.contains('.') && v.trim_end_matches('0').ends_with('.') && v.chars().all(|c| c.is_ascii_digit() || c == '.') {
+                        v.trim_end_matches('0').trim_end_matches('.').to_string()
+                    } else if k.ends_with("_size") {
+                        humanize_bytes(v, true)
+                    } else {
+                        v.to_string()
+                    };
+                    (k.to_string(), v)
+                }
+                None => continue,
+            },
+            "redis" => match line.split_once('=') {
+                Some((k, v)) => (k.to_string(), if k == "maxmemory" { humanize_bytes(v.trim(), false) } else { v.trim().to_string() }),
+                None => continue,
+            },
+            "sshd" => match line.split_once(' ') {
+                Some((k, v)) => {
+                    let v = v.trim();
+                    (k.to_lowercase(), if v == "without-password" { "prohibit-password".to_string() } else { v.to_string() })
+                }
+                None => continue,
+            },
+            _ => match line.split_once('=') {
+                Some((k, v)) => (k.to_string(), v.trim().to_string()),
+                None => continue,
+            },
+        };
+        m.entry(k).or_insert(v); // first answer wins
+    }
+    keys.iter()
+        .map(|k| {
+            let name = match kind {
+                "mysql" => k.replace('-', "_"),
+                "sshd" => k.to_lowercase(),
+                _ => k.clone(),
+            };
+            ConfValue { key: k.clone(), value: m.get(&name).cloned() }
+        })
+        .collect()
+}
+
+/// What the running service is actually using, so the form can show the truth even when the value
+/// comes from an include file, a drop-in, or the service's own built-in default. Never fails the
+/// page: if a probe can't run (service stopped, no access) every value is simply `None`.
+#[tauri::command]
+pub async fn conf_live(state: State<'_, AppState>, id: String, probe: String, keys: Vec<String>) -> Res<Vec<ConfValue>> {
+    if keys.is_empty() || keys.len() > 60 || !keys.iter().all(|k| valid_key(k)) {
+        return Err("Invalid key".into());
+    }
+    let (kind, ver) = probe.split_once(':').unwrap_or((probe.as_str(), ""));
+    let script = live_script(kind, ver, &keys)?;
+    let c = conn(&state, &id)?;
+    let mut out = c.run(&script, false, None).await.map(|o| o.stdout).unwrap_or_default();
+    if out.trim().is_empty() {
+        out = c.run(&script, true, None).await.map(|o| o.stdout).unwrap_or_default();
+    }
+    Ok(parse_live(kind, &out, &keys))
+}
+
 fn check_cmd(check: &str) -> Res<Option<String>> {
     Ok(match check.split_once(':').unwrap_or((check, "")) {
         ("none", _) | ("", _) => None,
@@ -725,7 +847,7 @@ pub async fn conf_apply(
     let updated = apply_changes(&text, style, &changes)?;
     state.store.snap_put(&crate::store::meta(&state, &id).key, "file", &path, &text, "before settings change", true);
 
-    let bak = format!("{path}.edge-bak");
+    let bak = format!("{path}.edgepane-bak");
     let o = c.run(&format!("cp -p -- {} {}", sq(&path), sq(&bak)), true, None).await?;
     if o.code != Some(0) {
         return Err(format!("Cannot back up {path}: {}", o.stderr.trim()));
@@ -776,7 +898,7 @@ pub async fn conf_write(
     if let Some(text) = &old {
         state.store.snap_put(&crate::store::meta(&state, &id).key, "file", &path, text, "before edit", true);
     }
-    let bak = format!("{path}.edge-bak");
+    let bak = format!("{path}.edgepane-bak");
     if old.is_some() {
         let o = c.run(&format!("cp -p -- {} {}", sq(&path), sq(&bak)), true, None).await?;
         if o.code != Some(0) {
@@ -821,6 +943,40 @@ pub async fn units_apply(state: State<'_, AppState>, id: String, units: Vec<Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn keys(k: &[&str]) -> Vec<String> {
+        k.iter().map(|s| s.to_string()).collect()
+    }
+    fn vals(v: Vec<ConfValue>) -> Vec<Option<String>> {
+        v.into_iter().map(|c| c.value).collect()
+    }
+
+    #[test]
+    fn live_php_reads_local_value_and_no_value() {
+        let out = "memory_limit => 256M => 128M\ndate.timezone => no value => no value\n";
+        let r = parse_live("php-fpm", out, &keys(&["memory_limit", "date.timezone", "max_input_vars"]));
+        assert_eq!(vals(r), vec![Some("256M".into()), Some("".into()), None]);
+    }
+
+    #[test]
+    fn live_mysql_normalises_numbers_and_dashes() {
+        let out = "bind_address\t127.0.0.1\nlong_query_time\t10.000000\ninnodb_buffer_pool_size\t134217728\nmax_connections\t151\n";
+        let r = parse_live("mysql", out, &keys(&["bind-address", "long_query_time", "innodb_buffer_pool_size", "max_connections", "slow_query_log"]));
+        assert_eq!(vals(r), vec![Some("127.0.0.1".into()), Some("10".into()), Some("128M".into()), Some("151".into()), None]);
+    }
+
+    #[test]
+    fn live_sshd_is_case_insensitive_first_wins() {
+        let out = "port 2222\nport 22\npermitrootlogin without-password\n";
+        let r = parse_live("sshd", out, &keys(&["Port", "PermitRootLogin", "PubkeyAuthentication"]));
+        assert_eq!(vals(r), vec![Some("2222".into()), Some("prohibit-password".into()), None]);
+    }
+
+    #[test]
+    fn live_redis_maxmemory_is_humanized() {
+        let r = parse_live("redis", "maxmemory=268435456\nappendonly=no\n", &keys(&["maxmemory", "appendonly"]));
+        assert_eq!(vals(r), vec![Some("256mb".into()), Some("no".into())]);
+    }
 
     fn ch(k: &str, v: &str, s: Option<&str>) -> Change {
         Change { key: k.into(), value: v.into(), section: s.map(str::to_string) }

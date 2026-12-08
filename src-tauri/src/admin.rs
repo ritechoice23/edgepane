@@ -80,7 +80,7 @@ pub async fn cron_write(state: State<'_, AppState>, id: String, scope: String, t
     let c = conn(&state, &id)?;
     crate::store::capture(&state, &id, "cron", &scope, "crontab -l", sudo, "before edit").await;
     let o = c
-        .run("crontab -l > \"$HOME/.edge-crontab.bak\" 2>/dev/null; crontab - 2>&1", sudo, Some(text.into_bytes()))
+        .run("crontab -l > \"$HOME/.edgepane-crontab.bak\" 2>/dev/null; crontab - 2>&1", sudo, Some(text.into_bytes()))
         .await?;
     if o.code == Some(0) { Ok(()) } else { Err(fail_text(&o)) }
 }
@@ -550,7 +550,7 @@ pub async fn repo_toggle(
         }
         _ => return Err("Unknown repository type".into()),
     };
-    let o = c.run(&format!("cp -p -- {f} {f}.edge-bak && cat > {f}", f = sq(&file)), true, Some(updated.into_bytes())).await?;
+    let o = c.run(&format!("cp -p -- {f} {f}.edgepane-bak && cat > {f}", f = sq(&file)), true, Some(updated.into_bytes())).await?;
     if o.code == Some(0) { Ok(()) } else { Err(fail_text(&o)) }
 }
 
@@ -574,7 +574,7 @@ pub async fn repo_add(app: AppHandle, state: State<'_, AppState>, id: String, jo
         let slug: String = spec.chars().filter(|c| c.is_ascii_alphanumeric()).take(24).collect();
         let b64 = base64::engine::general_purpose::STANDARD.encode(format!("{spec}\n"));
         format!(
-            "export DEBIAN_FRONTEND=noninteractive; echo {} | base64 -d > /etc/apt/sources.list.d/edge-{slug}.list && echo 'Added.' && apt-get update",
+            "export DEBIAN_FRONTEND=noninteractive; echo {} | base64 -d > /etc/apt/sources.list.d/edgepane-{slug}.list && echo 'Added.' && apt-get update",
             sq(&b64)
         )
     } else {
@@ -590,7 +590,7 @@ pub async fn repo_remove(state: State<'_, AppState>, id: String, file: String) -
         return Err("This file cannot be removed from here".into());
     }
     let c = conn(&state, &id)?;
-    let o = c.run(&format!("mkdir -p /root/.edge-removed 2>/dev/null; cp -p -- {f} /root/.edge-removed/ 2>/dev/null; rm -f -- {f}", f = sq(&file)), true, None).await?;
+    let o = c.run(&format!("mkdir -p /root/.edgepane-removed 2>/dev/null; cp -p -- {f} /root/.edgepane-removed/ 2>/dev/null; rm -f -- {f}", f = sq(&file)), true, None).await?;
     if o.code == Some(0) { Ok(()) } else { Err(fail_text(&o)) }
 }
 

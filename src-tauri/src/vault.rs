@@ -33,7 +33,7 @@ pub const VAULT_FILE: &str = "vault.edgevault";
 const AAD_WRAP: &[u8] = b"edge-vault-v1-wrap";
 const AAD_RECOVERY: &[u8] = b"edge-vault-v1-recovery";
 const AAD_BODY: &[u8] = b"edge-vault-v1-body";
-const KEYRING_SERVICE: &str = "EdgeDesktop Vault";
+const KEYRING_SERVICE: &str = "EdgePane Vault";
 
 type Key = Zeroizing<[u8; 32]>;
 type Res<T> = Result<T, String>;

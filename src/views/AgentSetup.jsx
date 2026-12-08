@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api, errText } from "../api.js";
 import { useToast } from "../components/Toast.jsx";
 
-/** Installed AI agents on this computer, with one-click setup of the Edge Desktop tool server in each. */
+/** Installed AI agents on this computer, with one-click setup of the EdgePane tool server in each. */
 export default function AgentSetup({ info, onChanged }) {
   const toast = useToast();
   const [list, setList] = useState(null);
@@ -73,7 +73,7 @@ export default function AgentSetup({ info, onChanged }) {
         )}
       </div>
       <p className="muted small" style={{ marginTop: 8 }}>
-        Adds an <code>edge-desktop</code> entry to each agent's own config file (with your access token) and leaves everything else in it alone. The agent server is switched on automatically.
+        Adds an <code>edgepane</code> entry to each agent's own config file (with your access token) and leaves everything else in it alone. The agent server is switched on automatically.
       </p>
     </div>
   );

@@ -3,7 +3,7 @@
 // follows the folder to another computer); no credentials, nothing about its health.
 import { api } from "../api.js";
 
-const KEY = "edge.servermeta";
+const KEY = "edgepane.servermeta";
 const read = () => {
   try {
     return JSON.parse(localStorage.getItem(KEY) || "{}");

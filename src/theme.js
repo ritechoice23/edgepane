@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 
 // pref: "system" | "light" | "dark". Resolved theme lands on <html data-theme>.
-const KEY = "edge.theme";
+const KEY = "edgepane.theme";
 const mq = window.matchMedia("(prefers-color-scheme: light)");
 
 export const getPref = () => localStorage.getItem(KEY) || "system";

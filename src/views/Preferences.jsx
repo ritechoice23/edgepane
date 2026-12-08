@@ -66,10 +66,10 @@ export default function Preferences({ section = "data" }) {
   useEffect(() => () => clearTimeout(timer.current), []);
 
   const choose = async () => {
-    const dir = await open({ directory: true, multiple: false, title: "Choose where Edge Desktop keeps its data" }).catch(() => null);
+    const dir = await open({ directory: true, multiple: false, title: "Choose where EdgePane keeps its data" }).catch(() => null);
     if (!dir) return;
     const probe = await api.dataDirProbe(dir).catch(() => null);
-    // A folder that is already an Edge Desktop folder (for example copied from another computer) is opened as it is.
+    // A folder that is already an EdgePane folder (for example copied from another computer) is opened as it is.
     setMove(!probe?.existing);
     setPending(dir);
     setProbe(probe);
@@ -83,8 +83,8 @@ export default function Preferences({ section = "data" }) {
       setPrefs(await api.prefsGet());
       toast(`Data folder: ${d.path}`);
       setPending(null);
-      window.dispatchEvent(new CustomEvent("edge:data-changed"));
-      window.dispatchEvent(new CustomEvent("edge:vault-changed"));
+      window.dispatchEvent(new CustomEvent("edgepane:data-changed"));
+      window.dispatchEvent(new CustomEvent("edgepane:vault-changed"));
     } catch (e) {
       toast(errText(e), "error");
     } finally {
@@ -206,13 +206,13 @@ export default function Preferences({ section = "data" }) {
           </p>
           {probe?.existing ? (
             <p>
-              This is an Edge Desktop data folder{probe.servers ? ` with ${probe.servers} saved server${probe.servers === 1 ? "" : "s"}` : ""}
+              This is an EdgePane data folder{probe.servers ? ` with ${probe.servers} saved server${probe.servers === 1 ? "" : "s"}` : ""}
               {probe.hasVault ? " and a saved-logins vault" : ""}. Its servers, history and settings will be used as they are; nothing is moved or merged.
               {probe.hasVault ? " You will be asked for its master password the first time you use a saved login." : ""}
             </p>
           ) : (
             <>
-              <p className="muted small">If this folder already contains other files, Edge Desktop creates an “EdgeDesktop” folder inside it so nothing gets mixed up.</p>
+              <p className="muted small">If this folder already contains other files, EdgePane creates an “EdgePane” folder inside it so nothing gets mixed up.</p>
               <label className="switch-row" style={{ marginTop: 6 }}>
                 <input type="checkbox" checked={move} onChange={(e) => setMove(e.target.checked)} />
                 Move your servers, saved logins, activity log and file versions to the new folder

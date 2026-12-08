@@ -83,7 +83,7 @@ export default function Agents({ active }) {
     }
   };
   const copy = (t, msg) => navigator.clipboard?.writeText(t).then(() => toast(msg));
-  const command = `claude mcp add --transport http edge-desktop ${info.url} --header "Authorization: Bearer ${info.token}"`;
+  const command = `claude mcp add --transport http edgepane ${info.url} --header "Authorization: Bearer ${info.token}"`;
 
   return (
     <div className="obs-scroll" style={{ height: "100%" }}>

@@ -38,7 +38,7 @@ export const SECTIONS = [
   ["agents", "AI agents", "agent", "Let tools such as Claude Code, Codex and OpenCode work with your servers."],
   ["vault", "Saved logins", "lock", "Passwords and SSH keys, encrypted with one master password."],
   ["monitoring", "Monitoring & alerts", "bell", "What to watch while you are connected, and when to tell you."],
-  ["data", "Data & storage", "folder", "Where Edge Desktop keeps your activity log and file versions."],
+  ["data", "Data & storage", "folder", "Where EdgePane keeps your activity log and file versions."],
   ["shortcuts", "Keyboard shortcuts", "keyboard", "See and change every shortcut."],
 ];
 

@@ -167,7 +167,7 @@ fn notify(app: &AppHandle) {
 async fn gate(app: &AppHandle, tool: &str, server: &str, summary: String, detail: String, always_ask: bool) -> Result<(), String> {
     let level = cfg_cell().lock().unwrap().level.clone();
     if level == "read" {
-        return Err("Edge Desktop only allows read-only access for agents. The user can change this in the Agents app.".into());
+        return Err("EdgePane only allows read-only access for agents. The user can change this in the Agents app.".into());
     }
     if level == "allow" && !always_ask {
         return Ok(());
@@ -274,8 +274,8 @@ async fn rpc(app: &AppHandle, req: &Value) -> Option<Value> {
     let method = req["method"].as_str().unwrap_or("");
     let ok = |result: Value| Some(json!({ "jsonrpc": "2.0", "id": id, "result": result }));
     match method {
-        "initialize" => ok(json!({ "protocolVersion": "2025-03-26", "capabilities": { "tools": {} }, "serverInfo": { "name": "edge-desktop", "version": env!("CARGO_PKG_VERSION") },
-            "instructions": "Inspect and operate the servers connected in Edge Desktop. Start with list_servers. Changes may need the user's approval in the app." })),
+        "initialize" => ok(json!({ "protocolVersion": "2025-03-26", "capabilities": { "tools": {} }, "serverInfo": { "name": "edgepane", "version": env!("CARGO_PKG_VERSION") },
+            "instructions": "Inspect and operate the servers connected in EdgePane. Start with list_servers. Changes may need the user's approval in the app." })),
         "ping" => ok(json!({})),
         "tools/list" => ok(json!({ "tools": tool_defs() })),
         "tools/call" => {
@@ -294,12 +294,12 @@ async fn rpc(app: &AppHandle, req: &Value) -> Option<Value> {
 fn tool_defs() -> Value {
     let server = json!({ "type": "string", "description": "Server label from list_servers (optional when only one is connected)" });
     json!([
-        { "name": "list_servers", "description": "List the servers currently connected in Edge Desktop.", "inputSchema": { "type": "object", "properties": {} } },
+        { "name": "list_servers", "description": "List the servers currently connected in EdgePane.", "inputSchema": { "type": "object", "properties": {} } },
         { "name": "server_overview", "description": "Health summary: CPU/memory/disk, failed services, recent errors, pending updates.", "inputSchema": { "type": "object", "properties": { "server": server } } },
         { "name": "list_services", "description": "List systemd services and their state.", "inputSchema": { "type": "object", "properties": { "server": server } } },
         { "name": "service_logs", "description": "Last 300 journal lines of one service.", "inputSchema": { "type": "object", "properties": { "server": server, "unit": { "type": "string" } }, "required": ["unit"] } },
         { "name": "search_logs", "description": "Search the system journal or a known log file.", "inputSchema": { "type": "object", "properties": { "server": server, "unit": { "type": "string" }, "priority": { "type": "integer", "description": "3 = errors and worse, 4 = warnings and worse" }, "since": { "type": "string", "enum": ["15m", "1h", "6h", "24h", "7d", "boot"] }, "text": { "type": "string" }, "lines": { "type": "integer" }, "file": { "type": "string", "description": "e.g. /var/log/nginx/error.log" } } } },
-        { "name": "recent_activity", "description": "What was done through Edge Desktop recently (by the user, an agent, or the system).", "inputSchema": { "type": "object", "properties": { "server": server, "since_minutes": { "type": "integer" }, "limit": { "type": "integer" } } } },
+        { "name": "recent_activity", "description": "What was done through EdgePane recently (by the user, an agent, or the system).", "inputSchema": { "type": "object", "properties": { "server": server, "since_minutes": { "type": "integer" }, "limit": { "type": "integer" } } } },
         { "name": "detect_changes", "description": "Differences between the server now and how it looked N minutes ago: packages, users, ports, services, config files.", "inputSchema": { "type": "object", "properties": { "server": server, "since_minutes": { "type": "integer" } } } },
         { "name": "read_file", "description": "Read a text file (max 2 MB). Secrets such as private keys and /etc/shadow are refused.", "inputSchema": { "type": "object", "properties": { "server": server, "path": { "type": "string" } }, "required": ["path"] } },
         { "name": "service_action", "description": "Start, stop, restart or reload a service. May need the user's approval.", "inputSchema": { "type": "object", "properties": { "server": server, "unit": { "type": "string" }, "action": { "type": "string", "enum": ["start", "stop", "restart", "reload", "enable", "disable"] } }, "required": ["unit", "action"] } },
@@ -315,7 +315,7 @@ fn resolve(app: &AppHandle, server: Option<&str>) -> Result<String, String> {
     let ids = st.conn_ids();
     match server.filter(|s| !s.is_empty()) {
         None if ids.len() == 1 => Ok(ids[0].clone()),
-        None if ids.is_empty() => Err("No server is connected in Edge Desktop.".into()),
+        None if ids.is_empty() => Err("No server is connected in EdgePane.".into()),
         None => Err("Several servers are connected: pass `server` (see list_servers).".into()),
         Some(s) => ids
             .into_iter()
@@ -414,7 +414,7 @@ async fn call_tool(app: &AppHandle, name: &str, args: &Value) -> Result<String, 
             gate(app, name, &label, summary.clone(), clip(&content, 1500), false).await.inspect_err(|e| store::audit_for(&st, &id, "agent", "agent", &format!("Declined: {summary}"), &path, false, e, None))?;
             let r = crate::commands::write_text(app.state::<AppState>(), id.clone(), path.clone(), content.clone(), sudo).await;
             store::audit_for(&st, &id, "agent", "files", "Edited file", &path, r.is_ok(), &r.clone().err().unwrap_or(format!("{} characters", content.len())), None);
-            r.map(|_| "File written. The previous version is kept in Edge Desktop under Activity > File versions.".to_string())
+            r.map(|_| "File written. The previous version is kept in EdgePane under Activity > File versions.".to_string())
         }
         "run_command" => {
             let (cmd, sudo) = (s(args, "command"), args["sudo"].as_bool().unwrap_or(false));

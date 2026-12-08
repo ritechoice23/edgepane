@@ -1,7 +1,7 @@
 // Crontab <-> structured items, and plain-English schedules.
 // Unknown lines (comments, env vars) are kept verbatim so saving never destroys anything.
 
-const OFF = "#edge-off: ";
+const OFF = "#edgepane-off: ";
 const JOB = /^(@(?:reboot|yearly|annually|monthly|weekly|daily|midnight|hourly)|(?:\S+\s+){4}\S+)\s+(\S.*)$/;
 const ENV = /^\s*[A-Za-z_]\w*\s*=/;
 

@@ -28,6 +28,7 @@ pub struct AppState {
     profiles_io: Mutex<()>,
     pub store: Arc<Store>,
     pub vault: Arc<Vault>,
+    pub(crate) db: crate::db::DbState,
 }
 
 impl AppState {
@@ -45,6 +46,7 @@ impl AppState {
             profiles_io: Mutex::new(()),
             store,
             vault,
+            db: Default::default(),
         }
     }
 
@@ -155,6 +157,7 @@ async fn open_session(app: &AppHandle, state: &AppState, req: ConnectReq) -> Res
 #[tauri::command]
 pub async fn disconnect(app: AppHandle, state: State<'_, AppState>, id: String) -> Res<()> {
     crate::observe::forget(&app, &id);
+    state.db.close_all(&id).await;
     if let Some(t) = state.tasks.lock().unwrap().remove(&id) {
         t.abort();
     }

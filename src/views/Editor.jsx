@@ -5,7 +5,7 @@ import { detectForm } from "../lib/confmodel.js";
 import ConfigForm from "./ConfigForm.jsx";
 
 // Form is the default for files we understand (web server, PHP, databases, SSH, systemd…); Text is always one click away.
-const VIEW_KEY = "edge.editor.view";
+const VIEW_KEY = "edgepane.editor.view";
 const savedView = () => {
   try {
     return localStorage.getItem(VIEW_KEY) === "text" ? "text" : "form";
