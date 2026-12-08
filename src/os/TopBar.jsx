@@ -138,7 +138,7 @@ function ServerSwitcher({ session, servers, activeId, active, onSwitch, onAdd, o
 }
 
 /** The bell: a list of what needs attention, each with a short explanation and a button that goes straight to the fix. */
-function Bell({ onAction, onHome }) {
+export function Bell({ onAction }) {
   const { count, crit } = useNotifications();
   const [open, setOpen] = useState(false);
   const ref = useRef(null);
@@ -163,11 +163,9 @@ function Bell({ onAction, onHome }) {
         <div className="menu-pop bell-pop">
           <div className="bell-head">
             <b>Notifications</b>
-            <button className="btn ghost sm" onClick={() => (setOpen(false), onHome("notifications"))}>
-              See all
-            </button>
+            {count > 0 && <span className="muted small">{count} need attention</span>}
           </div>
-          <Notifications compact limit={5} onAction={(a) => (setOpen(false), onAction(a))} />
+          <Notifications compact onAction={(a) => (setOpen(false), onAction(a))} />
         </div>
       )}
     </div>
@@ -227,7 +225,7 @@ export function fmtUptime(secs) {
   return `${m}m`;
 }
 
-export default function TopBar({ session, wins, focusId, elevated, setElevated, onDisconnect, showDesktop, toggleMc, active, servers, activeId, onSwitch, onAddServer, onCloseServer, onHome, onAction, openApp }) {
+export default function TopBar({ session, wins, focusId, elevated, setElevated, onDisconnect, showDesktop, toggleMc, active, servers, activeId, onSwitch, onAddServer, onCloseServer, onHome, onAction, onSettings, openApp }) {
   const keys = useBindings();
   const toast = useToast();
   const [pref, setPref, resolved] = useThemePref();
@@ -284,7 +282,7 @@ export default function TopBar({ session, wins, focusId, elevated, setElevated, 
   return (
     <div className="topbar" data-tauri-drag-region>
       <div className="tb-left" data-tauri-drag-region>
-        <button className="menu-btn desk-btn home-btn" onClick={() => onHome()} title={`Home: all servers, notifications, agents and preferences (${formatCombo(keys.home)})`}>
+        <button className="menu-btn desk-btn home-btn" onClick={() => onHome()} title={`Home: all your servers (${formatCombo(keys.home)})`}>
           <UiIcon name="home" size={15} />
         </button>
       <ServerSwitcher session={session} servers={servers} activeId={activeId} active={active} onSwitch={onSwitch} onAdd={onAddServer} onClose={onCloseServer} />
@@ -318,7 +316,7 @@ export default function TopBar({ session, wins, focusId, elevated, setElevated, 
         <span className="stat" title="Server address">
           {info?.ip || session.host}
         </span>
-        <Bell onAction={onAction} onHome={onHome} />
+        <Bell onAction={onAction} />
         {!session.isRoot && (
           <button className={`sudo ${elevated ? "on" : ""}`} onClick={() => setElevated(!elevated)} title={`When on, Files and the Editor run with sudo (${formatCombo(keys.toggleSudo)})`}>
             <LockIcon open={elevated} />
@@ -328,6 +326,9 @@ export default function TopBar({ session, wins, focusId, elevated, setElevated, 
         <span className="clock">
           {date} &nbsp; {time}
         </span>
+        <button className="menu-btn" onClick={() => onSettings()} title={`Settings (${formatCombo(keys.settings)})`} aria-label="Settings">
+          <UiIcon name="config" size={15} />
+        </button>
         <Menu label={resolved === "light" ? <SunIcon /> : <MoonIcon />} items={themeMenu} className="theme" title="Appearance" />
         <Menu label={<PowerIcon />} items={powerMenu} className="power" title="Power" />
         <SysButtons />

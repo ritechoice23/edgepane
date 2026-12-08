@@ -6,7 +6,7 @@ import Spotlight from "./Spotlight.jsx";
 import MissionControl from "./MissionControl.jsx";
 import ErrorBoundary from "../components/ErrorBoundary.jsx";
 
-export default function Desktop({ session, onDisconnect, active = true, servers = [], activeId, onSwitch, onAddServer, onCloseServer, onHome, onAction, launch, onLaunched }) {
+export default function Desktop({ session, onDisconnect, active = true, servers = [], activeId, onSwitch, onAddServer, onCloseServer, onHome, onAction, onSettings, launch, onLaunched }) {
   const [wins, setWins] = useState([]);
   const [focusId, setFocusId] = useState(null);
   const [elevated, setElevated] = useState(false);
@@ -164,7 +164,7 @@ export default function Desktop({ session, onDisconnect, active = true, servers 
     { label: "Software", run: () => openApp("software") },
     { label: "Server Settings", run: () => openApp("settings") },
     { label: "Services", run: () => openApp("services") },
-    { label: "Keyboard Shortcuts", run: () => onHome("shortcuts") },
+    { label: "Settings…", run: () => onSettings() },
     { label: "Home (all servers)", run: () => onHome() },
     { sep: true },
     { label: "Disconnect", run: onDisconnect },
@@ -187,6 +187,7 @@ export default function Desktop({ session, onDisconnect, active = true, servers 
         onCloseServer={onCloseServer}
         onHome={onHome}
         onAction={onAction}
+        onSettings={onSettings}
         {...api}
       />
       <div
@@ -254,7 +255,7 @@ export default function Desktop({ session, onDisconnect, active = true, servers 
         })}
 
         {mc && <MissionControl wins={wins} focusId={focusId} focus={focus} close={close} openApp={openApp} onClose={() => setMc(false)} />}
-        {spot && <Spotlight session={session} openApp={openApp} onHome={onHome} onDisconnect={onDisconnect} onClose={() => setSpot(false)} />}
+        {spot && <Spotlight session={session} openApp={openApp} onHome={onHome} onSettings={onSettings} onDisconnect={onDisconnect} onClose={() => setSpot(false)} />}
 
         {menu && (
           <div className="ctx" style={{ left: menu.x, top: menu.y }} onPointerDown={(e) => e.stopPropagation()}>

@@ -31,7 +31,8 @@ const Pick = ({ value, options, set }) => (
   </select>
 );
 
-export default function Preferences() {
+/** section: "data" (where things are kept) or "monitoring" (background checks and alert limits). */
+export default function Preferences({ section = "data" }) {
   const toast = useToast();
   const [data, setData] = useState(null);
   const [prefs, setPrefs] = useState(null);
@@ -87,6 +88,8 @@ export default function Preferences() {
 
   return (
     <div className="obs-scroll" style={{ height: "100%" }}>
+      {section === "data" && (
+      <>
       <div className="pref-sec">
         <h3>Data folder</h3>
         <div className="pref-box">
@@ -111,20 +114,25 @@ export default function Preferences() {
           </div>
         </div>
         <p className="muted small" style={{ marginTop: 8 }}>
-          The activity log, previous versions of edited files, performance history and change snapshots are stored here as plain JSON files you can back up or sync. Passwords and keys are never saved.
+          Only what you do in Edge Desktop is kept here: the activity log, previous versions of files you edited, and saved baselines for spotting changes. Server health, logs and system history stay on the server. Everything is plain JSON you can back up or sync. Passwords and keys are never saved.
         </p>
       </div>
 
+      </>
+      )}
+
+      {section === "monitoring" && (
+      <>
       <div className="pref-sec">
-        <h3>Recording</h3>
+        <h3>Watching</h3>
         <div className="pref-box">
-          <Row name="Record server health in the background" help="Samples CPU, memory, disk and network while you are connected, for charts and alerts.">
+          <Row name="Watch connected servers for problems" help="Checks CPU, memory, disk and services while you are connected, to raise alerts and draw live charts. Nothing is saved to this computer.">
             <Toggle on={prefs.sampling} set={(v) => change({ sampling: v })} />
           </Row>
-          <Row name="Sample every">
+          <Row name="Check every">
             <Pick value={prefs.sampleSecs} set={(v) => change({ sampleSecs: v })} options={[[15, "15 seconds"], [30, "30 seconds"], [60, "1 minute"], [300, "5 minutes"]]} />
           </Row>
-          <Row name="Notify me when something needs attention" help="Shows a message and a badge on the bell. Alerts are always saved in the activity log.">
+          <Row name="Notify me when something needs attention" help="Shows a message and a badge on the bell.">
             <Toggle on={prefs.notify} set={(v) => change({ notify: v })} />
           </Row>
         </div>
@@ -153,20 +161,22 @@ export default function Preferences() {
         </div>
       </div>
 
+      </>
+      )}
+
+      {section === "data" && (
       <div className="pref-sec">
         <h3>Retention</h3>
         <div className="pref-box">
           <Row name="Keep the activity log for">
             <Pick value={prefs.auditDays} set={(v) => change({ auditDays: v })} options={[[30, "30 days"], [90, "90 days"], [180, "6 months"], [365, "1 year"], [0, "Forever"]]} />
           </Row>
-          <Row name="Keep performance history for">
-            <Pick value={prefs.historyDays} set={(v) => change({ historyDays: v })} options={[[7, "7 days"], [14, "14 days"], [30, "30 days"], [90, "90 days"]]} />
-          </Row>
           <Row name="Previous versions kept per file">
             <Pick value={prefs.snapshotKeep} set={(v) => change({ snapshotKeep: v })} options={[[10, "10"], [30, "30"], [100, "100"]]} />
           </Row>
         </div>
       </div>
+      )}
 
       {pending && (
         <Modal
@@ -189,7 +199,7 @@ export default function Preferences() {
           <p className="muted small">If this folder already contains other files, Edge Desktop creates an “EdgeDesktop” folder inside it so nothing gets mixed up.</p>
           <label className="switch-row" style={{ marginTop: 6 }}>
             <input type="checkbox" checked={move} onChange={(e) => setMove(e.target.checked)} />
-            Move the existing history and logs to the new folder
+            Move the existing activity log and file versions to the new folder
           </label>
         </Modal>
       )}

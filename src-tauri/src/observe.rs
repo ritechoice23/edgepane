@@ -207,7 +207,6 @@ fn set_alert(app: &AppHandle, st: &AppState, id: &str, m: &store::ConnMeta, w: &
         match (map.contains_key(&aid), &w.fire) {
             (false, Some((msg, sev))) => {
                 let a = Alert { id: aid.clone(), conn: id.into(), server: m.key.clone(), label: m.label.clone(), kind: w.kind.into(), severity: (*sev).into(), message: msg.clone(), since: now() };
-                store::audit_for(st, id, "system", "alert", msg, w.kind, false, "", None);
                 if st.store.prefs().notify {
                     let _ = app.emit("alert", &a);
                 }
@@ -282,8 +281,7 @@ async fn run(app: AppHandle, id: String) {
                     fails = 0;
                     let key = store::meta(&st, &id).key;
                     let rec = record(&raw, prev.as_ref(), t);
-                    let path = st.store.dir("history", &key).join(format!("{}.edgelog", store::ymd(t)));
-                    let _ = st.store.append(&path, &rec.to_string());
+                    hist_push(&key, rec);
                     evaluate(&app, &id, &raw, &p);
                     // A reply means the server is reachable again.
                     set_alert(&app, &st, &id, &store::meta(&st, &id), &Want { kind: "offline", fire: None, hold: false });
@@ -404,28 +402,32 @@ fn downsample(rows: Vec<Value>, points: usize) -> Vec<Value> {
         .collect()
 }
 
+/// Recent samples are kept in memory only (the server itself is the record); they feed the Overview charts
+/// for as long as the app is open.
+const MAX_POINTS: usize = 2880;
+
+fn hist() -> &'static Mutex<HashMap<String, std::collections::VecDeque<Value>>> {
+    static H: OnceLock<Mutex<HashMap<String, std::collections::VecDeque<Value>>>> = OnceLock::new();
+    H.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn hist_push(key: &str, rec: Value) {
+    let mut m = hist().lock().unwrap();
+    let q = m.entry(key.to_string()).or_default();
+    q.push_back(rec);
+    while q.len() > MAX_POINTS {
+        q.pop_front();
+    }
+}
+
 #[tauri::command]
-pub async fn history_query(state: State<'_, AppState>, server: String, secs: i64, points: usize) -> Res<Vec<Value>> {
+pub async fn history_query(server: String, secs: i64, points: usize) -> Res<Vec<Value>> {
     if !safe_key(&server) {
         return Err("Invalid server".into());
     }
-    let store = state.store.clone();
-    tokio::task::spawn_blocking(move || {
-        let (to, secs) = (now(), secs.clamp(60, 90 * 86_400));
-        let since = to - secs;
-        let dir = store.root().join("history").join(&server);
-        let mut rows = Vec::new();
-        let mut day = since - since.rem_euclid(86_400);
-        while day <= to {
-            if let Ok(body) = fs::read_to_string(dir.join(format!("{}.edgelog", store::ymd(day)))) {
-                rows.extend(body.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()).filter(|r| r["t"].as_i64().is_some_and(|t| t >= since)));
-            }
-            day += 86_400;
-        }
-        downsample(rows, points.clamp(10, 600))
-    })
-    .await
-    .map_err(|e| e.to_string())
+    let since = now() - secs.clamp(60, 7 * 86_400);
+    let rows: Vec<Value> = hist().lock().unwrap().get(&server).map(|q| q.iter().filter(|r| r["t"].as_i64().is_some_and(|t| t >= since)).cloned().collect()).unwrap_or_default();
+    Ok(downsample(rows, points.clamp(10, 600)))
 }
 
 // ---------------------------------------------------------------------- logs

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { APPS, AppIcon } from "./registry.jsx";
 
 /** Ctrl/Cmd+Space launcher: apps, places, and "open this path". */
-export default function Spotlight({ session, openApp, onHome, onDisconnect, onClose }) {
+export default function Spotlight({ session, openApp, onHome, onSettings, onDisconnect, onClose }) {
   const [q, setQ] = useState("");
   const [i, setI] = useState(0);
   const input = useRef(null);
@@ -21,9 +21,9 @@ export default function Spotlight({ session, openApp, onHome, onDisconnect, onCl
       ["/var/www", "/var/www"],
       ["/opt", "/opt"],
     ].map(([label, p]) => ({ key: "p" + p, label, sub: `Open ${p} in Files`, app: "files", run: () => openApp("files", { startPath: p }) }));
-    const home = [["servers", "Home: all servers", "Servers and open sessions", "monitor"], ["notifications", "Notifications", "Alerts and requests", "monitor"], ["agents", "AI agents", "Set up Claude Code, Codex, OpenCode", "monitor"], ["preferences", "Preferences", "Data folder, monitoring, alerts", "monitor"], ["shortcuts", "Keyboard Shortcuts", "See and change keys", "monitor"]].map(([p, label, sub, app]) => ({ key: "h" + p, label, sub, app, run: () => onHome(p) }));
+    const home = [["Home: all servers", "Back to your servers", () => onHome()], ["Settings", "AI agents, alerts, data, appearance", () => onSettings()], ["Keyboard Shortcuts", "See and change keys", () => onSettings("shortcuts")], ["AI agents", "Set up Claude Code, Codex, OpenCode", () => onSettings("agents")]].map(([label, sub, run]) => ({ key: "h" + label, label, sub, app: "monitor", run }));
     return [...apps, ...home, ...places, { key: "dc", label: "Disconnect", sub: "Sign out of this server", app: "monitor", run: onDisconnect }];
-  }, [session.home, openApp, onHome, onDisconnect]);
+  }, [session.home, openApp, onHome, onSettings, onDisconnect]);
 
   const results = useMemo(() => {
     const t = q.trim().toLowerCase();

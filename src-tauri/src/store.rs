@@ -1,4 +1,4 @@
-//! Local data folder: audit log, config snapshots, metric history, drift baselines and preferences.
+//! Local data folder: audit log, config snapshots, drift baselines and preferences.
 //!
 //! Everything lives under one folder (default `~/EdgeDesktop`, changeable in Preferences) as plain
 //! JSON Lines / text so it can be read, backed up or synced without this app.
@@ -7,7 +7,6 @@
 //! <root>/settings.json            preferences
 //! <root>/audit/YYYY-MM.edgelog     one JSON object per line (JSON Lines), one line per action, append-only
 //! <root>/snapshots/<server>/      index.edgelog + <id>.snap (previous versions of edited config)
-//! <root>/history/<server>/DAY.edgelog   metric samples (JSON Lines)
 //! <root>/state/<server>/<ts>.json     drift fingerprints
 //! <root>/exports/                 CSV / JSON exports
 //! ```
@@ -27,7 +26,7 @@ use tauri::{AppHandle, Manager, State};
 use crate::commands::{conn, AppState, Res};
 
 const MARKER: &str = ".edge-desktop";
-const SUBDIRS: [&str; 5] = ["audit", "snapshots", "history", "state", "exports"];
+const SUBDIRS: [&str; 4] = ["audit", "snapshots", "state", "exports"];
 const SNAP_MAX_BYTES: usize = 1_000_000;
 
 pub fn now() -> i64 {
@@ -81,10 +80,9 @@ pub struct ConnMeta {
 pub struct Prefs {
     /// keep audit entries this many days (0 = forever)
     pub audit_days: u32,
-    pub history_days: u32,
     /// previous versions kept per file
     pub snapshot_keep: u32,
-    /// record CPU / memory / disk history in the background
+    /// check the connected servers in the background (alerts and live charts; nothing is saved)
     pub sampling: bool,
     pub sample_secs: u32,
     pub disk_pct: u32,
@@ -95,7 +93,7 @@ pub struct Prefs {
 
 impl Default for Prefs {
     fn default() -> Self {
-        Self { audit_days: 365, history_days: 14, snapshot_keep: 30, sampling: true, sample_secs: 30, disk_pct: 90, mem_pct: 92, load_per_cpu: 2.0, notify: true }
+        Self { audit_days: 365, snapshot_keep: 30, sampling: true, sample_secs: 30, disk_pct: 90, mem_pct: 92, load_per_cpu: 2.0, notify: true }
     }
 }
 
@@ -267,7 +265,7 @@ impl Store {
         fs::read_to_string(self.dir("snapshots", server).join(format!("{id}.snap"))).ok()
     }
 
-    /// Delete audit months and history days past retention, and trim old drift baselines.
+    /// Delete audit months past retention, and trim old drift baselines.
     pub fn prune(&self) {
         let p = self.prefs();
         let root = self.root();
@@ -278,17 +276,6 @@ impl Store {
                 let n = e.file_name().to_string_lossy().to_string();
                 if n.strip_suffix(".edgelog").is_some_and(|m| m < keep_from.as_str()) {
                     let _ = fs::remove_file(e.path());
-                }
-            }
-        }
-        if p.history_days > 0 {
-            let keep_from = ymd(cutoff(p.history_days));
-            for srv in fs::read_dir(root.join("history")).into_iter().flatten().flatten() {
-                for e in fs::read_dir(srv.path()).into_iter().flatten().flatten() {
-                    let n = e.file_name().to_string_lossy().to_string();
-                    if n.strip_suffix(".edgelog").is_some_and(|d| d < keep_from.as_str()) {
-                        let _ = fs::remove_file(e.path());
-                    }
                 }
             }
         }

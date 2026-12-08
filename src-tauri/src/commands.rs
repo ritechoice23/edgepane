@@ -335,7 +335,7 @@ pub async fn list_dir(
     let target = if path.is_empty() { "\"$HOME\"".to_string() } else { sq(&path) };
     // Canonical path on the first line, then NUL-separated GNU find records.
     let cmd = format!(
-        "cd -- {target} && pwd -P && find . -mindepth 1 -maxdepth 1 -printf '%y%Y\\t%s\\t%T@\\t%m\\t%u\\t%f\\0'"
+        "cd -- {target} && pwd -P && find . -mindepth 1 -maxdepth 1 -printf '%y%Y\\t%s\\t%T@\\t%m\\t%u\\t%g\\t%f\\0'"
     );
     let out = c.run_ok(&cmd, sudo).await?;
     let (cwd, rest) = out.split_once('\n').unwrap_or((out.as_str(), ""));
@@ -343,8 +343,8 @@ pub async fn list_dir(
         .split('\0')
         .filter(|r| !r.is_empty())
         .filter_map(|r| {
-            let f: Vec<&str> = r.splitn(6, '\t').collect();
-            if f.len() < 6 {
+            let f: Vec<&str> = r.splitn(7, '\t').collect();
+            if f.len() < 7 {
                 return None;
             }
             let ty = f[0].as_bytes();

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, errText, listen } from "./api.js";
 import { ToastProvider, useToast } from "./components/Toast.jsx";
 import Home from "./views/Home.jsx";
+import SettingsDialog from "./views/SettingsDialog.jsx";
 import Desktop from "./os/Desktop.jsx";
 import { actionForEvent, recorder } from "./shortcuts.js";
 import { getPref, resolve, setPref } from "./theme.js";
@@ -22,8 +23,8 @@ function Shell() {
   const toast = useToast();
   const [sessions, setSessions] = useState([]);
   const [activeId, setActiveId] = useState(null);
-  // activeId === null means the Home page (all servers, notifications, agents, preferences).
-  const [page, setPage] = useState("servers");
+  // activeId === null means the Home page (your servers).
+  const [settings, setSettings] = useState(null); // null | section id of the open Settings dialog
   const [connecting, setConnecting] = useState(null); // null | { profile?, error? }
   const [launch, setLaunch] = useState(null); // an app a notification wants opened inside a server
   const sref = useRef({ sessions, activeId });
@@ -49,17 +50,14 @@ function Shell() {
   }, [toast]);
 
   const switchTo = useCallback((id) => setActiveId(id), []);
-  const goHome = useCallback((p) => {
-    if (p) setPage(p);
-    setActiveId(null);
-  }, []);
+  const goHome = useCallback(() => setActiveId(null), []);
+  const openSettings = useCallback((section = "appearance") => setSettings(section), []);
   const startConnect = useCallback((c = {}) => {
-    setPage("servers");
     setActiveId(null);
     setConnecting(c);
   }, []);
 
-  /** A notification's button: open the app on its server, or the Home page it belongs to. */
+  /** A notification's button: open the app on its server, or Home / Settings. */
   const runAction = useCallback(
     (a) => {
       if (a?.app) {
@@ -69,11 +67,12 @@ function Shell() {
           return;
         }
         toast("That server is not open any more.", "info");
-        return goHome("servers");
+        return goHome();
       }
-      goHome(a?.page || "notifications");
+      if (a?.page === "servers") goHome();
+      else openSettings(a?.page || "agents");
     },
-    [goHome, toast]
+    [goHome, openSettings, toast]
   );
 
   const onConnected = (c, req, profile) => {
@@ -89,7 +88,6 @@ function Shell() {
     const left = sref.current.sessions.filter((s) => s.id !== id);
     setSessions(left);
     setActiveId((a) => (a === id ? left[left.length - 1]?.id ?? null : a));
-    if (!left.length) setPage("servers");
   }, []);
 
   /** Reconnect a saved server straight away when its credentials are still in memory. */
@@ -122,13 +120,14 @@ function Shell() {
         setActiveId(ss[(idx + (id === "nextServer" ? 1 : ss.length - 1)) % ss.length].id);
       } else if (id === "newServer") startConnect({});
       else if (id === "home") goHome();
-      else if (id.startsWith("go:")) goHome(id.slice(3));
+      else if (id === "settings") openSettings();
+      else if (id.startsWith("go:")) openSettings(id.slice(3));
       else if (id === "toggleTheme") setPref(resolve(getPref()) === "dark" ? "light" : "dark");
       else window.dispatchEvent(new CustomEvent("edge:action", { detail: id }));
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [toast, goHome, startConnect]);
+  }, [toast, goHome, openSettings, startConnect]);
 
   return (
     <>
@@ -144,6 +143,7 @@ function Shell() {
             onDisconnect={() => closeSession(s.id)}
             onCloseServer={closeSession}
             onHome={goHome}
+            onSettings={openSettings}
             onAction={runAction}
             launch={launch?.conn === s.id ? launch : null}
             onLaunched={() => setLaunch(null)}
@@ -154,8 +154,6 @@ function Shell() {
         <div className="desk-layer active">
           <Home
             sessions={sessions}
-            page={page}
-            setPage={setPage}
             connecting={connecting}
             onEnter={switchTo}
             onCloseServer={closeSession}
@@ -164,9 +162,11 @@ function Shell() {
             onCancelConnect={() => setConnecting(null)}
             onConnected={onConnected}
             onAction={runAction}
+            onSettings={openSettings}
           />
         </div>
       )}
+      {settings && <SettingsDialog section={settings} onSection={setSettings} onClose={() => setSettings(null)} />}
     </>
   );
 }
