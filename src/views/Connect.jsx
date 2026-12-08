@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api, errText, open, uid } from "../api.js";
 import Modal from "../components/Modal.jsx";
 import { useThemePref } from "../theme.js";
+import SysButtons from "../components/SysButtons.jsx";
 import { useToast } from "../components/Toast.jsx";
 import edgeDesktopIcon from "../assets/edge-desktop.svg";
 
@@ -106,6 +107,9 @@ export default function Connect({ onConnected, onClose, initial, initialError })
 
   return (
     <div className="connect">
+      <div className="conn-bar" data-tauri-drag-region>
+        <SysButtons />
+      </div>
       {onClose && (
         <button className="btn lock-close" onClick={onClose}>
           ✕ Cancel

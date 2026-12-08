@@ -7,6 +7,10 @@
 .lock-date { font-size: var(--fs-xl); font-weight: 500; opacity: 0.92; }
 .lock-time { font-size: 88px; font-weight: 700; line-height: 1.05; letter-spacing: -2px; }
 .lock-theme { position: absolute; top: 14px; right: 16px; }
+.conn-bar { position: absolute; top: 0; left: 0; right: 0; height: 32px; display: flex; justify-content: flex-end; z-index: 5; }
+.conn-bar .sys-btns { margin: 0; }
+.conn-bar + .lock-close, .lock-close { top: 44px; }
+.lock-theme { top: 44px; }
 .connect-card { display: grid; grid-template-columns: 280px 440px; background: var(--glass); backdrop-filter: blur(40px) saturate(1.8); border: 1px solid var(--hair); border-radius: 20px; overflow: hidden; box-shadow: var(--shadow-pop); }
 .connect-side { padding: 24px; border-right: 1px solid var(--hair); display: flex; flex-direction: column; gap: 10px; background: var(--fill); }
 .connect-brand { display: flex; align-items: center; gap: 8px; font-size: 22px; }
