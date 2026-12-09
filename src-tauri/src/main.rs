@@ -9,6 +9,7 @@ mod fleet;
 mod commands;
 mod db;
 mod dbqueries;
+mod dbrepl;
 mod dbsql;
 mod manage;
 mod observe;
@@ -219,6 +220,9 @@ fn main() {
             db::db_processes,
             db::db_kill,
             db::db_variables,
+            dbrepl::db_replication,
+            dbrepl::db_replication_op,
+            dbrepl::db_replication_log,
             db::db_export_table,
             db::db_write_file,
             db::db_write_xlsx,

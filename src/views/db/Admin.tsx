@@ -7,6 +7,7 @@ import { PRIVILEGES, fmtNum } from "../../lib/dbutil.ts";
 import { Confirm, SqlPreview, errMsg } from "./ui.tsx";
 import type { DbCtx } from "./ui.tsx";
 import { UiIcon } from "../../components/Icons.tsx";
+import { ReplicationPane } from "./Replication.tsx";
 
 // ------------------------------------------------------------------ users
 
@@ -648,7 +649,7 @@ function Backups({ ctx, dbs, initialDb = "", mode = "" }: BackupsProps) {
   );
 }
 
-type ToolsTab = "processes" | "variables" | "backups";
+type ToolsTab = "processes" | "variables" | "replication" | "backups";
 
 /** What a Tools tab was opened with (e.g. straight to Back up for one database). */
 export interface ToolsInitial {
@@ -665,7 +666,7 @@ export interface ToolsPanelProps {
 
 export function ToolsPanel({ ctx, dbs, initial = {} }: ToolsPanelProps) {
   const [t, setT] = useState<ToolsTab>(initial.tab || "processes");
-  const tabs: [ToolsTab, string][] = [["processes", "connections"], ["variables", ctx.engine === "postgres" ? "settings" : "variables"], ["backups", "backup & restore"]];
+  const tabs: [ToolsTab, string][] = [["processes", "connections"], ["variables", ctx.engine === "postgres" ? "settings" : "variables"], ["replication", "replication"], ["backups", "backup & restore"]];
   return (
     <div className="db-tools">
       <div className="db-sub">
@@ -679,6 +680,7 @@ export function ToolsPanel({ ctx, dbs, initial = {} }: ToolsPanelProps) {
       </div>
       {t === "processes" && <Processes ctx={ctx} />}
       {t === "variables" && <Variables ctx={ctx} />}
+      {t === "replication" && <ReplicationPane ctx={ctx} />}
       {t === "backups" && <Backups ctx={ctx} dbs={dbs} initialDb={initial.db} mode={initial.mode} />}
     </div>
   );

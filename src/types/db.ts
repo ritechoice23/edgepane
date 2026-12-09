@@ -314,3 +314,79 @@ export interface DbSavedQuery {
   created?: number;
   updated?: number;
 }
+
+// ------------------------------------------------------------- replication
+
+export type DbReplRole = "standalone" | "primary" | "replica" | "both";
+export type DbReplHealth = "none" | "ok" | "warn" | "error";
+
+export interface DbReplUpstream {
+  host: string;
+  port: number;
+  /** MySQL: "IO Yes · SQL Yes"; PostgreSQL: the WAL receiver status */
+  state: string;
+  io: boolean | null;
+  sql: boolean | null;
+  lagSecs: number | null;
+  position: string;
+  paused: boolean;
+}
+
+export interface DbReplDownstream {
+  name: string;
+  host: string;
+  state: string;
+  sync: string;
+  lagSecs: number | null;
+  lagBytes: number | null;
+}
+
+export interface DbReplSlot {
+  name: string;
+  kind: string;
+  active: boolean;
+  retainedBytes: number;
+}
+
+export interface DbReplication {
+  engine: "mysql" | "postgres";
+  configured: boolean;
+  role: DbReplRole;
+  health: DbReplHealth;
+  upstream: DbReplUpstream | null;
+  downstream: DbReplDownstream[];
+  slots: DbReplSlot[];
+  publications: string[];
+  subscriptions: string[];
+  config: { name: string; value: string }[];
+  issues: { level: "warn" | "error"; code: string; text: string }[];
+  hints: string[];
+  activity: DbReplActivity;
+}
+
+export interface DbReplItem {
+  label: string;
+  detail: string;
+  done: number | null;
+  total: number | null;
+  unit: "bytes" | "tables" | "";
+}
+
+export interface DbReplActivity {
+  items: DbReplItem[];
+  backlogBytes: number | null;
+}
+
+export interface DbReplLogLine {
+  /** the server's own clock, YYYY-MM-DDTHH:MM:SS */
+  time: string;
+  level: "info" | "warn" | "error";
+  text: string;
+}
+
+export interface DbReplLog {
+  lines: DbReplLogLine[];
+  note: string;
+}
+
+export type DbReplOp = "start" | "stop" | "pause" | "resume" | "drop_slot";
