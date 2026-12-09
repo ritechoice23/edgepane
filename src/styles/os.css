@@ -78,11 +78,11 @@ body.dragging .win { pointer-events: auto; }
 .win.max { inset: 0; width: auto !important; height: auto !important; border-radius: 0; }
 .win.closing { animation: winOut 0.16s ease-in forwards; pointer-events: none; }
 .win.minimizing { animation: winMin 0.22s ease-in forwards; pointer-events: none; }
-.win-title { height: 38px; flex: none; display: flex; align-items: center; justify-content: flex-start; background: var(--surface-2); border-bottom: 1px solid var(--hair); position: relative; cursor: grab; user-select: none; }
+.win-title { height: 38px; flex: none; display: flex; align-items: center; justify-content: flex-end; background: var(--surface-2); border-bottom: 1px solid var(--hair); position: relative; cursor: grab; user-select: none; }
 .win:not(.focused) .win-title { background: var(--surface); }
 .win-name { position: absolute; left: 0; right: 0; padding: 0 120px; text-align: center; font-weight: 600; font-size: var(--fs-md); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
 .win:not(.focused) .win-name { color: var(--text-3); }
-.win-btns { display: flex; align-items: center; gap: 2px; margin-left: 8px; padding: 2px; border-radius: 9px; background: var(--fill); z-index: 1; }
+.win-btns { display: flex; align-items: center; gap: 2px; margin-right: 8px; padding: 2px; border-radius: 9px; background: var(--fill); z-index: 1; }
 .wc { width: 30px; height: 26px; border: 0; border-radius: 7px; padding: 0; background: transparent; color: var(--text-2); display: grid; place-items: center; cursor: default; }
 .win-body { flex: 1; min-height: 0; overflow: hidden; position: relative; }
 .win-body .page { height: 100%; overflow: auto; }
