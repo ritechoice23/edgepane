@@ -171,9 +171,6 @@ body.dragging .win { pointer-events: auto; }
 .topbar, .topbar * { white-space: nowrap; }
 /* never clip the right-hand menus: shed low-priority items on narrow windows instead */
 .tb-right { min-width: 0; }
-@media (max-width: 1100px) { .tb-right .stat:nth-of-type(4) { display: none; } }
-@media (max-width: 1000px) { .tb-right .stat:nth-of-type(1) { display: none; } }
-@media (max-width: 850px) { .tb-right .stat:nth-of-type(2), .tb-right .clock { display: none; } }
 .menu-btn svg { display: block; }
 
 /* ---- server switcher ---- */
@@ -221,3 +218,30 @@ body.dragging .win { pointer-events: auto; }
 .sys-btn svg { pointer-events: none; }
 .topbar .menu-btn { align-self: stretch; display: inline-flex; align-items: center; justify-content: center; }
 .topbar .menu { display: flex; align-self: stretch; }
+
+
+/* ---- centered clock + calendar ---- */
+.clock-wrap { position: absolute; left: 50%; top: 0; bottom: 0; transform: translateX(-50%); display: flex; align-items: center; }
+.clock { background: none; border: 0; color: var(--bar-fg); cursor: pointer; padding: 2px 10px; border-radius: var(--r-sm); font-size: var(--fs-sm); }
+.clock:hover, .clock.open { background: var(--fill-hover); }
+.cal-pop { left: 50%; right: auto; top: 28px; transform: translateX(-50%); min-width: 236px; padding: 8px; }
+.cal-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+.menu-pop .cal-head button { width: 26px; justify-content: center; padding: 2px 0; font-size: 16px; }
+.cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; text-align: center; }
+.cal-dow { font-size: 10px; color: var(--text-3); padding: 2px 0; }
+.cal-day { font-size: var(--fs-sm); line-height: 26px; border-radius: 50%; font-variant-numeric: tabular-nums; }
+.cal-day.today { background: var(--accent); color: var(--accent-fg); font-weight: 650; }
+.menu-pop .cal-today { justify-content: center; margin-top: 6px; }
+
+/* ---- stats: one click target; shed items on narrow windows so the bar never crowds ---- */
+.stats { display: flex; gap: 14px; align-items: center; align-self: stretch; background: none; border: 0; color: var(--bar-fg); cursor: pointer; padding: 0 8px; border-radius: var(--r-sm); font-size: inherit; }
+.stats:hover { background: var(--fill-hover); }
+@media (max-width: 1250px) { .stat-up { display: none; } }
+@media (max-width: 1050px) { .stat-mem { display: none; } }
+@media (max-width: 880px) { .stat-load, .clock-date { display: none; } }
+@media (max-width: 640px) { .stats, .clock-wrap { display: none; } .tb-left { gap: 0; } }
+
+/* window controls now live in the power menu */
+.menu-ico { display: inline-grid; place-items: center; width: 14px; margin-right: 8px; opacity: .8; }
+.menu-pop button:hover .menu-ico { opacity: 1; }
+.tb-right { padding-right: 6px; }

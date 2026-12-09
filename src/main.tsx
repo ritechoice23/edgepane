@@ -16,4 +16,9 @@ import "./styles/glass.css";
 import "./styles/polish.css";
 
 initTheme();
+
+// Suppress the native WebView menu (Emoji / Undo / Paste / Inspect) everywhere.
+// In-app menus (<ContextMenu>) are React-driven and unaffected.
+document.addEventListener("contextmenu", (e) => e.preventDefault());
+
 createRoot(document.getElementById("root")!).render(<App />);

@@ -1,29 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import type { NotifAction, WinState } from "./registry.tsx";
+import type { AppId, NotifAction, WinState } from "./registry.tsx";
 import type { Profile, Session, SystemInfo } from "../types/core.ts";
-import type { ThemePref } from "../theme.ts";
 import { api as backend, errText } from "../api.ts";
-import { useThemePref } from "../theme.ts";
 import { formatCombo, useBindings } from "../shortcuts.ts";
 import { useToast } from "../components/Toast.tsx";
 import Modal from "../components/Modal.tsx";
 import { UiIcon } from "../components/Icons.tsx";
 import { useAlerts, useNotifications } from "../notifications.ts";
 import Notifications from "../components/Notifications.tsx";
-import SysButtons from "../components/SysButtons.tsx";
+import { CloseIcon, MaxIcon, MinIcon, RestoreIcon, useWindowControls } from "../components/SysButtons.tsx";
 
-const SunIcon = () => (
-  <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round">
-    <circle cx="8" cy="8" r="3" />
-    <path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M3.4 12.6l1.1-1.1M11.5 4.5l1.1-1.1" />
-  </svg>
-);
-const MoonIcon = () => (
-  <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round">
-    <path d="M13.5 9.6A5.7 5.7 0 0 1 6.4 2.5a5.7 5.7 0 1 0 7.1 7.1Z" />
-  </svg>
-);
 const PowerIcon = () => (
   <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round">
     <path d="M8 1.8v6M4.6 4a5.2 5.2 0 1 0 6.8 0" />
@@ -192,6 +179,7 @@ interface MenuItem {
   disabled?: boolean;
   checked?: boolean;
   hint?: string;
+  icon?: ReactNode;
   run?: () => void;
 }
 
@@ -233,11 +221,69 @@ function Menu({ label, items, className = "", title }: { label: ReactNode; items
                 }}
               >
                 {"checked" in m && <span className="menu-chk">{m.checked && <UiIcon name="check" size={12} stroke={2.2} />}</span>}
+                {m.icon && <span className="menu-ico">{m.icon}</span>}
                 <span className="menu-lbl">{m.label}</span>
                 {m.hint && <span className="hint">{m.hint}</span>}
               </button>
             )
           )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Date and time in the middle of the bar; click for a month calendar. */
+function ClockCalendar({ now, date, time }: { now: Date; date: string; time: string }) {
+  const [open, setOpen] = useState(false);
+  const [view, setView] = useState(() => new Date(now.getFullYear(), now.getMonth(), 1));
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const off = (e: Event) => !ref.current?.contains(e.target as Node) && setOpen(false);
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    window.addEventListener("pointerdown", off, true);
+    window.addEventListener("keydown", esc);
+    window.addEventListener("blur", off);
+    return () => {
+      window.removeEventListener("pointerdown", off, true);
+      window.removeEventListener("keydown", esc);
+      window.removeEventListener("blur", off);
+    };
+  }, [open]);
+
+  const toggle = () => {
+    if (!open) setView(new Date(now.getFullYear(), now.getMonth(), 1));
+    setOpen(!open);
+  };
+  const first = new Date(view.getFullYear(), view.getMonth(), 1);
+  const days = new Date(view.getFullYear(), view.getMonth() + 1, 0).getDate();
+  const cells: (number | null)[] = [...Array(first.getDay()).fill(null), ...Array.from({ length: days }, (_, i) => i + 1)];
+  const isToday = (d: number) => d === now.getDate() && view.getMonth() === now.getMonth() && view.getFullYear() === now.getFullYear();
+  const step = (n: number) => setView(new Date(view.getFullYear(), view.getMonth() + n, 1));
+  const weekdays = Array.from({ length: 7 }, (_, i) => new Date(2023, 0, 1 + i).toLocaleDateString([], { weekday: "narrow" }));
+
+  return (
+    <div className="clock-wrap" ref={ref}>
+      <button className={`clock ${open ? "open" : ""}`} onClick={toggle} title="Calendar">
+        <span className="clock-date">{date}</span> <span>{time}</span>
+      </button>
+      {open && (
+        <div className="menu-pop cal-pop">
+          <div className="cal-head">
+            <button onClick={() => step(-1)} aria-label="Previous month">‹</button>
+            <b>{view.toLocaleDateString([], { month: "long", year: "numeric" })}</b>
+            <button onClick={() => step(1)} aria-label="Next month">›</button>
+          </div>
+          <div className="cal-grid">
+            {weekdays.map((w, i) => (
+              <span key={i} className="cal-dow">{w}</span>
+            ))}
+            {cells.map((d, i) => (
+              <span key={i} className={`cal-day ${d && isToday(d) ? "today" : ""}`}>{d}</span>
+            ))}
+          </div>
+          <button className="cal-today" onClick={() => setView(new Date(now.getFullYear(), now.getMonth(), 1))}>Today</button>
         </div>
       )}
     </div>
@@ -274,14 +320,12 @@ export interface TopBarProps {
   onHome: () => void;
   onAction: (a: NotifAction) => void;
   onSettings: (section?: string) => void;
-  /** Part of the shared desktop api spread in; the bar itself does not use it. */
-  openApp?: unknown;
+  openApp?: (app: AppId) => void;
 }
 
-export default function TopBar({ session, wins, focusId, elevated, setElevated, onDisconnect, showDesktop, toggleMc, active, servers, activeId, onSwitch, onAddServer, onCloseServer, onHome, onAction, onSettings }: TopBarProps) {
+export default function TopBar({ session, wins, focusId, elevated, setElevated, onDisconnect, showDesktop, toggleMc, active, servers, activeId, onSwitch, onAddServer, onCloseServer, onHome, onAction, openApp }: TopBarProps) {
   const keys = useBindings();
   const toast = useToast();
-  const [pref, setPref, resolved] = useThemePref();
   const [info, setInfo] = useState<SystemInfo | null>(null);
   const [now, setNow] = useState(new Date());
   const [power, setPower] = useState<"reboot" | "poweroff" | null>(null); // "reboot" | "poweroff"
@@ -315,13 +359,7 @@ export default function TopBar({ session, wins, focusId, elevated, setElevated, 
     }
   };
 
-  const themeChoices: [ThemePref, string][] = [["system", "Auto (match system)"], ["light", "Light"], ["dark", "Dark"]];
-  const themeMenu: MenuItem[] = themeChoices.map(([v, label]) => ({
-    label,
-    checked: pref === v,
-    run: () => setPref(v),
-  }));
-
+  const win = useWindowControls();
   const powerMenu: MenuItem[] = [
     { label: `Signed in as ${session.user}`, disabled: true },
     ...(session.isRoot ? [] : [{ label: "Run Files and Editor with sudo", checked: elevated, hint: formatCombo(keys.toggleSudo), run: () => setElevated(!elevated) }]),
@@ -330,8 +368,17 @@ export default function TopBar({ session, wins, focusId, elevated, setElevated, 
     { label: "Shut Down…", run: () => (setBusy(false), setPower("poweroff")) },
     { sep: true },
     { label: "Disconnect", run: onDisconnect },
+    ...(win.available
+      ? [
+          { sep: true },
+          { label: "Minimize EdgePane", icon: <MinIcon />, run: win.minimize },
+          { label: win.max ? "Exit full screen" : "Full screen", icon: win.max ? <RestoreIcon /> : <MaxIcon />, run: win.toggleMax },
+          { label: "Quit EdgePane", icon: <CloseIcon />, run: win.requestQuit },
+        ]
+      : []),
   ];
 
+  const openMonitor = () => openApp?.("monitor");
   const mem = Number(info?.memPct);
   const time = now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   const date = now.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
@@ -361,36 +408,29 @@ export default function TopBar({ session, wins, focusId, elevated, setElevated, 
         </button>
       </div>
 
+      <ClockCalendar now={now} date={date} time={time} />
 
       <div className="tb-right" data-tauri-drag-region>
-        <span className="stat" title="Memory used">
-          Memory <b className={mem > 85 ? "hot" : ""}>{info ? `${info.memPct}%` : "–"}</b>
-        </span>
-        <span className="stat" title="Load average (1, 5, 15 min)">
-          Load <b>{info?.load?.split(" ")[0] || "–"}</b>
-        </span>
-        <span className="stat" title={info?.since ? `Up since ${info.since}` : "Time since the server last booted"}>
-          Uptime <b>{info ? fmtUptime(info.upsecs) : "–"}</b>
-        </span>
-        <span className="stat" title="Server address">
-          {info?.ip || session.host}
-        </span>
-        <Bell onAction={onAction} />
+        <button className="stats" onClick={openMonitor} title="Open System Monitor">
+          <span className="stat stat-mem" title="Memory used">
+            Memory <b className={mem > 85 ? "hot" : ""}>{info ? `${info.memPct}%` : "–"}</b>
+          </span>
+          <span className="stat stat-load" title="Load average (1, 5, 15 min)">
+            Load <b>{info?.load?.split(" ")[0] || "–"}</b>
+          </span>
+          <span className="stat stat-up" title={info?.since ? `Up since ${info.since}` : "Time since the server last booted"}>
+            Uptime <b>{info ? fmtUptime(info.upsecs) : "–"}</b>
+          </span>
+        </button>
         {!session.isRoot && elevated && (
           <button className={`sudo ${elevated ? "on" : ""}`} onClick={() => setElevated(!elevated)} title={`When on, Files and the Editor run with sudo (${formatCombo(keys.toggleSudo)})`}>
             <LockIcon open={elevated} />
             Sudo
           </button>
         )}
-        <span className="clock">
-          {date} {time}
-        </span>
-        <button className="menu-btn" onClick={() => onSettings()} title={`Settings (${formatCombo(keys.settings)})`} aria-label="Settings">
-          <UiIcon name="config" size={15} />
-        </button>
-        <Menu label={resolved === "light" ? <SunIcon /> : <MoonIcon />} items={themeMenu} className="theme" title="Appearance" />
+        <Bell onAction={onAction} />
         <Menu label={<PowerIcon />} items={powerMenu} className="power" title="Power" />
-        <SysButtons />
+        {win.quitDialog}
       </div>
 
       {power && (
