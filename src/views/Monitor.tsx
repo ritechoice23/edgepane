@@ -321,7 +321,7 @@ export default function Monitor({ session, elevated, active, focused }: AppViewP
                 key={i}
                 label={i}
                 hot={c.total > 85}
-                text={`${c.total.toFixed(0)}%`}
+                text={c.total >= 0.5 ? `${c.total.toFixed(0)}%` : ""}
                 segs={[
                   { pct: c.user, color: "var(--m-user)" },
                   { pct: c.nice, color: "var(--m-nice)" },
