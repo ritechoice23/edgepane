@@ -8,7 +8,7 @@ import type { UiIconName } from "../components/Icons.tsx";
 export type AppId =
   | "files" | "terminal" | "websites" | "settings" | "cron" | "updates" | "services" | "firewall"
   | "certificates" | "users" | "software" | "monitor" | "overview" | "activity" | "logs" | "security"
-  | "database" | "editor";
+  | "database" | "editor" | "tunnels";
 
 /** Extra props an app is opened with (a start folder, a log search...). `n` changes on every re-open so a running window notices. */
 export interface AppLaunchProps {
@@ -98,6 +98,7 @@ const loaders: Record<string, () => Promise<ViewModule>> = {
   Logs: () => import("../views/Logs.tsx"),
   Security: () => import("../views/Security.tsx"),
   Database: () => import("../views/Database.tsx"),
+  Tunnels: () => import("../views/Tunnels.tsx"),
 };
 const L = (k: string) => lazy<ComponentType<AppViewProps>>(loaders[k]);
 const Files = L("Files");
@@ -118,6 +119,7 @@ const Activity = L("Activity");
 const Logs = L("Logs");
 const Security = L("Security");
 const Database = L("Database");
+const Tunnels = L("Tunnels");
 
 export function preloadApps(): void {
   const queue = Object.values(loaders);
@@ -150,6 +152,7 @@ export const APPS: Record<AppId, AppDef> = {
   logs: { title: "Logs", icon: "logs", color: ["#a8a29e", "#57534e"], w: 960, h: 600, Component: Logs, desktop: true, single: true },
   security: { title: "Security", icon: "shield", color: ["#f472b6", "#be185d"], w: 900, h: 620, Component: Security, desktop: true, single: true },
   database: { title: "Databases", icon: "db", color: ["#e879f9", "#a21caf"], w: 1120, h: 700, Component: Database, desktop: true, single: true },
+  tunnels: { title: "Tunnels", icon: "external", color: ["#60a5fa", "#1d4ed8"], w: 820, h: 540, Component: Tunnels, desktop: true, single: true },
   editor: { title: "Text Editor", icon: "editor", color: ["#84cc16", "#4d7c0f"], w: 760, h: 520, Component: Editor },
 };
 
@@ -157,7 +160,7 @@ export const APP_LIST = Object.entries(APPS) as [AppId, AppDef][];
 
 export const isAppId = (s: string): s is AppId => !!(APPS as Record<string, AppDef | undefined>)[s];
 
-export const PINNED: AppId[] = ["files", "terminal", "overview", "websites", "services", "firewall", "certificates", "users", "software", "database", "updates", "cron", "monitor", "activity", "logs", "security", "settings"];
+export const PINNED: AppId[] = ["files", "terminal", "overview", "websites", "services", "firewall", "certificates", "users", "software", "database", "tunnels", "updates", "cron", "monitor", "activity", "logs", "security", "settings"];
 
 export interface AppIconProps {
   app: AppId;

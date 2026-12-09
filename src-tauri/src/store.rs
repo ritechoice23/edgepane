@@ -30,9 +30,9 @@ use tauri::{AppHandle, Manager, State};
 use crate::commands::{conn, AppState, Res};
 
 const MARKER: &str = ".edgepane";
-const SUBDIRS: [&str; 5] = ["audit", "snapshots", "state", "exports", "queries"];
+const SUBDIRS: [&str; 6] = ["audit", "snapshots", "state", "exports", "queries", "history"];
 /// Files directly under the root that belong to the data folder (moved with it).
-const ROOT_FILES: [&str; 8] = ["settings.json", "README.txt", MARKER, "manifest.json", "servers.json", "known_hosts.json", "vault.edgevault", "vault.edgevault.bak"];
+const ROOT_FILES: [&str; 10] = ["settings.json", "README.txt", MARKER, "manifest.json", "servers.json", "known_hosts.json", "vault.edgevault", "vault.edgevault.bak", "tunnels.json", "alert_rules.json"];
 const SNAP_MAX_BYTES: usize = 1_000_000;
 
 pub fn now() -> i64 {
@@ -88,7 +88,7 @@ pub struct Prefs {
     pub audit_days: u32,
     /// previous versions kept per file
     pub snapshot_keep: u32,
-    /// check the connected servers in the background (alerts and live charts; nothing is saved)
+    /// check the connected servers in the background (alerts and live charts)
     pub sampling: bool,
     pub sample_secs: u32,
     pub disk_pct: u32,
@@ -97,11 +97,40 @@ pub struct Prefs {
     pub notify: bool,
     /// lock the credential vault after this many idle minutes (0 = never)
     pub vault_lock_mins: u32,
+    /// keep the CPU, memory, disk and network samples in the data folder this many days (0 = this run only)
+    pub history_days: u32,
+    /// warn when the disk is predicted to be full within this many days (0 = off)
+    pub forecast_days: u32,
+    /// warn when failed SSH sign-ins in the last hour reach this many (0 = off)
+    pub fail_logins: u32,
+    /// remind about a pending restart once it has waited this many days (0 = off)
+    pub reboot_days: u32,
+    /// no pop-up messages for warnings between `quiet_from` and `quiet_to` (hours 0-23, this computer's clock)
+    pub quiet: bool,
+    pub quiet_from: u32,
+    pub quiet_to: u32,
 }
 
 impl Default for Prefs {
     fn default() -> Self {
-        Self { audit_days: 365, snapshot_keep: 30, sampling: true, sample_secs: 30, disk_pct: 90, mem_pct: 92, load_per_cpu: 2.0, notify: true, vault_lock_mins: 30 }
+        Self {
+            audit_days: 365,
+            snapshot_keep: 30,
+            sampling: true,
+            sample_secs: 30,
+            disk_pct: 90,
+            mem_pct: 92,
+            load_per_cpu: 2.0,
+            notify: true,
+            vault_lock_mins: 30,
+            history_days: 7,
+            forecast_days: 7,
+            fail_logins: 50,
+            reboot_days: 3,
+            quiet: false,
+            quiet_from: 22,
+            quiet_to: 7,
+        }
     }
 }
 
@@ -284,6 +313,16 @@ impl Store {
                 let n = e.file_name().to_string_lossy().to_string();
                 if n.strip_suffix(".edgelog").is_some_and(|m| m < keep_from.as_str()) {
                     let _ = fs::remove_file(e.path());
+                }
+            }
+        }
+        // history day files past retention (a day is one `YYYY-MM-DD.edgelog` file per server)
+        let keep_day = ymd(cutoff(p.history_days));
+        for srv in fs::read_dir(root.join("history")).into_iter().flatten().flatten() {
+            for f in fs::read_dir(srv.path()).into_iter().flatten().flatten() {
+                let n = f.file_name().to_string_lossy().to_string();
+                if n.strip_suffix(".edgelog").is_some_and(|d| d < keep_day.as_str()) {
+                    let _ = fs::remove_file(f.path());
                 }
             }
         }
@@ -547,6 +586,12 @@ pub async fn prefs_set(state: State<'_, AppState>, prefs: Prefs) -> Res<Prefs> {
     p.load_per_cpu = p.load_per_cpu.clamp(0.5, 50.0);
     p.snapshot_keep = p.snapshot_keep.clamp(1, 500);
     p.vault_lock_mins = p.vault_lock_mins.min(1440);
+    p.history_days = p.history_days.min(365);
+    p.forecast_days = p.forecast_days.min(90);
+    p.fail_logins = p.fail_logins.min(100_000);
+    p.reboot_days = p.reboot_days.min(90);
+    p.quiet_from = p.quiet_from.min(23);
+    p.quiet_to = p.quiet_to.min(23);
     let body = serde_json::to_string_pretty(&p).map_err(|e| e.to_string())?;
     fs::write(state.store.root().join("settings.json"), body).map_err(|e| e.to_string())?;
     *state.store.prefs.write().unwrap() = p.clone();

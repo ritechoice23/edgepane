@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type {
   Activity,
   Alert,
+  AlertRules,
   ChangesOut,
   FpInfo,
   FwBackend,
@@ -46,6 +47,10 @@ export const securityCommands = {
   pathPerms: (id: string, path: string, mode: string | null, owner: string | null, group: string | null, recursive: boolean, sudo: boolean) =>
     invoke<void>("path_perms", { id, path, mode, owner, group, recursive, sudo }),
   alertsActive: () => invoke<Alert[]>("alerts_active"),
+  /** minutes to hide it for; -1 until the problem clears; 0 brings it back */
+  alertSnooze: (id: string, minutes: number) => invoke<void>("alert_snooze", { id, minutes }),
+  alertRulesGet: (id: string) => invoke<AlertRules>("alert_rules_get", { id }),
+  alertRulesSet: (id: string, rules: AlertRules) => invoke<AlertRules>("alert_rules_set", { id, rules }),
   overview: (id: string) => invoke<Overview>("overview", { id }),
   historyQuery: (server: string, secs: number, points: number) => invoke<HistoryPoint[]>("history_query", { server, secs, points }),
   logsQuery: (id: string, query: LogQuery) => invoke<string>("logs_query", { id, query }),

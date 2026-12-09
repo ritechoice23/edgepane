@@ -52,6 +52,20 @@ impl KnownHosts {
         st.1.get(id).cloned()
     }
 
+    /// Pin the key the person just verified for a bastion. Refuses when a different key is already pinned, so a
+    /// changed key can never be accepted this way.
+    pub fn pin_new(&self, host: &str, port: u16, fp: &str) -> Result<(), String> {
+        let id = format!("{}:{}", host.to_lowercase(), port);
+        match self.get(&id) {
+            Some(old) if old == fp => Ok(()),
+            Some(_) => Err("A different host key is already pinned for that server.".into()),
+            None => {
+                self.set(&id, fp);
+                Ok(())
+            }
+        }
+    }
+
     fn set(&self, id: &str, fp: &str) {
         let mut st = self.state.lock().unwrap();
         self.sync(&mut st);
@@ -112,16 +126,18 @@ impl client::Handler for Client {
 
 // ------------------------------------------------------------------ connect
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum Auth {
     Password { password: String },
     Key { path: String, passphrase: Option<String> },
     /// private key text taken from the vault
     KeyData { pem: String, passphrase: Option<String> },
+    /// keys held by the OS SSH agent (Windows OpenSSH agent, Pageant, or `SSH_AUTH_SOCK`); nothing is stored by EdgePane
+    Agent,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct ConnectReq {
     pub host: String,
@@ -130,6 +146,12 @@ pub struct ConnectReq {
     pub auth: Auth,
     pub sudo_password: Option<String>,
     pub accept_fingerprint: Option<String>,
+    /// id of a saved server to connect through (a bastion). The command layer turns it into `jump`.
+    #[serde(default)]
+    pub jump_id: Option<String>,
+    /// the bastion to reach `host` through; never comes from the UI
+    #[serde(skip)]
+    pub jump: Option<Box<ConnectReq>>,
 }
 
 pub enum ShellCmd {
@@ -143,6 +165,8 @@ pub struct Conn {
     sudo_password: Option<String>,
     pub is_root: bool,
     shells: Mutex<HashMap<String, mpsc::UnboundedSender<ShellCmd>>>,
+    /// the bastion this connection runs through; kept so it lives as long as we do
+    _jump: Option<Arc<Conn>>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -208,13 +232,72 @@ pub fn expand_home(p: &str) -> PathBuf {
     PathBuf::from(p)
 }
 
+/// How many bastions deep a connection may go.
+pub const MAX_JUMPS: usize = 3;
+
+/// Tag a failure from a bastion hop so the UI can say which server it was about and the target is not blamed.
+fn jump_error(host: &str, port: u16, e: String) -> String {
+    if e.starts_with("JUMP_") || e.starts_with("Jump server ") {
+        return e;
+    }
+    if let Some(fp) = e.strip_prefix("HOSTKEY_UNKNOWN|") {
+        return format!("JUMP_HOSTKEY_UNKNOWN|{fp}|{host}:{port}");
+    }
+    if let Some(rest) = e.strip_prefix("HOSTKEY_MISMATCH|") {
+        return format!("JUMP_HOSTKEY_MISMATCH|{rest}|{host}:{port}");
+    }
+    format!("Jump server {host}: {e}")
+}
+
+/// Offer the keys of the running SSH agent to the server until one is accepted.
+async fn agent_auth(handle: &mut client::Handle<Client>, user: &str) -> Result<bool, String> {
+    use russh::keys::agent::{client::AgentClient, AgentIdentity};
+    #[cfg(windows)]
+    let mut agent = match AgentClient::connect_named_pipe(r"\\.\pipe\openssh-ssh-agent").await {
+        Ok(a) => a.dynamic(),
+        Err(_) => AgentClient::connect_pageant()
+            .await
+            .map_err(|_| "No SSH agent is running. Start the \"OpenSSH Authentication Agent\" Windows service or Pageant, and add your key to it.".to_string())?
+            .dynamic(),
+    };
+    #[cfg(unix)]
+    let mut agent = AgentClient::connect_env()
+        .await
+        .map_err(|_| "No SSH agent is running (SSH_AUTH_SOCK is not set).".to_string())?
+        .dynamic();
+    let ids = agent.request_identities().await.map_err(|e| format!("The SSH agent did not answer: {e}"))?;
+    if ids.is_empty() {
+        return Err("The SSH agent has no keys loaded. Add one with ssh-add, then try again.".into());
+    }
+    let hash = handle.best_supported_rsa_hash().await.map_err(|e| e.to_string())?.flatten();
+    for id in ids {
+        if let AgentIdentity::PublicKey { key, .. } = id {
+            if let Ok(r) = handle.authenticate_publickey_with(user.to_string(), key, hash, &mut agent).await {
+                if r.success() {
+                    return Ok(true);
+                }
+            }
+        }
+    }
+    Ok(false)
+}
+
 impl Conn {
+    /// Whether the SSH session has ended (the server went away or keepalives failed).
+    pub fn is_closed(&self) -> bool {
+        self.handle.is_closed()
+    }
+
     pub async fn connect(req: ConnectReq, known: Arc<KnownHosts>) -> Result<Conn, String> {
+        Box::pin(Self::connect_inner(req, known)).await
+    }
+
+    async fn connect_inner(req: ConnectReq, known: Arc<KnownHosts>) -> Result<Conn, String> {
         let host_id = format!("{}:{}", req.host.to_lowercase(), req.port);
         let outcome = Arc::new(Mutex::new(None));
         let handler = Client {
             host_id,
-            known,
+            known: known.clone(),
             accept: req.accept_fingerprint.clone(),
             outcome: outcome.clone(),
         };
@@ -224,7 +307,26 @@ impl Conn {
             ..Default::default()
         });
 
-        let connecting = client::connect(config, (req.host.as_str(), req.port), handler);
+        // Through a bastion: sign in there first, then open a channel from it to the target and speak SSH over that.
+        let mut jump_conn: Option<Arc<Conn>> = None;
+        let mut jump_stream = None;
+        if let Some(j) = req.jump.clone() {
+            let (jh, jp) = (j.host.clone(), j.port);
+            let jc = Arc::new(Box::pin(Self::connect_inner(*j, known.clone())).await.map_err(|e| jump_error(&jh, jp, e))?);
+            let ch = tokio::time::timeout(Duration::from_secs(15), jc.handle.channel_open_direct_tcpip(req.host.clone(), req.port as u32, "127.0.0.1", 0))
+                .await
+                .map_err(|_| format!("Jump server {jh} timed out opening {}:{}", req.host, req.port))?
+                .map_err(|_| format!("Jump server {jh} could not reach {}:{}. Check the address from that server and that SSH is listening there.", req.host, req.port))?;
+            jump_stream = Some(ch.into_stream());
+            jump_conn = Some(jc);
+        }
+
+        let connecting = async {
+            match jump_stream {
+                Some(s) => client::connect_stream(config, s, handler).await,
+                None => client::connect(config, (req.host.as_str(), req.port), handler).await,
+            }
+        };
         let mut handle = match tokio::time::timeout(Duration::from_secs(15), connecting).await {
             Err(_) => return Err(format!("Timed out connecting to {}:{}", req.host, req.port)),
             Ok(Ok(h)) => h,
@@ -246,6 +348,7 @@ impl Conn {
                 .await
                 .map_err(|e| e.to_string())?
                 .success(),
+            Auth::Agent => agent_auth(&mut handle, &req.user).await?,
             Auth::Key { .. } | Auth::KeyData { .. } => {
                 let key = match &req.auth {
                     Auth::Key { path, passphrase } => load_secret_key(expand_home(path), passphrase.as_deref()),
@@ -271,6 +374,7 @@ impl Conn {
         if !authed {
             return Err(match &req.auth {
                 Auth::Password { .. } => "Sign-in failed: the user name or password was not accepted. The server may also have password sign-in turned off; try an SSH key.".into(),
+                Auth::Agent => "Sign-in failed: the server did not accept any key held by your SSH agent for that user. Check the user name and that the right key is loaded (ssh-add -l).".into(),
                 _ => "Sign-in failed: the server did not accept this key for that user. Check the user name, the key file and its passphrase.".into(),
             });
         }
@@ -280,6 +384,7 @@ impl Conn {
             sudo_password: req.sudo_password.filter(|p| !p.is_empty()),
             is_root: false,
             shells: Mutex::new(HashMap::new()),
+            _jump: jump_conn,
         };
         conn.is_root = conn
             .run("id -u", false, None)
@@ -493,14 +598,26 @@ impl Conn {
     /// Listen on a free `127.0.0.1` port and forward every connection through this SSH session to
     /// `host:port` as the server sees it. Returns the local port and the task that serves it (abort it to close).
     pub async fn forward(self: &Arc<Self>, host: String, port: u16) -> Result<(u16, tokio::task::JoinHandle<()>), String> {
+        self.forward_on(0, host, port).await
+    }
+
+    /// Like `forward`, but on a chosen local port (`0` picks a free one). Only `127.0.0.1` is ever bound, so a
+    /// tunnel is never reachable from the network.
+    pub async fn forward_on(self: &Arc<Self>, bind: u16, host: String, port: u16) -> Result<(u16, tokio::task::JoinHandle<()>), String> {
         // Fail early, with a useful message, when the server cannot reach the target.
         let probe = self
             .handle
             .channel_open_direct_tcpip(host.clone(), port as u32, "127.0.0.1", 0)
             .await
-            .map_err(|_| format!("The server could not open {host}:{port}. Is the database running and listening there?"))?;
+            .map_err(|_| format!("The server could not open {host}:{port}. Is the service running and listening there?"))?;
         let _ = probe.close().await;
-        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.map_err(|e| e.to_string())?;
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", bind)).await.map_err(|e| {
+            if bind != 0 {
+                format!("Port {bind} on this computer is already in use. Pick another port.")
+            } else {
+                e.to_string()
+            }
+        })?;
         let local = listener.local_addr().map_err(|e| e.to_string())?.port();
         let conn = self.clone();
         let task = tokio::spawn(async move {
@@ -588,6 +705,27 @@ mod tests {
         let s = atomic_write_script("/etc/a b/it's;rm -rf x");
         assert!(s.starts_with(r"p='/etc/a b/it'\''s;rm -rf x'"));
         assert!(s.contains("mv -f -- \"$t\" \"$r\""));
+    }
+
+    #[test]
+    fn bastion_failures_name_the_bastion() {
+        assert_eq!(jump_error("gw", 22, "HOSTKEY_UNKNOWN|SHA256:abc".into()), "JUMP_HOSTKEY_UNKNOWN|SHA256:abc|gw:22");
+        assert_eq!(jump_error("gw", 2200, "HOSTKEY_MISMATCH|a|b".into()), "JUMP_HOSTKEY_MISMATCH|a|b|gw:2200");
+        assert!(jump_error("gw", 22, "Sign-in failed: nope".into()).starts_with("Jump server gw: Sign-in failed"));
+        // an inner bastion's error passes through unchanged instead of being re-labelled
+        assert_eq!(jump_error("outer", 22, "JUMP_HOSTKEY_UNKNOWN|fp|inner:22".into()), "JUMP_HOSTKEY_UNKNOWN|fp|inner:22");
+    }
+
+    #[test]
+    fn a_pinned_bastion_key_cannot_be_replaced() {
+        let dir = std::env::temp_dir().join(format!("edgepane-pin-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let store = Arc::new(crate::store::Store::new(&dir, &dir));
+        let known = KnownHosts::load(store, dir.join("legacy.json"));
+        assert!(known.pin_new("GW.example.com", 22, "SHA256:one").is_ok());
+        assert!(known.pin_new("gw.example.com", 22, "SHA256:one").is_ok());
+        assert!(known.pin_new("gw.example.com", 22, "SHA256:two").is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

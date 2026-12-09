@@ -9,10 +9,15 @@ export interface ResolvedAlert extends Alert {
 }
 
 interface Snapshot {
+  /** alerts that need attention now (snoozed ones are in `snoozed`) */
   alerts: Alert[];
+  snoozed: Alert[];
   approvals: PendingInfo[];
   resolved: ResolvedAlert[];
 }
+
+/** Hidden by a snooze that has not run out (-1 = until the problem clears). */
+const isSnoozed = (a: Alert, nowSec = Date.now() / 1000) => a.snoozedUntil === -1 || a.snoozedUntil > nowSec;
 
 /** Where a notification's button leads: a page of the app shell, or an app on one server's desktop. */
 export type NotificationAction = { label: string; page: string } | { label: string; conn: string; app: string };
@@ -28,23 +33,28 @@ export interface AppNotification {
   /** unix seconds */
   ts: number;
   resolved: boolean;
+  /** set while the alert is snoozed: when it comes back (-1 = when the problem clears) */
+  snoozedUntil?: number;
   action: NotificationAction;
 }
 
 // One shared store behind the bell, the notification list and the Home page badge:
-//  - active alerts from every connected server (disk, memory, load, failed services, offline)
+//  - active alerts from every connected server (disk, memory, load, failed services, offline, ...)
 //  - AI agent requests waiting for an answer
 //  - alerts that cleared during this run, kept briefly so nothing vanishes unseen
+//  - snoozed alerts, kept out of the counts but listed so they can be brought back
 let alerts: Alert[] = [];
+let snoozed: Alert[] = [];
 let approvals: PendingInfo[] = [];
 let resolved: ResolvedAlert[] = [];
-let snapshot: Snapshot = { alerts, approvals, resolved };
+let snapshot: Snapshot = { alerts, snoozed, approvals, resolved };
+let all: Alert[] = [];
 const subs = new Set<() => void>();
 let started = false;
 let primed = false;
 
 const publish = () => {
-  snapshot = { alerts, approvals, resolved };
+  snapshot = { alerts, snoozed, approvals, resolved };
   subs.forEach((f) => f());
 };
 
@@ -52,11 +62,13 @@ const setAlerts = (incoming: Alert[] | null | undefined) => {
   const next: Alert[] = Array.isArray(incoming) ? incoming : [];
   if (primed) {
     const live = new Set(next.map((a) => a.id));
-    const gone = alerts.filter((a) => !live.has(a.id)).map((a) => ({ ...a, resolvedAt: Date.now() }));
+    const gone = all.filter((a) => !live.has(a.id)).map((a) => ({ ...a, resolvedAt: Date.now() }));
     if (gone.length) resolved = [...gone, ...resolved].slice(0, 15);
   }
   primed = true;
-  alerts = next;
+  all = next;
+  alerts = next.filter((a) => !isSnoozed(a));
+  snoozed = next.filter((a) => isSnoozed(a));
   publish();
 };
 
@@ -99,10 +111,17 @@ const KINDS: Record<string, KindInfo> = {
   services: { why: "A service that should be running has stopped or failed.", app: "services", cta: "Open Services" },
   certs: { why: "Visitors get a security warning, or cannot connect, once a certificate expires.", app: "certificates", cta: "Open SSL Certificates" },
   offline: { why: "The server stopped answering. It may be restarting or unreachable.", page: "servers", cta: "Go to servers" },
+  forecast: { why: "At this pace the disk will run out of space. Clear space or add storage before it does.", app: "overview", cta: "See storage" },
+  reboot: { why: "Updates are installed but not active until the server restarts.", app: "updates", cta: "Open Package Updates" },
+  logins: { why: "Many failed sign-ins in a short time usually means someone is guessing passwords.", app: "security", cta: "Open Security" },
 };
 
+/** Alerts for a service the server's rules say must be running have the kind `unit:<name>`. */
+const kindInfo = (kind: string): KindInfo =>
+  KINDS[kind] || (kind.startsWith("unit:") ? { why: "A service you asked to keep an eye on is not running.", app: "services", cta: "Open Services" } : { why: "", app: "overview", cta: "Open" });
+
 export function describeAlert(a: Alert & { resolvedAt?: number }): AppNotification {
-  const k: KindInfo = KINDS[a.kind] || { why: "", app: "overview", cta: "Open" };
+  const k = kindInfo(a.kind);
   return {
     id: a.id,
     kind: "alert",
@@ -112,6 +131,7 @@ export function describeAlert(a: Alert & { resolvedAt?: number }): AppNotificati
     server: a.label,
     ts: a.since,
     resolved: !!a.resolvedAt,
+    snoozedUntil: a.snoozedUntil || undefined,
     action: k.page ? { label: k.cta, page: k.page } : { label: k.cta, conn: a.conn, app: k.app ?? "overview" },
   };
 }
@@ -135,7 +155,7 @@ export function useNotifications() {
   const s = useSyncExternalStore(subscribe, get);
   const active = [...s.approvals.map(describeApproval), ...s.alerts.map(describeAlert)].sort((a, b) => (a.kind === b.kind ? b.ts - a.ts : a.kind === "approval" ? -1 : 1));
   const done = s.resolved.map(describeAlert);
-  return { active, resolved: done, count: active.length, crit: active.some((n) => n.severity === "crit") };
+  return { active, resolved: done, snoozed: s.snoozed.map(describeAlert), count: active.length, crit: active.some((n) => n.severity === "crit") };
 }
 
 /** Active alerts across every connected server. Pass a connection id to filter. */

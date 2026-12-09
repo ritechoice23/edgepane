@@ -1,4 +1,6 @@
+import { api, errText } from "../api.ts";
 import { UiIcon } from "./Icons.tsx";
+import { useToast } from "./Toast.tsx";
 import { ago } from "../lib/format.ts";
 import { clearResolved, useNotifications } from "../notifications.ts";
 
@@ -21,6 +23,8 @@ export interface NotificationItem {
   /** unix seconds */
   ts: number;
   resolved: boolean;
+  /** set while snoozed: when it comes back (-1 = when the problem clears) */
+  snoozedUntil?: number;
   action: NotificationAction;
 }
 
@@ -35,27 +39,77 @@ interface CardProps {
   n: NotificationItem;
   onAction?: (action: NotificationAction) => void;
   compact?: boolean;
+  /** shown in the "Snoozed" list: offers to bring the alert back instead of snoozing it */
+  snoozed?: boolean;
 }
 
-function Card({ n, onAction, compact }: CardProps) {
-  const go = () => !n.resolved && onAction?.(n.action);
+const SNOOZES: [string, number][] = [
+  ["1 hour", 60],
+  ["8 hours", 480],
+  ["24 hours", 1440],
+  ["Until it is fixed", -1],
+];
+
+const until = (n: NotificationItem) =>
+  n.snoozedUntil === -1 ? "until it is fixed" : `until ${new Date((n.snoozedUntil || 0) * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
+
+function Card({ n, onAction, compact, snoozed }: CardProps) {
+  const toast = useToast();
+  const go = () => !n.resolved && !snoozed && onAction?.(n.action);
+  const canSnooze = n.kind === "alert" && !n.resolved;
+  const snooze = async (minutes: number) => {
+    try {
+      await api.alertSnooze(n.id, minutes);
+    } catch (e) {
+      toast(errText(e), "error");
+    }
+  };
   return (
-    <div className={`note ${n.severity} ${n.resolved ? "done" : ""} ${compact ? "compact" : ""}`} role="button" tabIndex={0} onClick={go} onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), go())}>
+    <div className={`note ${n.severity} ${n.resolved || snoozed ? "done" : ""} ${compact ? "compact" : ""}`} role="button" tabIndex={0} onClick={go} onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), go())}>
       <i className="note-bar" />
       <div className="note-main">
         <div className="note-title">{n.title}</div>
-        {n.body && <div className="note-body">{n.body}</div>}
+        {n.body && !snoozed && <div className="note-body">{n.body}</div>}
         <div className="note-meta">
           {n.server && <span>{n.server}</span>}
           {n.server && <span>·</span>}
-          <span>{n.resolved ? "Resolved" : n.kind === "approval" ? "Waiting" : `since ${ago(n.ts)}`}</span>
+          <span>{n.resolved ? "Resolved" : snoozed ? `Snoozed ${until(n)}` : n.kind === "approval" ? "Waiting" : `since ${ago(n.ts)}`}</span>
         </div>
       </div>
-      {!n.resolved && (
+      {!n.resolved && !snoozed && (
         <span className="note-cta">
           {n.action.label}
           <UiIcon name="external" size={12} />
         </span>
+      )}
+      {canSnooze && !snoozed && (
+        <select
+          className="note-snooze"
+          value=""
+          aria-label="Snooze this alert"
+          title="Hide this alert for a while"
+          onClick={(e) => e.stopPropagation()}
+          onKeyDown={(e) => e.stopPropagation()}
+          onChange={(e) => e.target.value && snooze(Number(e.target.value))}
+        >
+          <option value="">Snooze…</option>
+          {SNOOZES.map(([label, m]) => (
+            <option key={m} value={m}>
+              {label}
+            </option>
+          ))}
+        </select>
+      )}
+      {snoozed && (
+        <button
+          className="btn ghost sm"
+          onClick={(e) => {
+            e.stopPropagation();
+            snooze(0);
+          }}
+        >
+          Bring back
+        </button>
       )}
     </div>
   );
@@ -63,7 +117,7 @@ function Card({ n, onAction, compact }: CardProps) {
 
 /** The list of things that need attention. Used by the bell popover and the Home notifications page. */
 export default function Notifications({ onAction, compact = false, limit }: NotificationsProps) {
-  const { active, resolved } = useNotifications();
+  const { active, resolved, snoozed } = useNotifications();
   const shown = limit ? active.slice(0, limit) : active;
   return (
     <div className="notes">
@@ -71,13 +125,23 @@ export default function Notifications({ onAction, compact = false, limit }: Noti
         <div className="note-empty">
           <UiIcon name="shield" size={26} />
           <b>All clear</b>
-          <span>Nothing needs your attention right now.</span>
+          <span>{snoozed.length ? `Nothing needs your attention right now (${snoozed.length} snoozed).` : "Nothing needs your attention right now."}</span>
         </div>
       )}
       {shown.map((n) => (
         <Card key={n.id} n={n} onAction={onAction} compact={compact} />
       ))}
       {limit && active.length > limit && <div className="note-more">+{active.length - limit} more</div>}
+      {!compact && snoozed.length > 0 && (
+        <>
+          <div className="note-sec">
+            <span>Snoozed</span>
+          </div>
+          {snoozed.map((n) => (
+            <Card key={`${n.id}:snoozed`} n={n} snoozed />
+          ))}
+        </>
+      )}
       {!compact && resolved.length > 0 && (
         <>
           <div className="note-sec">

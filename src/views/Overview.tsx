@@ -8,6 +8,7 @@ import { describe, review } from "../activity.ts";
 import type { ReviewedChange } from "../activity.ts";
 import type { AppViewProps } from "../os/registry.tsx";
 import type { Overview as OverviewData } from "../types/security.ts";
+import AlertRulesDialog from "./AlertRules.tsx";
 
 /** The "changed in the last hour" card: detected changes already attributed to in-app actions. */
 interface RecentChanges {
@@ -46,6 +47,7 @@ export default function Overview({ session, active, openApp }: AppViewProps) {
   const [range, setRange] = useState(3600);
   const [rows, setRows] = useState<ChartRow[]>([]);
   const [recent, setRecent] = useState<RecentChanges | null>(null);
+  const [rules, setRules] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -111,10 +113,14 @@ export default function Overview({ session, active, openApp }: AppViewProps) {
             </button>
           ))}
         </div>
+        <button className="btn sm" onClick={() => setRules(true)} title="Alert limits and services to watch for this server">
+          Alert rules
+        </button>
         <button className="btn sm" onClick={() => (load(), loadHistory())}>
           Refresh
         </button>
       </div>
+      {rules && <AlertRulesDialog id={id} label={session.label} onClose={() => setRules(false)} />}
       <div className="obs-scroll">
         {err && <div className="error-box">{err}</div>}
 

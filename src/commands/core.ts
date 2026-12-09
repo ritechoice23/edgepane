@@ -26,7 +26,10 @@ import type {
   ServiceAction,
   Snap,
   Snapshot,
+  SshConfigHost,
+  SshConfigImported,
   SystemInfo,
+  Tunnel,
   VaultStatus,
 } from "../types/core.ts";
 
@@ -59,6 +62,19 @@ export const coreCommands = {
   profileSave: (profile: ProfileInput) => invoke<void>("profile_save", { profile }),
   profileDelete: (id: string) => invoke<void>("profile_delete", { id }),
   profileMeta: (id: string, meta: ProfileMeta) => invoke<void>("profile_meta", { id, meta }),
+  /** pin the key of a jump host the person just verified */
+  trustJumpHost: (host: string, port: number, fingerprint: string) => invoke<void>("trust_jump_host", { host, port, fingerprint }),
+  sshConfigScan: () => invoke<SshConfigHost[]>("ssh_config_scan"),
+  sshConfigImport: (aliases: string[]) => invoke<SshConfigImported>("ssh_config_import", { aliases }),
+
+  // local port forwards
+  tunnelsList: (server: string) => invoke<Tunnel[]>("tunnels_list", { server }),
+  tunnelSave: (tunnel: Omit<Tunnel, "id"> & { id?: string }) => invoke<Tunnel>("tunnel_save", { tunnel }),
+  tunnelDelete: (id: string) => invoke<void>("tunnel_delete", { id }),
+  /** which tunnels run on this connection: `[{ id, port }]` */
+  tunnelState: (id: string) => invoke<{ id: string; port: number }[]>("tunnel_state", { id }),
+  tunnelStart: (id: string, tunnel: string) => invoke<number>("tunnel_start", { id, tunnel }),
+  tunnelStop: (id: string, tunnel: string) => invoke<void>("tunnel_stop", { id, tunnel }),
 
   // credential vault (encrypted, lives in the data folder)
   vaultStatus: () => invoke<VaultStatus>("vault_status"),

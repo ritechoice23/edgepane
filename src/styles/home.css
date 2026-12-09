@@ -103,3 +103,18 @@
 .bell-pop .note:hover { background: var(--accent); color: var(--accent-fg); }
 .bell-pop .note:hover .note-body, .bell-pop .note:hover .note-meta { color: inherit; opacity: 0.85; }
 .home-btn { color: var(--bar-fg); }
+
+/* connect-through picker, agent hint, import from SSH config */
+.login-fields select { width: 100%; height: 36px; padding: 0 10px; }
+.login-fields .hint { font-size: var(--fs-xs); color: var(--text-3); opacity: 1; line-height: 1.4; margin: 0; }
+.home-head-actions { display: flex; gap: 8px; align-items: center; }
+.ssh-import-list { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 2px; max-height: 340px; overflow: auto; }
+.ssh-import-list label { display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 8px; cursor: pointer; }
+.ssh-import-list label:hover { background: var(--fill); }
+.ssh-import-list label.off { opacity: 0.55; cursor: default; }
+.ssh-import-name { font-weight: 600; }
+.ssh-import-addr { color: var(--text-3); font-size: var(--fs-sm); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* snooze control on an alert card */
+.note-snooze { flex: none; height: 28px; font-size: var(--fs-sm); padding: 0 6px; max-width: 110px; }
+.note.done { opacity: 0.75; }

@@ -162,6 +162,17 @@ export interface Alert {
   message: string;
   /** Unix seconds. */
   since: number;
+  /** 0 = not snoozed, -1 = snoozed until the problem clears, otherwise the unix second the snooze ends */
+  snoozedUntil: number;
+}
+
+/** Alert settings for one server that differ from the global ones. */
+export interface AlertRules {
+  diskPct: number | null;
+  memPct: number | null;
+  loadPerCpu: number | null;
+  /** services that must be running */
+  watch: string[];
 }
 
 export interface OverviewDisk {

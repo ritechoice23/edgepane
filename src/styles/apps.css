@@ -275,3 +275,7 @@
 .pf-list .row { display: flex; gap: 8px; align-items: baseline; }
 .check { display: flex; align-items: flex-start; gap: 8px; font-size: var(--fs-sm); }
 textarea.mono { font: 11px var(--font-mono); min-height: 96px; resize: vertical; }
+
+/* Tunnels */
+.field.check-field { justify-content: flex-end; }
+.svc-desc.mono { font-family: var(--mono, ui-monospace, monospace); }

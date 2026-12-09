@@ -2,7 +2,9 @@ import { setConnected } from "./appState.ts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, errText, listen } from "./api.ts";
 import type { Alert } from "./types/security.ts";
-import type { ConnectReq, Connected, PendingInfo, Profile, Session } from "./types/core.ts";
+import type { ConnectReq, Connected, ConnState, PendingInfo, Profile, Session } from "./types/core.ts";
+import { connStateText, jumpMessage, parseJumpError } from "./lib/jump.ts";
+import { holdPopup } from "./lib/quiet.ts";
 import type { NotificationAction } from "./components/Notifications.tsx";
 import { ToastProvider, useToast } from "./components/Toast.tsx";
 import { useVault, VaultProvider } from "./components/Vault.tsx";
@@ -22,6 +24,8 @@ export interface ConnectingState {
   profile?: Profile;
   /** host key fingerprint the person is being asked to trust */
   trust?: string | null;
+  /** set when that fingerprint belongs to a jump host rather than the server itself */
+  trustJump?: { host: string; port: number } | null;
   error?: string;
 }
 
@@ -63,7 +67,31 @@ function Shell() {
   // Alerts raised by the background monitor surface as a message, whichever server they belong to.
   useEffect(() => {
     let off: (() => void) | undefined;
-    listen<Alert>("alert", (e) => toast(`${e.payload.label}: ${e.payload.message}`, "error")).then((f) => (off = f)).catch(() => {});
+    listen<Alert>("alert", async (e) => {
+      // Quiet hours hold back pop-ups for warnings (the bell still lists them); critical alerts always show.
+      const prefs = await api.prefsGet().catch(() => null);
+      if (prefs && holdPopup(prefs, e.payload.severity)) return;
+      toast(`${e.payload.label}: ${e.payload.message}`, "error");
+    }).then((f) => (off = f)).catch(() => {});
+    return () => off?.();
+  }, [toast]);
+
+  // The connection watcher: say when a server's link dropped, came back, or could not be restored.
+  useEffect(() => {
+    let off: (() => void) | undefined;
+    listen<ConnState>("conn-state", (e) => {
+      const c = e.payload;
+      // one notice per outage: the first try, the recovery, or giving up (the tries in between stay quiet)
+      if (c.state === "reconnecting" && c.attempt > 1) return;
+      toast(connStateText(c), c.state === "connected" ? "info" : "error");
+    }).then((f) => (off = f)).catch(() => {});
+    return () => off?.();
+  }, [toast]);
+
+  // A saved tunnel that could not start (its port is taken, the target is down...).
+  useEffect(() => {
+    let off: (() => void) | undefined;
+    listen<{ conn: string; name: string; error: string }>("tunnel-error", (e) => toast(`Tunnel “${e.payload.name}” could not start: ${e.payload.error}`, "error")).then((f) => (off = f)).catch(() => {});
     return () => off?.();
   }, [toast]);
 
@@ -145,8 +173,10 @@ function Shell() {
       onConnected(c, { host: p.host, port: p.port, user: p.user }, p);
     } catch (e) {
       const msg = errText(e);
+      const jump = parseJumpError(msg);
       const unknownHost = msg.startsWith("HOSTKEY_UNKNOWN|");
-      startConnect({ profile: p, trust: unknownHost ? msg.split("|")[1] : null, error: msg === "NO_SECRET" || unknownHost ? "" : msg });
+      if (jump?.kind === "unknown") return startConnect({ profile: p, trust: jump.fp, trustJump: { host: jump.host, port: jump.port } });
+      startConnect({ profile: p, trust: unknownHost ? msg.split("|")[1] : null, error: jump ? jumpMessage(jump) : msg === "NO_SECRET" || unknownHost ? "" : msg });
     }
   };
 

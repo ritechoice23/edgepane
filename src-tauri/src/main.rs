@@ -10,9 +10,12 @@ mod dbqueries;
 mod dbsql;
 mod manage;
 mod observe;
+mod reconnect;
 mod security;
 mod ssh;
+mod sshconfig;
 mod store;
+mod tunnels;
 mod vault;
 mod xlsx;
 
@@ -135,6 +138,15 @@ fn main() {
             commands::profiles_list,
             commands::profile_save,
             commands::profile_delete,
+            commands::trust_jump_host,
+            sshconfig::ssh_config_scan,
+            sshconfig::ssh_config_import,
+            tunnels::tunnels_list,
+            tunnels::tunnel_save,
+            tunnels::tunnel_delete,
+            tunnels::tunnel_state,
+            tunnels::tunnel_start,
+            tunnels::tunnel_stop,
             store::data_dir_get,
             store::data_dir_set,
             store::data_dir_probe,
@@ -147,6 +159,9 @@ fn main() {
             store::snap_read,
             store::snap_restore,
             observe::alerts_active,
+            observe::alert_snooze,
+            observe::alert_rules_get,
+            observe::alert_rules_set,
             observe::overview,
             observe::history_query,
             observe::logs_query,

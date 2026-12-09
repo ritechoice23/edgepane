@@ -15,7 +15,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::commands::{conn, safe_name, AppState, Res};
 use crate::ssh::{sq, Conn};
-use crate::store::{self, now, Prefs, Store};
+use crate::store::{self, now, ymd, Prefs, Store};
 
 /// Run `script`, preferring root (when the session can use sudo) and falling back to the plain user.
 async fn run_priv(c: &Conn, script: &str) -> Res<String> {
@@ -55,8 +55,18 @@ echo '@@disk'; df -P / 2>/dev/null | awk 'NR==2{gsub("%","",$5);print $5}'
 echo '@@net'; awk 'NR>2{sub(":"," ",$0); if($1!="lo"){rx+=$2;tx+=$10}} END{print rx+0,tx+0}' /proc/net/dev
 echo '@@cpus'; nproc 2>/dev/null || echo 1
 echo '@@failed'; systemctl list-units --state=failed --no-legend --plain 2>/dev/null | awk '{print $1}'
+echo '@@reboot'; [ -f /var/run/reboot-required ] && echo $(( $(date +%s) - $(stat -c %Y /var/run/reboot-required 2>/dev/null || date +%s) ))
 true
 "#;
+
+/// The part of the sample that checks the services this server's rules say must be running.
+fn watch_script(units: &[String]) -> String {
+    let names: Vec<String> = units.iter().filter(|u| safe_name(u)).map(|u| sq(u)).collect();
+    if names.is_empty() {
+        return String::new();
+    }
+    format!("echo '@@watch'; for u in {}; do printf '%s %s\\n' \"$u\" \"$(systemctl is-active \"$u\" 2>/dev/null)\"; done\ntrue\n", names.join(" "))
+}
 
 #[derive(Debug, Default, PartialEq)]
 struct Raw {
@@ -70,6 +80,10 @@ struct Raw {
     tx: u64,
     cpus: u32,
     failed: Vec<String>,
+    /// seconds a restart has been waiting (None = no restart pending)
+    reboot_age: Option<i64>,
+    /// watched services and their `systemctl is-active` answer
+    watch: Vec<(String, String)>,
 }
 
 fn parse_sample(out: &str) -> Option<Raw> {
@@ -100,6 +114,13 @@ fn parse_sample(out: &str) -> Option<Raw> {
         tx: nit.next().unwrap_or(0),
         cpus: first("cpus").and_then(|l| l.parse().ok()).unwrap_or(1).max(1),
         failed: s.get("failed").into_iter().flatten().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect(),
+        reboot_age: first("reboot").and_then(|l| l.parse().ok()).map(|a: i64| a.max(0)),
+        watch: s
+            .get("watch")
+            .into_iter()
+            .flatten()
+            .filter_map(|l| l.trim().split_once(' ').map(|(u, st)| (u.to_string(), st.trim().to_string())))
+            .collect(),
     })
 }
 
@@ -142,6 +163,8 @@ pub struct Alert {
     severity: String,
     message: String,
     since: i64,
+    /// 0 = not snoozed, -1 = snoozed until the problem clears, otherwise the unix second the snooze ends
+    snoozed_until: i64,
 }
 
 fn alert_map() -> &'static Mutex<HashMap<String, Alert>> {
@@ -157,45 +180,129 @@ fn alert_list() -> Vec<Alert> {
 
 /// What the sampler wants for one alert kind this round.
 struct Want {
-    kind: &'static str,
+    kind: String,
     /// message when the condition newly fires
     fire: Option<(String, &'static str)>,
     /// stays active while true (hysteresis so a value hovering at the limit does not flap)
     hold: bool,
 }
 
-fn evaluate(app: &AppHandle, id: &str, raw: &Raw, p: &Prefs) {
+impl Want {
+    fn new(kind: &str, fire: Option<(String, &'static str)>, hold: bool) -> Self {
+        Self { kind: kind.to_string(), fire, hold }
+    }
+}
+
+/// Days until the main disk is full if it keeps filling at the pace the samples show. None when it is not
+/// growing noticeably or there is too little data (at least 20 samples over at least 6 hours) to say.
+pub fn disk_days_left(points: &[(i64, f64)]) -> Option<f64> {
+    let (first, last) = (points.first()?, points.last()?);
+    if points.len() < 20 || last.0 - first.0 < 6 * 3600 {
+        return None;
+    }
+    // least-squares slope of disk % per day
+    let n = points.len() as f64;
+    let xs: Vec<f64> = points.iter().map(|p| (p.0 - first.0) as f64 / 86_400.0).collect();
+    let (sx, sy) = (xs.iter().sum::<f64>(), points.iter().map(|p| p.1).sum::<f64>());
+    let sxy: f64 = xs.iter().zip(points).map(|(x, p)| x * p.1).sum();
+    let sxx: f64 = xs.iter().map(|x| x * x).sum();
+    let den = n * sxx - sx * sx;
+    if den.abs() < 1e-9 {
+        return None;
+    }
+    let slope = (n * sxy - sx * sy) / den;
+    if slope < 0.1 {
+        return None; // flat, shrinking, or growing too slowly to matter
+    }
+    Some((100.0 - last.1).max(0.0) / slope)
+}
+
+/// The thresholds that apply to one server: its own overrides where set, the global ones otherwise.
+fn effective(p: &Prefs, r: &Rules) -> Prefs {
+    let mut e = p.clone();
+    if let Some(v) = r.disk_pct {
+        e.disk_pct = v;
+    }
+    if let Some(v) = r.mem_pct {
+        e.mem_pct = v;
+    }
+    if let Some(v) = r.load_per_cpu {
+        e.load_per_cpu = v;
+    }
+    e
+}
+
+fn evaluate(app: &AppHandle, id: &str, raw: &Raw, p: &Prefs, rules: &Rules, days_left: Option<f64>) {
     let st = app.state::<AppState>();
     let m = store::meta(&st, id);
     let load_per = raw.load / raw.cpus as f64;
-    let wants = [
-        Want {
-            kind: "disk",
-            fire: (raw.disk >= p.disk_pct as f64).then(|| (format!("Disk is {}% full", raw.disk), if raw.disk >= 97.0 { "crit" } else { "warn" })),
-            hold: raw.disk >= p.disk_pct as f64 - 3.0,
-        },
-        Want {
-            kind: "memory",
-            fire: (raw.mem_pct >= p.mem_pct as f64).then(|| (format!("Memory is {:.0}% used", raw.mem_pct), "warn")),
-            hold: raw.mem_pct >= p.mem_pct as f64 - 4.0,
-        },
-        Want {
-            kind: "load",
-            fire: (load_per >= p.load_per_cpu).then(|| (format!("Load is {:.1} on {} CPU{}", raw.load, raw.cpus, if raw.cpus == 1 { "" } else { "s" }), "warn")),
-            hold: load_per >= p.load_per_cpu * 0.8,
-        },
-        Want {
-            kind: "services",
-            fire: (!raw.failed.is_empty()).then(|| {
+    let mut wants = vec![
+        Want::new(
+            "disk",
+            (raw.disk >= p.disk_pct as f64).then(|| (format!("Disk is {}% full", raw.disk), if raw.disk >= 97.0 { "crit" } else { "warn" })),
+            raw.disk >= p.disk_pct as f64 - 3.0,
+        ),
+        Want::new(
+            "memory",
+            (raw.mem_pct >= p.mem_pct as f64).then(|| (format!("Memory is {:.0}% used", raw.mem_pct), "warn")),
+            raw.mem_pct >= p.mem_pct as f64 - 4.0,
+        ),
+        Want::new(
+            "load",
+            (load_per >= p.load_per_cpu).then(|| (format!("Load is {:.1} on {} CPU{}", raw.load, raw.cpus, if raw.cpus == 1 { "" } else { "s" }), "warn")),
+            load_per >= p.load_per_cpu * 0.8,
+        ),
+        Want::new(
+            "services",
+            (!raw.failed.is_empty()).then(|| {
                 let names: Vec<_> = raw.failed.iter().take(3).map(|s| s.trim_end_matches(".service")).collect();
                 (format!("{} service{} failed: {}{}", raw.failed.len(), if raw.failed.len() == 1 { "" } else { "s" }, names.join(", "), if raw.failed.len() > 3 { "…" } else { "" }), "crit")
             }),
-            hold: !raw.failed.is_empty(),
-        },
-        Want { kind: "offline", fire: None, hold: false },
+            !raw.failed.is_empty(),
+        ),
+        Want::new("offline", None, false),
     ];
+
+    // A disk still below its limit but filling fast: say so while there is time to act. Once the plain disk
+    // alert is firing the forecast adds nothing.
+    if p.forecast_days > 0 && raw.disk >= 50.0 && raw.disk < p.disk_pct as f64 {
+        let limit = p.forecast_days as f64;
+        let hold = days_left.is_some_and(|d| d <= limit * 1.25);
+        let fire = days_left.filter(|d| *d <= limit).map(|d| {
+            let when = if d < 1.0 { "within a day".to_string() } else { format!("in about {} days", d.round() as i64) };
+            (format!("Disk is {}% full and on track to fill up {when}", raw.disk), if d <= 1.0 { "crit" } else { "warn" })
+        });
+        wants.push(Want::new("forecast", fire, hold));
+    } else {
+        wants.push(Want::new("forecast", None, false));
+    }
+
+    // A restart that has been waiting for updates to finish.
+    let waited = p.reboot_days as i64 * 86_400;
+    wants.push(Want::new(
+        "reboot",
+        (p.reboot_days > 0 && raw.reboot_age.is_some_and(|a| a >= waited)).then(|| (format!("A restart has been waiting {} days to finish updates", raw.reboot_age.unwrap_or(0) / 86_400), "warn")),
+        p.reboot_days > 0 && raw.reboot_age.is_some_and(|a| a >= waited),
+    ));
+
+    // Services this server's rules say must be running.
+    for (unit, state) in &raw.watch {
+        let down = !matches!(state.as_str(), "active" | "activating" | "reloading");
+        wants.push(Want::new(&format!("unit:{unit}"), down.then(|| (format!("{unit} is {}", if state.is_empty() { "not running" } else { state.as_str() }), "crit")), down));
+    }
     for w in wants {
         set_alert(app, &st, id, &m, &w);
+    }
+    // a service taken off the watch list stops alerting
+    let stale: Vec<String> = alert_map()
+        .lock()
+        .unwrap()
+        .values()
+        .filter(|a| a.conn == id && a.kind.starts_with("unit:") && !rules.watch.iter().any(|u| a.kind == format!("unit:{u}")))
+        .map(|a| a.kind.clone())
+        .collect();
+    for kind in stale {
+        set_alert(app, &st, id, &m, &Want::new(&kind, None, false));
     }
 }
 
@@ -206,7 +313,7 @@ fn set_alert(app: &AppHandle, st: &AppState, id: &str, m: &store::ConnMeta, w: &
         let mut map = alert_map().lock().unwrap();
         match (map.contains_key(&aid), &w.fire) {
             (false, Some((msg, sev))) => {
-                let a = Alert { id: aid.clone(), conn: id.into(), server: m.key.clone(), label: m.label.clone(), kind: w.kind.into(), severity: (*sev).into(), message: msg.clone(), since: now() };
+                let a = Alert { id: aid.clone(), conn: id.into(), server: m.key.clone(), label: m.label.clone(), kind: w.kind.clone(), severity: (*sev).into(), message: msg.clone(), since: now(), snoozed_until: 0 };
                 if st.store.prefs().notify {
                     let _ = app.emit("alert", &a);
                 }
@@ -237,7 +344,109 @@ fn set_alert(app: &AppHandle, st: &AppState, id: &str, m: &store::ConnMeta, w: &
 fn raise_offline(app: &AppHandle, id: &str, detail: &str) {
     let st = app.state::<AppState>();
     let m = store::meta(&st, id);
-    set_alert(app, &st, id, &m, &Want { kind: "offline", fire: Some((format!("Not responding: {detail}"), "crit")), hold: true });
+    set_alert(app, &st, id, &m, &Want::new("offline", Some((format!("Not responding: {detail}"), "crit")), true));
+}
+
+/// Snooze (acknowledge) an alert: `minutes` > 0 hides it for that long, -1 until the problem clears, 0 brings it back.
+#[tauri::command]
+pub fn alert_snooze(app: AppHandle, id: String, minutes: i64) -> Res<()> {
+    let until = match minutes {
+        0 => 0,
+        -1 => -1,
+        m if m > 0 => now() + m.min(7 * 24 * 60) * 60,
+        _ => return Err("Invalid snooze time".into()),
+    };
+    {
+        let mut map = alert_map().lock().unwrap();
+        let a = map.get_mut(&id).ok_or("That alert has already cleared")?;
+        a.snoozed_until = until;
+    }
+    let _ = app.emit("alerts-changed", alert_list());
+    Ok(())
+}
+
+/// Bring back snoozed alerts whose time is up.
+fn sweep_snoozes(app: &AppHandle) {
+    let t = now();
+    let mut changed = false;
+    for a in alert_map().lock().unwrap().values_mut() {
+        if a.snoozed_until > 0 && a.snoozed_until <= t {
+            a.snoozed_until = 0;
+            changed = true;
+        }
+    }
+    if changed {
+        let _ = app.emit("alerts-changed", alert_list());
+    }
+}
+
+// --------------------------------------------------------- per-server rules
+
+/// Alert settings for one server that differ from the global ones.
+#[derive(Serialize, Deserialize, Clone, Default, Debug, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Rules {
+    pub disk_pct: Option<u32>,
+    pub mem_pct: Option<u32>,
+    pub load_per_cpu: Option<f64>,
+    /// services that must be running; an alert is raised when one is not
+    pub watch: Vec<String>,
+}
+
+fn rules_io() -> &'static Mutex<()> {
+    static L: OnceLock<Mutex<()>> = OnceLock::new();
+    L.get_or_init(|| Mutex::new(()))
+}
+
+fn rules_file(store: &Store) -> PathBuf {
+    store.root().join("alert_rules.json")
+}
+
+fn read_rules(store: &Store, key: &str) -> Rules {
+    let all: Value = fs::read_to_string(rules_file(store)).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+    serde_json::from_value(all["servers"][key].clone()).unwrap_or_default()
+}
+
+/// Check and tidy rules before they are saved.
+fn clean_rules(r: Rules) -> Res<Rules> {
+    let mut watch: Vec<String> = Vec::new();
+    for u in r.watch.iter().map(|u| u.trim()).filter(|u| !u.is_empty()) {
+        if !safe_name(u) {
+            return Err(format!("“{u}” is not a valid service name. Use names like nginx or php8.3-fpm."));
+        }
+        if !watch.iter().any(|w| w == u) {
+            watch.push(u.to_string());
+        }
+    }
+    if watch.len() > 20 {
+        return Err("Watch at most 20 services per server.".into());
+    }
+    let pct = |v: Option<u32>| v.map(|v| v.clamp(50, 100));
+    Ok(Rules { disk_pct: pct(r.disk_pct), mem_pct: pct(r.mem_pct), load_per_cpu: r.load_per_cpu.filter(|v| v.is_finite()).map(|v| v.clamp(0.5, 50.0)), watch })
+}
+
+#[tauri::command]
+pub fn alert_rules_get(state: State<'_, AppState>, id: String) -> Res<Rules> {
+    let key = state.meta_of(&id).ok_or("Not connected")?.key;
+    Ok(read_rules(&state.store, &key))
+}
+
+#[tauri::command]
+pub fn alert_rules_set(state: State<'_, AppState>, id: String, rules: Rules) -> Res<Rules> {
+    let key = state.meta_of(&id).ok_or("Not connected")?.key;
+    let rules = clean_rules(rules)?;
+    let _g = rules_io().lock().unwrap();
+    let mut all: Value = fs::read_to_string(rules_file(&state.store)).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+    if !all["servers"].is_object() {
+        all = json!({ "v": 1, "servers": {} });
+    }
+    all["servers"][&key] = serde_json::to_value(&rules).map_err(|e| e.to_string())?;
+    let p = rules_file(&state.store);
+    let tmp = p.with_extension("json.tmp");
+    fs::write(&tmp, serde_json::to_string_pretty(&all).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    fs::rename(&tmp, &p).map_err(|e| e.to_string())?;
+    store::audit_for(&state, &id, "user", "alerts", "Changed alert rules", &key, true, "", None);
+    Ok(rules)
 }
 
 /// Forget a connection's alerts (it disconnected).
@@ -260,6 +469,15 @@ pub async fn alerts_active() -> Res<Vec<Alert>> {
 
 // ------------------------------------------------------------ sampler task
 
+/// Failed SSH sign-ins in the last hour (a single number on the last line).
+const FAILED_LOGINS: &str = r#"journalctl -q --no-pager --since "-1 hour" _COMM=sshd _COMM=sshd-session 2>/dev/null | grep -cE 'Failed password|Invalid user'; true"#;
+
+/// The alert (if any) for `n` failed sign-ins in the last hour against a limit; it stays on until the count falls well below.
+fn login_want(n: u32, limit: u32) -> (Option<(String, &'static str)>, bool) {
+    let fire = (n >= limit).then(|| (format!("{n} failed sign-in attempts on SSH in the last hour"), if n >= limit.saturating_mul(4) { "crit" } else { "warn" }));
+    (fire, n as f64 >= limit as f64 * 0.7)
+}
+
 pub fn start(app: &AppHandle, id: &str) {
     let (a, i) = (app.clone(), id.to_string());
     let handle = tauri::async_runtime::spawn(async move { run(a, i).await });
@@ -268,23 +486,27 @@ pub fn start(app: &AppHandle, id: &str) {
 
 async fn run(app: AppHandle, id: String) {
     let mut prev: Option<Prev> = None;
-    let (mut fails, mut last_fp, mut last_cert) = (0u32, 0i64, 0i64);
+    let (mut fails, mut last_fp, mut last_cert, mut last_logins, mut last_prune) = (0u32, 0i64, 0i64, 0i64, 0i64);
     tokio::time::sleep(Duration::from_secs(2)).await;
     loop {
         let st = app.state::<AppState>();
         let Ok(c) = conn(&st, &id) else { break };
         let p = st.store.prefs();
+        sweep_snoozes(&app);
         if p.sampling {
             let t = now();
-            match c.run_ok(SAMPLE, false).await.ok().and_then(|o| parse_sample(&o)) {
+            let key = store::meta(&st, &id).key;
+            let rules = read_rules(&st.store, &key);
+            let script = format!("{SAMPLE}\n{}", watch_script(&rules.watch));
+            match c.run_ok(&script, false).await.ok().and_then(|o| parse_sample(&o)) {
                 Some(raw) => {
                     fails = 0;
-                    let key = store::meta(&st, &id).key;
                     let rec = record(&raw, prev.as_ref(), t);
-                    hist_push(&key, rec);
-                    evaluate(&app, &id, &raw, &p);
+                    hist_push(&st.store, &key, rec, p.history_days);
+                    let days_left = disk_days_left(&hist_disk(&st.store, &key, t - 2 * 86_400));
+                    evaluate(&app, &id, &raw, &effective(&p, &rules), &rules, days_left);
                     // A reply means the server is reachable again.
-                    set_alert(&app, &st, &id, &store::meta(&st, &id), &Want { kind: "offline", fire: None, hold: false });
+                    set_alert(&app, &st, &id, &store::meta(&st, &id), &Want::new("offline", None, false));
                     prev = Some(Prev { t, raw });
                 }
                 None => {
@@ -299,9 +521,25 @@ async fn run(app: AppHandle, id: String) {
                 last_cert = t;
                 if let Ok(scan) = crate::certs::scan(&c).await {
                     if let Some((fire, hold)) = crate::certs::expiry_want(&scan) {
-                        set_alert(&app, &st, &id, &store::meta(&st, &id), &Want { kind: "certs", fire, hold });
+                        set_alert(&app, &st, &id, &store::meta(&st, &id), &Want::new("certs", fire, hold));
                     }
                 }
+            }
+            // Failed sign-ins: counting the journal is heavier than a sample, so look every ten minutes.
+            if p.fail_logins > 0 && t - last_logins > 600 {
+                last_logins = t;
+                if let Ok(out) = run_priv(&c, FAILED_LOGINS).await {
+                    if let Some(n) = out.trim().lines().last().and_then(|l| l.trim().parse::<u32>().ok()) {
+                        let (fire, hold) = login_want(n, p.fail_logins);
+                        set_alert(&app, &st, &id, &store::meta(&st, &id), &Want::new("logins", fire, hold));
+                    }
+                }
+            }
+            // Old history and activity files are trimmed in the background, not just at start-up.
+            if t - last_prune > 6 * 3600 {
+                last_prune = t;
+                let store = st.store.clone();
+                tauri::async_runtime::spawn_blocking(move || store.prune());
             }
             if t - last_fp > 1800 {
                 last_fp = t;
@@ -411,8 +649,9 @@ fn downsample(rows: Vec<Value>, points: usize) -> Vec<Value> {
         .collect()
 }
 
-/// Recent samples are kept in memory only (the server itself is the record); they feed the Overview charts
-/// for as long as the app is open.
+/// The newest samples are kept in memory (the last day at the default pace) so charts redraw quickly. Every
+/// sample is also appended to `history/<server>/<day>.edgelog` in the data folder while "keep history" is on,
+/// so the charts and the disk forecast survive a restart and can reach back further than the memory does.
 const MAX_POINTS: usize = 2880;
 
 fn hist() -> &'static Mutex<HashMap<String, std::collections::VecDeque<Value>>> {
@@ -420,7 +659,41 @@ fn hist() -> &'static Mutex<HashMap<String, std::collections::VecDeque<Value>>> 
     H.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-fn hist_push(key: &str, rec: Value) {
+fn day_file(store: &Store, key: &str, day: &str) -> PathBuf {
+    store.root().join("history").join(key).join(format!("{day}.edgelog"))
+}
+
+/// Every saved sample at or after `since` (oldest first), read from the day files.
+fn hist_read(store: &Store, key: &str, since: i64) -> Vec<Value> {
+    if !safe_key(key) {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for day in since.div_euclid(86_400)..=now().div_euclid(86_400) {
+        let Ok(body) = fs::read_to_string(day_file(store, key, &ymd(day * 86_400))) else { continue };
+        out.extend(body.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()).filter(|r| r["t"].as_i64().is_some_and(|t| t >= since)));
+    }
+    out
+}
+
+/// Make sure this server's memory holds what the data folder already knows (after a restart).
+fn hist_ensure(store: &Store, key: &str) {
+    if hist().lock().unwrap().contains_key(key) {
+        return;
+    }
+    let mut rows = hist_read(store, key, now() - 86_400);
+    let extra = rows.len().saturating_sub(MAX_POINTS);
+    rows.drain(..extra);
+    hist().lock().unwrap().entry(key.to_string()).or_insert_with(|| rows.into());
+}
+
+fn hist_push(store: &Store, key: &str, rec: Value, keep_days: u32) {
+    hist_ensure(store, key);
+    if keep_days > 0 && safe_key(key) {
+        if let (Some(t), Ok(line)) = (rec["t"].as_i64(), serde_json::to_string(&rec)) {
+            let _ = store.append(&day_file(store, key, &ymd(t)), &line);
+        }
+    }
     let mut m = hist().lock().unwrap();
     let q = m.entry(key.to_string()).or_default();
     q.push_back(rec);
@@ -429,13 +702,28 @@ fn hist_push(key: &str, rec: Value) {
     }
 }
 
+/// `(time, disk %)` for every remembered sample since `since`, for the disk-full forecast.
+fn hist_disk(store: &Store, key: &str, since: i64) -> Vec<(i64, f64)> {
+    hist_ensure(store, key);
+    hist().lock().unwrap().get(key).map(|q| q.iter().filter_map(|r| Some((r["t"].as_i64()?, r["disk"].as_f64()?))).filter(|(t, _)| *t >= since).collect()).unwrap_or_default()
+}
+
 #[tauri::command]
-pub async fn history_query(server: String, secs: i64, points: usize) -> Res<Vec<Value>> {
+pub async fn history_query(state: State<'_, AppState>, server: String, secs: i64, points: usize) -> Res<Vec<Value>> {
     if !safe_key(&server) {
         return Err("Invalid server".into());
     }
-    let since = now() - secs.clamp(60, 7 * 86_400);
-    let rows: Vec<Value> = hist().lock().unwrap().get(&server).map(|q| q.iter().filter(|r| r["t"].as_i64().is_some_and(|t| t >= since)).cloned().collect()).unwrap_or_default();
+    let since = now() - secs.clamp(60, 30 * 86_400);
+    hist_ensure(&state.store, &server);
+    let mem: Vec<Value> = hist().lock().unwrap().get(&server).map(|q| q.iter().filter(|r| r["t"].as_i64().is_some_and(|t| t >= since)).cloned().collect()).unwrap_or_default();
+    // Memory holds about a day; a longer range comes from the data folder when history is being kept.
+    let oldest = mem.first().and_then(|r| r["t"].as_i64()).unwrap_or(i64::MAX);
+    let rows = if oldest > since + 300 && state.store.prefs().history_days > 0 {
+        let disk = hist_read(&state.store, &server, since);
+        if disk.len() > mem.len() { disk } else { mem }
+    } else {
+        mem
+    };
     Ok(downsample(rows, points.clamp(10, 600)))
 }
 
@@ -944,6 +1232,101 @@ Dec  8 10:01:00 h sshd[2]: Accepted publickey for deploy from 9.9.9.9 port 5 ssh
         assert!(log_script(&LogQ { unit: "x; rm -rf /".into(), ..Default::default() }).is_err());
         assert!(log_script(&LogQ { file: "/etc/shadow".into(), ..Default::default() }).is_err());
         assert!(log_script(&LogQ { file: "/var/log/syslog".into(), ..Default::default() }).is_ok());
+    }
+
+    /// `n` samples a few minutes apart, the disk climbing by `per_day` percent a day from `start`.
+    fn climbing(n: usize, step_secs: i64, start: f64, per_day: f64) -> Vec<(i64, f64)> {
+        (0..n).map(|i| (1_000_000 + i as i64 * step_secs, start + per_day * (i as i64 * step_secs) as f64 / 86_400.0)).collect()
+    }
+
+    #[test]
+    fn a_filling_disk_gets_a_forecast() {
+        // 60% now, gaining 5% a day: 40% left, so about 8 days
+        let pts = climbing(288, 300, 59.0, 5.0);
+        let left = disk_days_left(&pts).unwrap();
+        assert!((left - 8.0).abs() < 1.0, "got {left}");
+    }
+
+    #[test]
+    fn flat_shrinking_or_thin_data_gives_no_forecast() {
+        assert!(disk_days_left(&climbing(288, 300, 60.0, 0.0)).is_none());
+        assert!(disk_days_left(&climbing(288, 300, 80.0, -3.0)).is_none());
+        assert!(disk_days_left(&climbing(288, 300, 60.0, 0.05)).is_none()); // too slow to matter
+        assert!(disk_days_left(&climbing(10, 300, 60.0, 5.0)).is_none()); // too few samples
+        assert!(disk_days_left(&climbing(30, 60, 60.0, 5.0)).is_none()); // under six hours of data
+        assert!(disk_days_left(&[]).is_none());
+    }
+
+    #[test]
+    fn failed_logins_alert_with_hysteresis() {
+        let (fire, hold) = login_want(10, 50);
+        assert!(fire.is_none() && !hold);
+        let (fire, _) = login_want(50, 50);
+        assert_eq!(fire.unwrap().1, "warn");
+        let (fire, _) = login_want(200, 50);
+        assert_eq!(fire.unwrap().1, "crit");
+        // fell to 40: no new alert, but an existing one is kept until the count is clearly lower
+        let (fire, hold) = login_want(40, 50);
+        assert!(fire.is_none() && hold);
+    }
+
+    #[test]
+    fn rules_override_only_what_they_set() {
+        let p = Prefs::default();
+        let r = Rules { disk_pct: Some(75), watch: vec!["nginx".into()], ..Default::default() };
+        let e = effective(&p, &r);
+        assert_eq!((e.disk_pct, e.mem_pct), (75, p.mem_pct));
+        assert_eq!(effective(&p, &Rules::default()), p);
+    }
+
+    #[test]
+    fn rules_are_validated_and_tidied() {
+        let r = clean_rules(Rules { disk_pct: Some(10), load_per_cpu: Some(f64::NAN), watch: vec![" nginx ".into(), "nginx".into(), "".into(), "php8.3-fpm".into()], ..Default::default() }).unwrap();
+        assert_eq!(r.watch, ["nginx", "php8.3-fpm"]);
+        assert_eq!(r.disk_pct, Some(50));
+        assert_eq!(r.load_per_cpu, None);
+        assert!(clean_rules(Rules { watch: vec!["x; rm -rf /".into()], ..Default::default() }).is_err());
+        assert!(clean_rules(Rules { watch: (0..21).map(|i| format!("svc{i}")).collect(), ..Default::default() }).is_err());
+    }
+
+    #[test]
+    fn watch_script_quotes_and_skips_bad_names() {
+        assert_eq!(watch_script(&[]), "");
+        let s = watch_script(&["nginx".into(), "evil'; id".into(), "redis".into()]);
+        assert!(s.contains("for u in 'nginx' 'redis';"));
+        assert!(!s.contains("evil"));
+    }
+
+    #[test]
+    fn sample_reads_pending_restart_and_watched_services() {
+        let out = "@@stat\ncpu  100 0 50 800 50 0 0 0 0 0\n@@reboot\n259200\n@@watch\nnginx active\nredis inactive\n";
+        let a = parse_sample(out).unwrap();
+        assert_eq!(a.reboot_age, Some(259_200));
+        assert_eq!(a.watch, [("nginx".to_string(), "active".to_string()), ("redis".to_string(), "inactive".to_string())]);
+        let none = parse_sample("@@stat\ncpu  100 0 50 800 50 0 0 0 0 0\n@@reboot\n").unwrap();
+        assert_eq!(none.reboot_age, None);
+    }
+
+    #[test]
+    fn history_survives_a_restart_and_respects_the_setting() {
+        let dir = std::env::temp_dir().join(format!("edgepane-hist-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let store = Store::new(&dir, &dir);
+        let key = "tester@hist-test_22";
+        let t = now();
+        hist_push(&store, key, json!({ "t": t - 120, "cpu": 10.0, "disk": 41.0 }), 7);
+        hist_push(&store, key, json!({ "t": t - 60, "cpu": 20.0, "disk": 42.0 }), 7);
+        // with history off, a sample is remembered for this run only and never written
+        hist_push(&store, key, json!({ "t": t, "cpu": 30.0, "disk": 43.0 }), 0);
+        let on_disk = hist_read(&store, key, t - 3600);
+        assert_eq!(on_disk.len(), 2);
+        assert_eq!(on_disk[1]["disk"], 42.0);
+        assert_eq!(hist_disk(&store, key, t - 3600).len(), 3);
+        // a new run starts with an empty memory and picks the saved samples up again
+        hist().lock().unwrap().remove(key);
+        hist_ensure(&store, key);
+        assert_eq!(hist().lock().unwrap().get(key).unwrap().len(), 2);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

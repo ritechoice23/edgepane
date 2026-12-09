@@ -13,6 +13,7 @@ import { formatCombo, useBindings } from "../shortcuts.ts";
 import { useThemePref } from "../theme.ts";
 import edgePaneIcon from "../assets/edgepane.svg";
 import Login from "./Login.tsx";
+import SshImport from "./SshImport.tsx";
 
 const tone = (pct: number, warn = 75, bad = 90) => (pct >= bad ? "bad" : pct >= warn ? "warn" : "ok");
 
@@ -155,6 +156,7 @@ export default function Home({ sessions, connecting, onEnter, onCloseServer, onC
   const keys = useBindings();
   const [, setPref, resolved] = useThemePref();
   const [profiles, setProfiles] = useState<Profile[] | null>(null);
+  const [importing, setImporting] = useState(false);
 
   const refresh = useCallback(
     () =>
@@ -208,7 +210,7 @@ export default function Home({ sessions, connecting, onEnter, onCloseServer, onC
       </div>
 
       {connecting ? (
-        <Login key={connecting.profile?.id || "new"} initial={connecting.profile} initialError={connecting.error} initialTrust={connecting.trust} onConnected={onConnected} onBack={onCancelConnect} />
+        <Login key={connecting.profile?.id || "new"} initial={connecting.profile} initialError={connecting.error} initialTrust={connecting.trust} initialTrustJump={connecting.trustJump} onConnected={onConnected} onBack={onCancelConnect} />
       ) : (
         <main className="home-main">
           <div className="home-wrap">
@@ -220,6 +222,9 @@ export default function Home({ sessions, connecting, onEnter, onCloseServer, onC
                 <button className="btn primary big" onClick={onNewServer}>
                   <UiIcon name="plus" size={15} /> Add your first server
                 </button>
+                <button className="login-edit" onClick={() => setImporting(true)}>
+                  or import from your SSH config
+                </button>
               </div>
             ) : (
               <>
@@ -228,9 +233,14 @@ export default function Home({ sessions, connecting, onEnter, onCloseServer, onC
                     <h1>{greeting()}</h1>
                     <p>{sessions.length ? `${sessions.length} open · ` : ""}{(profiles || []).length} {(profiles || []).length === 1 ? "server" : "servers"} saved</p>
                   </div>
-                  <button className="btn primary" onClick={onNewServer} title={formatCombo(keys.newServer)}>
-                    <UiIcon name="plus" size={14} /> Add server
-                  </button>
+                  <div className="home-head-actions">
+                    <button className="btn" onClick={() => setImporting(true)} title="Add servers from your ~/.ssh/config file">
+                      Import from SSH config
+                    </button>
+                    <button className="btn primary" onClick={onNewServer} title={formatCombo(keys.newServer)}>
+                      <UiIcon name="plus" size={14} /> Add server
+                    </button>
+                  </div>
                 </header>
 
                 {sessions.length > 0 && (
@@ -259,6 +269,7 @@ export default function Home({ sessions, connecting, onEnter, onCloseServer, onC
           </div>
         </main>
       )}
+      {importing && <SshImport onClose={() => setImporting(false)} onDone={refresh} />}
     </div>
   );
 }

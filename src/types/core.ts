@@ -5,7 +5,9 @@
 export type ConnectAuth =
   | { type: "password"; password: string }
   | { type: "key"; path: string; passphrase?: string | null }
-  | { type: "keyData"; pem: string; passphrase?: string | null };
+  | { type: "keyData"; pem: string; passphrase?: string | null }
+  /** the keys held by the OS SSH agent; nothing secret is typed or stored */
+  | { type: "agent" };
 
 export interface ConnectReq {
   host: string;
@@ -14,6 +16,8 @@ export interface ConnectReq {
   auth: ConnectAuth;
   sudoPassword?: string | null;
   acceptFingerprint?: string | null;
+  /** id of a saved server to connect through (a bastion / jump host) */
+  jumpId?: string | null;
 }
 
 /** Result of connect / connectSaved. Serialized by Rust in snake_case (`is_root`). */
@@ -166,7 +170,7 @@ export interface ProfileMeta {
   seen: number;
 }
 
-export type ProfileAuth = "password" | "key";
+export type ProfileAuth = "password" | "key" | "agent";
 
 /** A saved server. No secrets: those are in the vault, keyed by `id`. */
 export interface Profile {
@@ -177,11 +181,55 @@ export interface Profile {
   user: string;
   auth: ProfileAuth;
   keyPath: string | null;
+  /** id of another saved server this one is reached through */
+  jump?: string | null;
   meta: ProfileMeta | null;
 }
 
 /** What profileSave accepts: `meta` may be left out to keep the stored one. */
 export type ProfileInput = Omit<Profile, "meta"> & { meta?: ProfileMeta | null };
+
+/** One host from the OpenSSH config file (`~/.ssh/config`). */
+export interface SshConfigHost {
+  alias: string;
+  host: string;
+  user: string | null;
+  port: number;
+  identityFile: string | null;
+  proxyJump: string | null;
+  /** a server with the same address, port and user is already saved */
+  saved: boolean;
+}
+
+export interface SshConfigImported {
+  added: number;
+  skipped: number;
+  notes: string[];
+}
+
+/** A saved local port forward. */
+export interface Tunnel {
+  id: string;
+  /** stable key of the server it belongs to (`Session.key`) */
+  server: string;
+  name: string;
+  /** 0 = pick a free port each time */
+  localPort: number;
+  remoteHost: string;
+  remotePort: number;
+  /** start whenever the server connects */
+  auto: boolean;
+}
+
+/** Progress message from the connection watcher (event `conn-state`). */
+export interface ConnState {
+  id: string;
+  label: string;
+  state: "reconnecting" | "connected" | "lost";
+  attempt: number;
+  max: number;
+  error: string;
+}
 
 // ---- vault ----------------------------------------------------------------
 
@@ -247,6 +295,18 @@ export interface Prefs {
   notify: boolean;
   /** lock the credential vault after this many idle minutes (0 = never) */
   vaultLockMins: number;
+  /** keep server samples in the data folder this many days (0 = this run only) */
+  historyDays: number;
+  /** warn when the disk is predicted to fill within this many days (0 = off) */
+  forecastDays: number;
+  /** warn at this many failed SSH sign-ins in the last hour (0 = off) */
+  failLogins: number;
+  /** remind about a pending restart after this many days (0 = off) */
+  rebootDays: number;
+  /** hold back pop-ups for warnings between quietFrom and quietTo (hours 0-23) */
+  quiet: boolean;
+  quietFrom: number;
+  quietTo: number;
 }
 
 // ---- audit log and versions -----------------------------------------------

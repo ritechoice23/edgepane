@@ -10,7 +10,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State};
 
-use crate::ssh::{sq, Conn, ConnectReq, KnownHosts, ShellCmd};
+use crate::ssh::{sq, Conn, ConnectReq, KnownHosts, ShellCmd, MAX_JUMPS};
 use crate::ssh::Auth;
 use crate::store::{self, ConnMeta, Store};
 use crate::vault::Vault;
@@ -29,6 +29,10 @@ pub struct AppState {
     pub store: Arc<Store>,
     pub vault: Arc<Vault>,
     pub(crate) db: crate::db::DbState,
+    /// how each live connection was made, so it can be made again when the link drops (memory only)
+    reqs: Mutex<HashMap<String, ConnectReq>>,
+    /// local port forwards that are running, keyed `connection|tunnel`
+    pub(crate) tunnels: Mutex<HashMap<String, crate::tunnels::Running>>,
 }
 
 impl AppState {
@@ -47,6 +51,29 @@ impl AppState {
             store,
             vault,
             db: Default::default(),
+            reqs: Mutex::new(HashMap::new()),
+            tunnels: Mutex::new(HashMap::new()),
+        }
+    }
+
+    pub(crate) fn req_of(&self, id: &str) -> Option<ConnectReq> {
+        self.reqs.lock().unwrap().get(id).cloned()
+    }
+
+    pub(crate) fn known(&self) -> Arc<KnownHosts> {
+        self.known.clone()
+    }
+
+    /// Swap in a fresh connection under the same id, so every open window keeps working after a reconnect.
+    /// Returns false when the connection was closed on purpose in the meantime.
+    pub(crate) fn replace_conn(&self, id: &str, conn: Conn) -> bool {
+        let mut conns = self.conns.lock().unwrap();
+        match conns.get_mut(id) {
+            Some(slot) => {
+                *slot = Arc::new(conn);
+                true
+            }
+            None => false,
         }
     }
 
@@ -111,8 +138,52 @@ pub struct Connected {
 }
 
 #[tauri::command]
-pub async fn connect(app: AppHandle, state: State<'_, AppState>, req: ConnectReq) -> Res<Connected> {
+pub async fn connect(app: AppHandle, state: State<'_, AppState>, mut req: ConnectReq) -> Res<Connected> {
+    if let Some(j) = req.jump_id.clone().filter(|j| !j.is_empty()) {
+        req.jump = Some(Box::new(jump_req(&state, &j, 1, &mut vec![])?));
+    }
     open_session(&app, &state, req).await
+}
+
+/// What a saved server's secrets and settings turn into for signing in. Errors `VAULT_LOCKED` / `NO_SECRET`.
+fn profile_auth(state: &AppState, p: &Profile) -> Res<(Auth, Option<String>)> {
+    let secret = if state.vault.status().exists { state.vault.get(&p.id)?.unwrap_or_default() } else { Default::default() };
+    let auth = match p.auth.as_str() {
+        "agent" => Auth::Agent,
+        "key" => {
+            let passphrase = secret.passphrase.clone();
+            match (&secret.key_pem, p.key_path.as_deref().filter(|k| !k.is_empty())) {
+                (Some(pem), _) => Auth::KeyData { pem: pem.clone(), passphrase },
+                (None, Some(path)) => Auth::Key { path: path.to_string(), passphrase },
+                _ => return Err("NO_SECRET".into()),
+            }
+        }
+        _ => match secret.password.clone() {
+            Some(password) => Auth::Password { password },
+            None => return Err("NO_SECRET".into()),
+        },
+    };
+    // an agent server has no password of its own, so sudo works only when a sudo password was saved for it
+    let sudo = if p.auth == "agent" { secret.sudo.clone() } else { secret.sudo.clone().or_else(|| secret.password.clone()) };
+    Ok((auth, sudo))
+}
+
+/// The request for a saved server used as a bastion (and the bastions it goes through in turn).
+fn jump_req(state: &AppState, id: &str, depth: usize, seen: &mut Vec<String>) -> Res<ConnectReq> {
+    if depth > MAX_JUMPS {
+        return Err(format!("Too many jump servers in a row (the limit is {MAX_JUMPS})."));
+    }
+    if seen.iter().any(|s| s == id) {
+        return Err("The jump servers loop back on themselves. Remove one of the \"connect through\" links.".into());
+    }
+    seen.push(id.to_string());
+    let p = read_profiles(state).into_iter().find(|p| p.id == id).ok_or("The jump server is no longer saved")?;
+    let (auth, sudo_password) = profile_auth(state, &p).map_err(|e| if e == "NO_SECRET" { format!("JUMP_NO_SECRET|{}", p.name) } else { e })?;
+    let jump = match p.jump.clone().filter(|j| !j.is_empty()) {
+        Some(next) => Some(Box::new(jump_req(state, &next, depth + 1, seen)?)),
+        None => None,
+    };
+    Ok(ConnectReq { host: p.host, port: p.port, user: p.user, auth, sudo_password, accept_fingerprint: None, jump_id: None, jump })
 }
 
 /// Connect to a saved server using what is stored for it (the vault supplies passwords and keys; the UI never
@@ -120,23 +191,19 @@ pub async fn connect(app: AppHandle, state: State<'_, AppState>, req: ConnectReq
 #[tauri::command]
 pub async fn connect_saved(app: AppHandle, state: State<'_, AppState>, id: String, accept_fingerprint: Option<String>) -> Res<Connected> {
     let p = read_profiles(&state).into_iter().find(|p| p.id == id).ok_or("That server is no longer saved")?;
-    let secret = if state.vault.status().exists { state.vault.get(&id)?.unwrap_or_default() } else { Default::default() };
-    let auth = if p.auth == "key" {
-        let passphrase = secret.passphrase.clone();
-        match (&secret.key_pem, p.key_path.as_deref().filter(|k| !k.is_empty())) {
-            (Some(pem), _) => Auth::KeyData { pem: pem.clone(), passphrase },
-            (None, Some(path)) => Auth::Key { path: path.to_string(), passphrase },
-            _ => return Err("NO_SECRET".into()),
-        }
-    } else {
-        match secret.password.clone() {
-            Some(password) => Auth::Password { password },
-            None => return Err("NO_SECRET".into()),
-        }
+    let (auth, sudo_password) = profile_auth(&state, &p)?;
+    let jump = match p.jump.clone().filter(|j| !j.is_empty()) {
+        Some(j) => Some(Box::new(jump_req(&state, &j, 1, &mut vec![id.clone()])?)),
+        None => None,
     };
-    let sudo_password = secret.sudo.clone().or_else(|| secret.password.clone());
-    let req = ConnectReq { host: p.host, port: p.port, user: p.user, auth, sudo_password, accept_fingerprint };
+    let req = ConnectReq { host: p.host, port: p.port, user: p.user, auth, sudo_password, accept_fingerprint, jump_id: None, jump };
     open_session(&app, &state, req).await
+}
+
+/// Pin the host key of a bastion the person just verified, so the connection can be retried.
+#[tauri::command]
+pub fn trust_jump_host(state: State<'_, AppState>, host: String, port: u16, fingerprint: String) -> Res<()> {
+    state.known.pin_new(&host, port, &fingerprint)
 }
 
 async fn open_session(app: &AppHandle, state: &AppState, req: ConnectReq) -> Res<Connected> {
@@ -144,6 +211,8 @@ async fn open_session(app: &AppHandle, state: &AppState, req: ConnectReq) -> Res
     let user = req.user.clone();
     let key = store::server_key(&req.user, &req.host, req.port);
     let label = format!("{}@{}", req.user, req.host);
+    let mut remember = req.clone();
+    remember.accept_fingerprint = None;
     let conn = Conn::connect(req, state.known.clone()).await?;
     let home = conn
         .run_ok("printf %s \"$HOME\"", false)
@@ -159,18 +228,27 @@ async fn open_session(app: &AppHandle, state: &AppState, req: ConnectReq) -> Res
     );
     state.conns.lock().unwrap().insert(id.clone(), Arc::new(conn));
     state.meta.lock().unwrap().insert(id.clone(), ConnMeta { key: key.clone(), label });
+    state.reqs.lock().unwrap().insert(id.clone(), remember);
     store::audit_for(state, &id, "system", "session", "Connected", &key, true, "", None);
     crate::observe::start(&app, &id);
+    crate::reconnect::start(&app, &id);
+    crate::tunnels::autostart(&app, &id);
     Ok(Connected { id, user, is_root, home, key })
 }
 
 #[tauri::command]
 pub async fn disconnect(app: AppHandle, state: State<'_, AppState>, id: String) -> Res<()> {
     crate::observe::forget(&app, &id);
+    // stop the watcher first so closing on purpose is never mistaken for a lost connection
+    if let Some(t) = state.tasks.lock().unwrap().remove(&crate::reconnect::task_key(&id)) {
+        t.abort();
+    }
+    crate::tunnels::stop_all(&state, &id);
     state.db.close_all(&id).await;
     if let Some(t) = state.tasks.lock().unwrap().remove(&id) {
         t.abort();
     }
+    state.reqs.lock().unwrap().remove(&id);
     if state.meta_of(&id).is_some() {
         store::audit_for(&state, &id, "system", "session", "Disconnected", "", true, "", None);
     }
@@ -954,24 +1032,27 @@ pub fn shell_close(state: State<'_, AppState>, id: String, term: String) -> Res<
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct Profile {
-    id: String,
-    name: String,
-    host: String,
-    port: u16,
-    user: String,
-    /// "password" or "key"
-    auth: String,
-    key_path: Option<String>,
+    pub(crate) id: String,
+    pub(crate) name: String,
+    pub(crate) host: String,
+    pub(crate) port: u16,
+    pub(crate) user: String,
+    /// "password", "key" or "agent"
+    pub(crate) auth: String,
+    pub(crate) key_path: Option<String>,
+    /// id of another saved server to connect through (a bastion)
+    #[serde(default)]
+    pub(crate) jump: Option<String>,
     /// what we last learned about the server (os, ip, ...)
     #[serde(default)]
-    meta: Option<serde_json::Value>,
+    pub(crate) meta: Option<serde_json::Value>,
 }
 
 fn servers_path(state: &AppState) -> PathBuf {
     state.store.root().join("servers.json")
 }
 
-fn read_profiles(state: &AppState) -> Vec<Profile> {
+pub(crate) fn read_profiles(state: &AppState) -> Vec<Profile> {
     let text = std::fs::read_to_string(servers_path(state)).or_else(|_| std::fs::read_to_string(&state.legacy_profiles));
     let Ok(text) = text else { return Vec::new() };
     let v: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
@@ -980,7 +1061,7 @@ fn read_profiles(state: &AppState) -> Vec<Profile> {
     serde_json::from_value(list).unwrap_or_default()
 }
 
-fn write_profiles(state: &AppState, list: &[Profile]) -> Res<()> {
+pub(crate) fn write_profiles(state: &AppState, list: &[Profile]) -> Res<()> {
     let path = servers_path(state);
     let body = serde_json::to_string_pretty(&serde_json::json!({ "v": 1, "servers": list })).map_err(|e| e.to_string())?;
     let tmp = path.with_extension("json.tmp");
@@ -1026,6 +1107,10 @@ pub fn profile_delete(state: State<'_, AppState>, id: String) -> Res<()> {
     let _g = state.profiles_io.lock().unwrap();
     let mut list = read_profiles(&state);
     list.retain(|p| p.id != id);
+    // servers that went through the forgotten one connect directly again instead of failing
+    for p in list.iter_mut().filter(|p| p.jump.as_deref() == Some(id.as_str())) {
+        p.jump = None;
+    }
     write_profiles(&state, &list)?;
     let _ = state.vault.remove(&id);
     Ok(())

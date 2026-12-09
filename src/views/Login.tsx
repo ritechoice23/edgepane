@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { ChangeEvent } from "react";
 import type { ConnectedReq } from "../App.tsx";
 import { api, errText, open, uid } from "../api.ts";
@@ -6,6 +6,7 @@ import { BrandIcon, UiIcon } from "../components/Icons.tsx";
 import Modal from "../components/Modal.tsx";
 import { useToast } from "../components/Toast.tsx";
 import { useVault } from "../components/Vault.tsx";
+import { jumpMessage, parseJumpError } from "../lib/jump.ts";
 import { getMeta, osBrand } from "../lib/servermeta.ts";
 import type { ConnectReq, Connected, Profile, ProfileAuth } from "../types/core.ts";
 
@@ -18,6 +19,8 @@ export interface ServerForm {
   user: string;
   auth: ProfileAuth;
   keyPath: string;
+  /** id of the saved server to connect through ("" = connect directly) */
+  jump: string;
 }
 
 export interface LoginProps {
@@ -25,27 +28,48 @@ export interface LoginProps {
   initialError?: string;
   /** host key fingerprint the person is being asked to trust */
   initialTrust?: string | null;
+  /** set when that fingerprint belongs to a jump host rather than the server itself */
+  initialTrustJump?: { host: string; port: number } | null;
   onConnected: (c: Connected, req: ConnectedReq, profile: Profile) => void;
   onBack: () => void;
 }
 
-export const blankServer = (): ServerForm => ({ id: uid(), name: "", host: "", port: 22, user: "root", auth: "password", keyPath: "" });
+export const blankServer = (): ServerForm => ({ id: uid(), name: "", host: "", port: 22, user: "root", auth: "password", keyPath: "", jump: "" });
 
 /** Sign in to a server (saved or new) on a page of its own. */
-export default function Login({ initial, initialError, initialTrust, onConnected, onBack }: LoginProps) {
+export default function Login({ initial, initialError, initialTrust, initialTrustJump, onConnected, onBack }: LoginProps) {
   const toast = useToast();
   const vault = useVault();
   const saved = !!(initial && initial.host);
-  const [form, setForm] = useState<ServerForm>(initial ? { ...initial, keyPath: initial.keyPath || "" } : blankServer());
+  const [form, setForm] = useState<ServerForm>(initial ? { ...initial, keyPath: initial.keyPath || "", jump: initial.jump || "" } : blankServer());
   const [secret, setSecret] = useState(""); // password or key passphrase
   const [sudoPw, setSudoPw] = useState("");
   const [save, setSave] = useState(true); // remember the server
   const [saveLogin, setSaveLogin] = useState(false); // opt-in: keeping the password / key in the encrypted vault
   const [edit, setEdit] = useState(!saved);
   const [busy, setBusy] = useState(false);
-  const [trust, setTrust] = useState<{ fp: string; saved?: boolean } | null>(initialTrust ? { fp: initialTrust, saved: true } : null);
+  // `jump` is set when the fingerprint belongs to a bastion the connection goes through
+  const [trust, setTrust] = useState<{ fp: string; saved?: boolean; jump?: { host: string; port: number } } | null>(
+    initialTrust ? { fp: initialTrust, saved: true, jump: initialTrustJump || undefined } : null
+  );
   const [error, setError] = useState(initialError || "");
+  const [others, setOthers] = useState<Profile[]>([]); // other saved servers, to pick a jump host from
   const meta = saved ? getMeta(form.id) : null;
+  useEffect(() => {
+    api.profilesList().then((l) => setOthers(l.filter((p) => p.id !== form.id))).catch(() => {});
+  }, [form.id]);
+
+  /** Show what went wrong; a jump host with an unknown key becomes a trust question instead of an error. */
+  const fail = (msg: string, fromVault: boolean) => {
+    const j = parseJumpError(msg);
+    if (j?.kind === "unknown") setTrust({ fp: j.fp, saved: fromVault, jump: { host: j.host, port: j.port } });
+    else if (j) setError(jumpMessage(j));
+    else if (msg.startsWith("HOSTKEY_UNKNOWN|")) setTrust({ fp: msg.split("|")[1], saved: fromVault });
+    else if (msg.startsWith("HOSTKEY_MISMATCH|")) {
+      const [, expected, got] = msg.split("|");
+      setError(`The host key for this server CHANGED. Expected ${expected} but got ${got}. This could be a man-in-the-middle attack, or the server was reinstalled. Do not continue unless you know why it changed. If the server was reinstalled, remove this server from known_hosts.json in the data folder (Preferences shows where) and connect again.`);
+    } else if (!(fromVault && msg === "NO_SECRET")) setError(msg);
+  };
 
   const set = (k: "name" | "host" | "port" | "user" | "keyPath") => (e: ChangeEvent<HTMLInputElement>) => setForm({ ...form, [k]: e.target.value });
   const browseKey = async () => {
@@ -82,11 +106,9 @@ export default function Login({ initial, initialError, initialTrust, onConnected
         c = await api.connectSaved(form.id, fp || null);
       }
       const port = Number(form.port) || 22;
-      onConnected(c, { host: form.host, port, user: form.user }, { id: form.id, name: form.name || `${form.user}@${form.host}`, host: form.host, port, user: form.user, auth: form.auth, keyPath: form.keyPath || null, meta: null });
+      onConnected(c, { host: form.host, port, user: form.user }, { id: form.id, name: form.name || `${form.user}@${form.host}`, host: form.host, port, user: form.user, auth: form.auth, keyPath: form.keyPath || null, jump: form.jump || null, meta: null });
     } catch (e) {
-      const msg = errText(e);
-      if (msg.startsWith("HOSTKEY_UNKNOWN|")) setTrust({ fp: msg.split("|")[1], saved: true });
-      else if (msg !== "NO_SECRET") setError(msg.startsWith("HOSTKEY_MISMATCH|") ? "The host key for this server CHANGED. This could be a man-in-the-middle attack, or the server was reinstalled. Do not continue unless you know why it changed. If the server was reinstalled, remove this server from known_hosts.json in the data folder (Preferences shows where) and connect again." : msg);
+      fail(errText(e), true);
     } finally {
       setBusy(false);
     }
@@ -95,36 +117,41 @@ export default function Login({ initial, initialError, initialTrust, onConnected
   const connect = async (acceptFingerprint?: string) => {
     setBusy(true);
     setError("");
+    const auth: ConnectReq["auth"] = form.auth === "agent" ? { type: "agent" } : form.auth === "key" ? { type: "key", path: form.keyPath, passphrase: secret || null } : { type: "password", password: secret };
     const req: ConnectReq = {
       host: form.host.trim(),
       port: Number(form.port) || 22,
       user: form.user.trim(),
-      auth: form.auth === "key" ? { type: "key", path: form.keyPath, passphrase: secret || null } : { type: "password", password: secret },
+      auth,
       sudoPassword: sudoPw || (form.auth === "password" ? secret : null) || null,
       acceptFingerprint: acceptFingerprint || null,
+      jumpId: form.jump || null,
     };
     try {
-      const c = await api.connect(req);
+      let c: Connected;
+      try {
+        c = await api.connect(req);
+      } catch (e) {
+        // a jump host's saved login is in the vault, which may be locked
+        if (errText(e) !== "VAULT_LOCKED") throw e;
+        if (!(await vault.require())) return;
+        c = await api.connect(req);
+      }
       const name = form.name.trim() || `${req.user}@${req.host}`;
-      const entry = { id: form.id, name, host: req.host, port: req.port, user: req.user, auth: form.auth, keyPath: form.auth === "key" ? form.keyPath : null };
+      const entry = { id: form.id, name, host: req.host, port: req.port, user: req.user, auth: form.auth, keyPath: form.auth === "key" ? form.keyPath : null, jump: form.jump || null };
       if (save || saved) {
         await api.profileSave(entry);
-        if (saveLogin) await keepLogin();
+        if (saveLogin && form.auth !== "agent") await keepLogin();
       }
       onConnected(c, req, { ...entry, meta: null });
     } catch (e) {
-      const msg = errText(e);
-      if (msg.startsWith("HOSTKEY_UNKNOWN|")) setTrust({ fp: msg.split("|")[1] });
-      else if (msg.startsWith("HOSTKEY_MISMATCH|")) {
-        const [, expected, got] = msg.split("|");
-        setError(`The host key for this server CHANGED. Expected ${expected} but got ${got}. This could be a man-in-the-middle attack, or the server was reinstalled. Do not continue unless you know why it changed. If the server was reinstalled, remove this server from known_hosts.json in the data folder (Preferences shows where) and connect again.`);
-      } else setError(msg);
+      fail(errText(e), false);
     } finally {
       setBusy(false);
     }
   };
 
-  const canSubmit = form.host.trim() && form.user.trim() && (form.auth === "key" ? form.keyPath : secret);
+  const canSubmit = form.host.trim() && form.user.trim() && (form.auth === "agent" || (form.auth === "key" ? form.keyPath : secret));
   const title = form.name || form.host;
 
   return (
@@ -178,7 +205,22 @@ export default function Login({ initial, initialError, initialTrust, onConnected
               <button type="button" className={form.auth === "key" ? "on" : ""} onClick={() => setForm({ ...form, auth: "key" })}>
                 SSH key
               </button>
+              <button type="button" className={form.auth === "agent" ? "on" : ""} onClick={() => setForm({ ...form, auth: "agent" })} title="Use the keys loaded in the Windows OpenSSH agent or Pageant">
+                SSH agent
+              </button>
             </div>
+            <label>
+              Connect through
+              <select value={form.jump} onChange={(e) => setForm({ ...form, jump: e.target.value })}>
+                <option value="">Directly (no jump server)</option>
+                {others.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name} ({p.user}@{p.host})
+                  </option>
+                ))}
+              </select>
+              {form.jump && <span className="hint">EdgePane signs in to that server first, then reaches this one from it. Its saved login is used.</span>}
+            </label>
           </div>
         )}
 
@@ -194,11 +236,15 @@ export default function Login({ initial, initialError, initialTrust, onConnected
               </div>
             </label>
           )}
-          <label>
-            {form.auth === "key" ? "Key passphrase (if any)" : "Password"}
-            <input type="password" value={secret} onChange={(e) => setSecret(e.target.value)} autoFocus={saved} />
-          </label>
-          {form.auth === "key" && (
+          {form.auth === "agent" ? (
+            <p className="hint">Signs in with the keys held by your SSH agent (the Windows “OpenSSH Authentication Agent” service or Pageant). Nothing secret is typed or stored here.</p>
+          ) : (
+            <label>
+              {form.auth === "key" ? "Key passphrase (if any)" : "Password"}
+              <input type="password" value={secret} onChange={(e) => setSecret(e.target.value)} autoFocus={saved} />
+            </label>
+          )}
+          {form.auth !== "password" && (
             <label>
               sudo password (optional)
               <input type="password" value={sudoPw} onChange={(e) => setSudoPw(e.target.value)} />
@@ -210,7 +256,7 @@ export default function Login({ initial, initialError, initialTrust, onConnected
               Remember this server
             </label>
           )}
-          {(save || saved) && (
+          {(save || saved) && form.auth !== "agent" && (
             <label className="check">
               <input type="checkbox" checked={saveLogin} onChange={(e) => setSaveLogin(e.target.checked)} />
               Save the login on this computer so I don’t have to type it again (stored encrypted in the vault, protected by a master password you choose)
@@ -240,9 +286,18 @@ export default function Login({ initial, initialError, initialTrust, onConnected
               </button>
               <button
                 className="btn primary"
-                onClick={() => {
-                  const { fp, saved: fromVault } = trust;
+                onClick={async () => {
+                  const { fp, saved: fromVault, jump } = trust;
                   setTrust(null);
+                  if (jump) {
+                    // a jump host's key is pinned directly; the connection is then retried and checks it again
+                    try {
+                      await api.trustJumpHost(jump.host, jump.port, fp);
+                    } catch (e) {
+                      return setError(errText(e));
+                    }
+                    return fromVault ? viaVault() : connect();
+                  }
                   fromVault ? viaVault(fp) : connect(fp);
                 }}
               >
@@ -252,7 +307,8 @@ export default function Login({ initial, initialError, initialTrust, onConnected
           }
         >
           <p>
-            First connection to <b>{form.host}</b>. Verify this fingerprint matches the server before continuing:
+            First connection to {trust.jump ? "the jump server " : ""}
+            <b>{trust.jump ? trust.jump.host : form.host}</b>. Verify this fingerprint matches the server before continuing:
           </p>
           <code className="fp">{trust.fp}</code>
         </Modal>
