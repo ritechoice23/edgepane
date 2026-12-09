@@ -2,20 +2,31 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, errText } from "../api.ts";
 import { useToast } from "../components/Toast.tsx";
 import Modal from "../components/Modal.tsx";
+import type { ReviewedChange } from "../activity.ts";
 import { CATS, SOURCES, catColor, catLabel, describe, review, sectionLabel, summarizePackages } from "../activity.ts";
 import { diffLines, diffStats, withContext } from "../lib/diff.ts";
 import { ago, bytes, clock, dateTime, dayLabel } from "../lib/format.ts";
+import type { AuditEntry, AuditQuery, Session, Snap } from "../types/core.ts";
+import type { FpInfo } from "../types/security.ts";
 
-const RANGES = [["1 hour", 3600], ["24 hours", 86400], ["7 days", 604800], ["30 days", 2592000], ["All", 0]];
+export interface ActivityProps {
+  session: Session;
+  active: boolean;
+  elevated: boolean;
+}
+
+type ChangeData = Awaited<ReturnType<typeof api.changes>> & { items: ReviewedChange[] };
+
+const RANGES: [string, number][] = [["1 hour", 3600], ["24 hours", 86400], ["7 days", 604800], ["30 days", 2592000], ["All", 0]];
 const now = () => Math.floor(Date.now() / 1000);
 
 /** What a snapshot's file looks like on the server right now. */
-const liveText = (id, snap, elevated) =>
+const liveText = (id: string, snap: Snap, elevated: boolean): Promise<string> =>
   snap.kind === "cron" ? api.cronRead(id, snap.path) : snap.kind === "keys" ? api.sshKeysRead(id, snap.path) : api.readText(id, snap.path, elevated);
 
-const snapTitle = (s) => (s.kind === "cron" ? `Crontab (${s.path})` : s.kind === "keys" ? `SSH keys of ${s.path}` : s.path);
+const snapTitle = (s: Snap): string => (s.kind === "cron" ? `Crontab (${s.path})` : s.kind === "keys" ? `SSH keys of ${s.path}` : s.path);
 
-function DiffView({ a, b }) {
+function DiffView({ a, b }: { a: string; b: string }) {
   const d = useMemo(() => diffLines(a, b), [a, b]);
   const { added, removed } = useMemo(() => diffStats(d), [d]);
   const rows = useMemo(() => withContext(d, 3), [d]);
@@ -46,9 +57,26 @@ function DiffView({ a, b }) {
 
 // ------------------------------------------------------------------ timeline
 
-function ReviewModal({ session, elevated, snap, snaps, onClose, onRestored }) {
+interface ReviewModalProps {
+  session: Session;
+  elevated: boolean;
+  snap: Snap;
+  snaps: Snap[];
+  onClose: () => void;
+  onRestored: () => void;
+}
+
+interface ReviewState {
+  loading?: boolean;
+  error?: string;
+  before?: string;
+  after?: string;
+  live?: boolean;
+}
+
+function ReviewModal({ session, elevated, snap, snaps, onClose, onRestored }: ReviewModalProps) {
   const toast = useToast();
-  const [state, setState] = useState({ loading: true });
+  const [state, setState] = useState<ReviewState>({ loading: true });
   const [confirm, setConfirm] = useState(false);
 
   useEffect(() => {
@@ -104,7 +132,7 @@ function ReviewModal({ session, elevated, snap, snaps, onClose, onRestored }) {
     >
       {state.loading && <div className="empty-note">Loading…</div>}
       {state.error && <div className="error-box">{state.error}</div>}
-      {state.before != null && (
+      {state.before != null && state.after != null && (
         <>
           <p className="muted small" style={{ margin: "0 0 6px" }}>
             Showing what the edit changed{state.live ? ", compared with the file as it is now" : ""}.
@@ -116,20 +144,20 @@ function ReviewModal({ session, elevated, snap, snaps, onClose, onRestored }) {
   );
 }
 
-function Timeline({ session, active, elevated }) {
+function Timeline({ session, active, elevated }: ActivityProps) {
   const toast = useToast();
   const [range, setRange] = useState(86400);
-  const [scope, setScope] = useState("this");
+  const [scope, setScope] = useState<"this" | "all">("this");
   const [category, setCategory] = useState("");
   const [source, setSource] = useState("");
   const [text, setText] = useState("");
   const [limit, setLimit] = useState(400);
-  const [rows, setRows] = useState([]);
-  const [snaps, setSnaps] = useState([]);
-  const [open, setOpen] = useState(null);
+  const [rows, setRows] = useState<AuditEntry[]>([]);
+  const [snaps, setSnaps] = useState<Snap[]>([]);
+  const [open, setOpen] = useState<Snap | null>(null);
   const [err, setErr] = useState("");
 
-  const query = useMemo(
+  const query = useMemo<AuditQuery>(
     () => ({ server: scope === "this" ? session.key : "", since: range ? now() - range : null, category, source, text, limit }),
     [scope, session.key, range, category, source, text, limit]
   );
@@ -152,7 +180,7 @@ function Timeline({ session, active, elevated }) {
     return () => (clearTimeout(t), clearInterval(i));
   }, [active, load, text]);
 
-  const exportAs = async (fmt) => {
+  const exportAs = async (fmt: "csv" | "jsonl") => {
     try {
       toast(`Saved to ${await api.auditExport(query, fmt)}`);
     } catch (e) {
@@ -160,10 +188,10 @@ function Timeline({ session, active, elevated }) {
     }
   };
 
-  const snapFor = (r) => (r.ok ? snaps.find((s) => s.path === r.target && Math.abs(s.ts - r.ts) <= 20) : null);
+  const snapFor = (r: AuditEntry): Snap | null | undefined => (r.ok ? snaps.find((s) => s.path === r.target && Math.abs(s.ts - r.ts) <= 20) : null);
 
   const days = useMemo(() => {
-    const out = [];
+    const out: { label: string; items: AuditEntry[] }[] = [];
     for (const r of rows) {
       const label = dayLabel(r.ts);
       if (out[out.length - 1]?.label !== label) out.push({ label, items: [] });
@@ -182,7 +210,7 @@ function Timeline({ session, active, elevated }) {
             </button>
           ))}
         </div>
-        <select value={scope} onChange={(e) => setScope(e.target.value)}>
+        <select value={scope} onChange={(e) => setScope(e.target.value === "all" ? "all" : "this")}>
           <option value="this">This server</option>
           <option value="all">All servers</option>
         </select>
@@ -207,7 +235,7 @@ function Timeline({ session, active, elevated }) {
         <button className="btn sm" onClick={() => exportAs("csv")}>
           Export CSV
         </button>
-        <button className="btn sm" onClick={() => exportAs("json")}>
+        <button className="btn sm" onClick={() => exportAs("jsonl")}>
           Export JSON
         </button>
       </div>
@@ -258,13 +286,13 @@ function Timeline({ session, active, elevated }) {
 
 // ------------------------------------------------------------------- changes
 
-const SINCE = [["1 hour", 3600], ["6 hours", 21600], ["24 hours", 86400], ["7 days", 604800], ["Saved baseline", -1]];
+const SINCE: [string, number][] = [["1 hour", 3600], ["6 hours", 21600], ["24 hours", 86400], ["7 days", 604800], ["Saved baseline", -1]];
 
-function Changes({ session, active }) {
+function Changes({ session, active }: Omit<ActivityProps, "elevated">) {
   const toast = useToast();
   const [since, setSince] = useState(3600);
-  const [data, setData] = useState(null);
-  const [info, setInfo] = useState(null);
+  const [data, setData] = useState<ChangeData | null>(null);
+  const [info, setInfo] = useState<FpInfo | null>(null);
   const [busy, setBusy] = useState(false);
   const [only, setOnly] = useState(true);
   const [openPk, setOpenPk] = useState(false);
@@ -360,7 +388,7 @@ function Changes({ session, active }) {
                     <span className="tag">{c.via.length ? "you" : "routine"}</span>
                   </div>
                   {openPk &&
-                    c.items.map((p, k) => (
+                    (c.items ?? []).map((p, k) => (
                       <div key={k} className="chg" style={{ paddingLeft: 30 }}>
                         <i className="sev" />
                         <div>{describe(p)}</div>
@@ -394,11 +422,18 @@ function Changes({ session, active }) {
 
 // ------------------------------------------------------------------ versions
 
-function Versions({ session, active, elevated }) {
+interface VersionView {
+  loading?: boolean;
+  error?: string;
+  then?: string;
+  now?: string;
+}
+
+function Versions({ session, active, elevated }: ActivityProps) {
   const toast = useToast();
-  const [snaps, setSnaps] = useState([]);
-  const [sel, setSel] = useState(null);
-  const [view, setView] = useState({});
+  const [snaps, setSnaps] = useState<Snap[]>([]);
+  const [sel, setSel] = useState<Snap | null>(null);
+  const [view, setView] = useState<VersionView>({});
   const [confirm, setConfirm] = useState(false);
 
   const load = useCallback(() => api.snapList(session.key, null).then(setSnaps).catch((e) => toast(errText(e), "error")), [session.key, toast]);
@@ -407,11 +442,15 @@ function Versions({ session, active, elevated }) {
   }, [active, load]);
 
   const groups = useMemo(() => {
-    const m = new Map();
+    const m = new Map<string, { title: string; items: Snap[] }>();
     for (const s of snaps) {
       const k = `${s.kind}:${s.path}`;
-      if (!m.has(k)) m.set(k, { title: snapTitle(s), items: [] });
-      m.get(k).items.push(s);
+      let g = m.get(k);
+      if (!g) {
+        g = { title: snapTitle(s), items: [] };
+        m.set(k, g);
+      }
+      g.items.push(s);
     }
     return [...m.values()];
   }, [snaps]);
@@ -430,6 +469,7 @@ function Versions({ session, active, elevated }) {
   }, [sel, session, elevated]);
 
   const restore = async () => {
+    if (!sel) return;
     try {
       await api.snapRestore(session.id, sel.id);
       toast("Version restored");
@@ -486,7 +526,7 @@ function Versions({ session, active, elevated }) {
             </div>
             {view.loading && <div className="empty-note">Loading…</div>}
             {view.error && <div className="error-box">{view.error}</div>}
-            {view.then != null && <DiffView a={view.then} b={view.now} />}
+            {view.then != null && view.now != null && <DiffView a={view.then} b={view.now} />}
             <p className="muted small" style={{ margin: 0 }}>
               Restoring first saves the current file as a new version, so you can undo it.
             </p>
@@ -497,13 +537,16 @@ function Versions({ session, active, elevated }) {
   );
 }
 
-export default function Activity({ session, active, elevated }) {
-  const [tab, setTab] = useState("timeline");
+type Tab = "timeline" | "changes" | "versions";
+const TABS: [Tab, string][] = [["timeline", "Activity"], ["changes", "Detected changes"], ["versions", "File versions"]];
+
+export default function Activity({ session, active, elevated }: ActivityProps) {
+  const [tab, setTab] = useState<Tab>("timeline");
   return (
     <div className="obs">
       <div className="tabs-bar" style={{ paddingBlock: 8 }}>
         <div className="seg">
-          {[["timeline", "Activity"], ["changes", "Detected changes"], ["versions", "File versions"]].map(([k, l]) => (
+          {TABS.map(([k, l]) => (
             <button key={k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>
               {l}
             </button>

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { diffLines, diffStats, withContext } from "./lib/diff.ts";
 
-const t = (a, b) => diffLines(a, b).map((l) => l.t + l.s).join("|");
+const t = (a: string, b: string) => diffLines(a, b).map((l) => l.t + l.s).join("|");
 assert.equal(t("a\nb\nc", "a\nb\nc"), " a| b| c");
 assert.equal(t("a\nb\nc", "a\nx\nc"), " a|-b|+x| c");
 assert.equal(t("a\nc", "a\nb\nc"), " a|+b| c");

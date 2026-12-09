@@ -6,29 +6,48 @@ import { BrandIcon, UiIcon } from "../components/Icons.tsx";
 import { JobPanel, useJob } from "../components/Job.tsx";
 import AddHttps from "./AddHttps.tsx";
 import { certOfSite, certState, daysText } from "../lib/certs.ts";
+import type { AppViewProps } from "../os/registry.tsx";
+import type { Cert, NewSite as NewSiteReq, Site, SiteKind, Sites as SitesInfo } from "../types/manage.ts";
 
-const KINDS = [
+const KINDS: [SiteKind, string, string][] = [
   ["static", "Static site", "HTML, CSS and JS files"],
   ["php", "PHP", "Laravel, WordPress, plain PHP"],
   ["proxy", "App proxy", "Node, Python or any local port"],
 ];
-const KIND_LABEL = { php: "PHP", proxy: "App proxy", static: "Static", other: "Custom" };
-const serverId = (s) => (s === "nginx" ? "nginx" : "apache");
+const KIND_LABEL: Record<string, string> = { php: "PHP", proxy: "App proxy", static: "Static", other: "Custom" };
+const serverId = (s: string) => (s === "nginx" ? "nginx" : "apache");
 
-const repoName = (url) =>
+const repoName = (url: string) =>
   (url.trim().replace(/\/+$/, "").split(/[/:]/).pop() || "").replace(/\.git$/, "").toLowerCase().replace(/[^a-z0-9_-]+/g, "-");
 
-function SiteIcon({ site }) {
+function SiteIcon({ site }: { site: Site }) {
   const tint = site.kind === "php" ? "php" : site.kind === "proxy" ? "nodejs" : site.server === "nginx" ? "nginx" : "apache";
   return <BrandIcon id={tint} size={44} />;
 }
 
-function NewSite({ info, onClose, onCreate }) {
+interface NewSiteProps {
+  info: SitesInfo;
+  onClose: () => void;
+  onCreate: (site: NewSiteReq) => void;
+}
+
+interface SiteForm {
+  server: "nginx" | "apache";
+  name: string;
+  domain: string;
+  kind: SiteKind;
+  repo: string;
+  branch: string;
+  subdir: string;
+  port: string;
+}
+
+function NewSite({ info, onClose, onCreate }: NewSiteProps) {
   const servers = info.servers.filter((s) => s.name === "nginx" || s.name === "apache");
   const hasGit = info.tools.includes("git");
-  const [mode, setMode] = useState(hasGit ? "git" : "blank");
-  const [f, setF] = useState({
-    server: servers[0]?.name || "nginx",
+  const [mode, setMode] = useState<"git" | "blank">(hasGit ? "git" : "blank");
+  const [f, setF] = useState<SiteForm>({
+    server: servers[0]?.name === "apache" ? "apache" : "nginx",
     name: "",
     domain: "",
     kind: "static",
@@ -38,9 +57,9 @@ function NewSite({ info, onClose, onCreate }) {
     port: "3000",
   });
   const [touched, setTouched] = useState(false);
-  const set = (k, v) => setF((p) => ({ ...p, [k]: v }));
+  const set = <K extends keyof SiteForm>(k: K, v: SiteForm[K]) => setF((p) => ({ ...p, [k]: v }));
 
-  const onRepo = (v) =>
+  const onRepo = (v: string) =>
     setF((p) => {
       const n = repoName(v);
       return { ...p, repo: v, name: touched ? p.name : n, domain: p.domain || (n ? `${n}.test` : "") };
@@ -153,7 +172,7 @@ function NewSite({ info, onClose, onCreate }) {
         {servers.length > 1 ? (
           <label className="field">
             <span>Web server</span>
-            <select value={f.server} onChange={(e) => set("server", e.target.value)}>
+            <select value={f.server} onChange={(e) => set("server", e.target.value === "apache" ? "apache" : "nginx")}>
               {servers.map((s) => (
                 <option key={s.name} value={s.name}>
                   {s.name === "nginx" ? "Nginx" : "Apache"}
@@ -169,16 +188,16 @@ function NewSite({ info, onClose, onCreate }) {
   );
 }
 
-export default function Sites({ session, openApp, elevated }) {
+export default function Sites({ session, openApp, elevated }: AppViewProps) {
   const toast = useToast();
   const id = session.id;
-  const [info, setInfo] = useState(null);
+  const [info, setInfo] = useState<SitesInfo | null>(null);
   const [error, setError] = useState("");
   const [q, setQ] = useState("");
   const [adding, setAdding] = useState(false);
-  const [busy, setBusy] = useState(null);
-  const [certs, setCerts] = useState([]);
-  const [securing, setSecuring] = useState(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [certs, setCerts] = useState<Cert[]>([]);
+  const [securing, setSecuring] = useState<Site | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -195,12 +214,12 @@ export default function Sites({ session, openApp, elevated }) {
     load();
   }, [load]);
 
-  const { job, running, start, dismiss } = useJob((ok) => {
+  const { job, running, start, dismiss } = useJob((ok: boolean) => {
     toast(ok ? "Done" : "That did not finish. See the details below.", ok ? "info" : "error");
     load();
   });
 
-  const toggle = async (s) => {
+  const toggle = async (s: Site) => {
     setBusy(s.id);
     try {
       toast(await api.siteToggle(id, s.server, s.name, !s.enabled));
@@ -211,9 +230,9 @@ export default function Sites({ session, openApp, elevated }) {
     load();
   };
 
-  const create = (site) => {
+  const create = (site: NewSiteReq) => {
     setAdding(false);
-    start(`Creating ${site.name}`, (jid) => api.siteCreate(id, jid, site));
+    start(`Creating ${site.name}`, (jid: string) => api.siteCreate(id, jid, site));
   };
 
   const sites = useMemo(() => {
@@ -308,7 +327,7 @@ export default function Sites({ session, openApp, elevated }) {
                 const st = c ? certState(c) : null;
                 return (
                   <span className={`pill ${!s.ssl ? "" : st === "expired" ? "bad" : st === "expiring" ? "warn" : "ok"}`} title={c ? `${c.issuer}, ${daysText(c)}` : ""}>
-                    <UiIcon name="lock" size={10} stroke={2.2} /> {!s.ssl ? "HTTP" : st === "expired" ? "HTTPS expired" : st === "expiring" ? `HTTPS · ${c.daysLeft}d left` : "HTTPS"}
+                    <UiIcon name="lock" size={10} stroke={2.2} /> {!s.ssl ? "HTTP" : st === "expired" ? "HTTPS expired" : st === "expiring" ? `HTTPS · ${c?.daysLeft}d left` : "HTTPS"}
                   </span>
                 );
               })()}
@@ -322,7 +341,7 @@ export default function Sites({ session, openApp, elevated }) {
 
             <div className="site-actions">
               {s.root && (
-                <button className="btn sm" onClick={() => openApp("files", { startPath: s.root })}>
+                <button className="btn sm" onClick={() => openApp("files", { startPath: s.root ?? undefined })}>
                   <UiIcon name="folder" size={13} /> Files
                 </button>
               )}
@@ -353,7 +372,7 @@ export default function Sites({ session, openApp, elevated }) {
           onStart={(req) => {
             const name = securing.name;
             setSecuring(null);
-            start(`Adding HTTPS to ${name}`, (jid) => api.siteHttps(id, jid, req));
+            start(`Adding HTTPS to ${name}`, (jid: string) => api.siteHttps(id, jid, req));
           }}
         />
       )}

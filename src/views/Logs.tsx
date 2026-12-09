@@ -1,27 +1,30 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import { api, errText } from "../api.ts";
 import { useToast } from "../components/Toast.tsx";
+import type { AppViewProps } from "../os/registry.tsx";
+import type { LogSince } from "../types/security.ts";
 
-const FILES = [
+const FILES: [string, string][] = [
   ["*", "All logs"], ["", "System journal"], ["/var/log/syslog", "syslog"], ["/var/log/messages", "messages"], ["/var/log/auth.log", "auth.log"], ["/var/log/secure", "secure"],
   ["/var/log/kern.log", "kern.log"], ["/var/log/nginx/error.log", "nginx error"], ["/var/log/nginx/access.log", "nginx access"], ["/var/log/apache2/error.log", "apache error"],
   ["/var/log/httpd/error_log", "httpd error"], ["/var/log/mysql/error.log", "mysql error"], ["/var/log/fail2ban.log", "fail2ban"], ["/var/log/ufw.log", "ufw"], ["/var/log/cron", "cron"],
 ];
-const SINCE = [["15m", "Last 15 minutes"], ["1h", "Last hour"], ["6h", "Last 6 hours"], ["24h", "Last 24 hours"], ["7d", "Last 7 days"], ["boot", "Since boot"], ["", "Any time"]];
+const SINCE: [LogSince, string][] = [["15m", "Last 15 minutes"], ["1h", "Last hour"], ["6h", "Last 6 hours"], ["24h", "Last 24 hours"], ["7d", "Last 7 days"], ["boot", "Since boot"], ["", "Any time"]];
 
-const levelOf = (l) => (/\b(error|fail(ed|ure)?|fatal|panic|denied|critical|crit|alert|emerg)\b/i.test(l) ? "err" : /\bwarn(ing)?\b/i.test(l) ? "warn" : "");
+const levelOf = (l: string) => (/\b(error|fail(ed|ure)?|fatal|panic|denied|critical|crit|alert|emerg)\b/i.test(l) ? "err" : /\bwarn(ing)?\b/i.test(l) ? "warn" : "");
 const TS = /^(\d{4}-\d\d-\d\dT[\d:]+)\S*\s+/;
 
 const SRC = /^\[([^\]]{1,24})\] /; // "All logs" tags each line with where it came from
 const LIMITS = [200, 500, 1000, 2000, 5000, 10000];
-const isAll = (f) => f === "*";
+const isAll = (f: string) => f === "*";
 
-function Line({ text, q }) {
+function Line({ text, q }: { text: string; q: string }) {
   const sm = SRC.exec(text);
   const rest = sm ? text.slice(sm[0].length) : text;
   const m = TS.exec(rest);
   const body = m ? rest.slice(m[0].length) : rest;
-  let content = body;
+  let content: ReactNode = body;
   if (q) {
     const i = body.toLowerCase().indexOf(q.toLowerCase());
     if (i >= 0) content = (<>{body.slice(0, i)}<mark>{body.slice(i, i + q.length)}</mark>{body.slice(i + q.length)}</>);
@@ -35,22 +38,22 @@ function Line({ text, q }) {
   );
 }
 
-export default function Logs({ session, active, elevated, query }) {
+export default function Logs({ session, active, elevated, query }: AppViewProps) {
   const toast = useToast();
   const id = session.id;
   const [file, setFile] = useState(query?.file ?? "");
   const [unit, setUnit] = useState("");
   const [level, setLevel] = useState("");
-  const [since, setSince] = useState(query?.text ? "" : "1h");
+  const [since, setSince] = useState<LogSince>(query?.text ? "" : "1h");
   const [text, setText] = useState(query?.text ?? "");
   const [lines, setLines] = useState(500);
   const [live, setLive] = useState(false);
-  const [units, setUnits] = useState([]);
+  const [units, setUnits] = useState<string[]>([]);
   const [out, setOut] = useState("");
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
-  const [at, setAt] = useState(null);
-  const box = useRef(null);
+  const [at, setAt] = useState<Date | null>(null);
+  const box = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const seq = useRef(0);
 
@@ -120,7 +123,7 @@ export default function Logs({ session, active, elevated, query }) {
               <option value="4">Warnings and worse</option>
               <option value="3">Errors and worse</option>
             </select>
-            <select value={since} onChange={(e) => setSince(e.target.value)}>
+            <select value={since} onChange={(e) => setSince(e.target.value as LogSince)}>
               {SINCE.map(([v, l]) => (
                 <option key={v} value={v}>
                   {l}

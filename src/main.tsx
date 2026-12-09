@@ -16,4 +16,4 @@ import "./styles/glass.css";
 import "./styles/polish.css";
 
 initTheme();
-createRoot(document.getElementById("root")).render(<App />);
+createRoot(document.getElementById("root")!).render(<App />);

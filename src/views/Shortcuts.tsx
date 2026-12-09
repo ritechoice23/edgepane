@@ -3,19 +3,20 @@ import {
   ACTIONS, APP_SHORTCUTS, checkCombo, comboFromEvent, conflictFor, formatCombo, isCustom,
   recorder, resetAll, resetBinding, setBinding, useBindings,
 } from "../shortcuts.ts";
+import type { Action } from "../shortcuts.ts";
 
 /** Keyboard Shortcuts: every global action with its key. Click a key to record a new one. */
 export default function Shortcuts() {
   const keys = useBindings();
   const [q, setQ] = useState("");
-  const [rec, setRec] = useState(null); // action id being recorded
-  const [note, setNote] = useState(null); // { id, text }
+  const [rec, setRec] = useState<string | null>(null); // action id being recorded
+  const [note, setNote] = useState<{ id: string; text: string } | null>(null);
 
   // While recording, swallow every key so the global handler does not also fire.
   useEffect(() => {
     if (!rec) return;
     recorder.active = true;
-    const onKey = (e) => {
+    const onKey = (e: KeyboardEvent) => {
       e.preventDefault();
       e.stopPropagation();
       if (e.key === "Escape") return setRec(null);
@@ -43,7 +44,7 @@ export default function Shortcuts() {
 
   const groups = useMemo(() => {
     const term = q.trim().toLowerCase();
-    const out = [];
+    const out: [string, Action[]][] = [];
     for (const a of ACTIONS) {
       if (term && !`${a.label} ${a.group} ${formatCombo(keys[a.id])}`.toLowerCase().includes(term)) continue;
       let g = out.find((x) => x[0] === a.group);

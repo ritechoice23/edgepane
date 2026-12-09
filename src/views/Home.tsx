@@ -1,19 +1,22 @@
 import { useCallback, useEffect, useState } from "react";
+import type { ConnectedReq, ConnectingState } from "../App.tsx";
 import { api, errText } from "../api.ts";
 import { BrandIcon, UiIcon } from "../components/Icons.tsx";
 import SysButtons from "../components/SysButtons.tsx";
 import { useToast } from "../components/Toast.tsx";
 import { forgetMeta, getMeta, osBrand, saveMeta, seedMeta } from "../lib/servermeta.ts";
 import { Bell, fmtUptime } from "../os/TopBar.tsx";
+import type { NotifAction } from "../os/registry.tsx";
+import type { Connected, Profile, Session, SystemInfo } from "../types/core.ts";
 import { useAlerts } from "../notifications.ts";
 import { formatCombo, useBindings } from "../shortcuts.ts";
 import { useThemePref } from "../theme.ts";
 import edgePaneIcon from "../assets/edgepane.svg";
 import Login from "./Login.tsx";
 
-const tone = (pct, warn = 75, bad = 90) => (pct >= bad ? "bad" : pct >= warn ? "warn" : "ok");
+const tone = (pct: number, warn = 75, bad = 90) => (pct >= bad ? "bad" : pct >= warn ? "warn" : "ok");
 
-const timeAgo = (ms) => {
+const timeAgo = (ms: number) => {
   const m = Math.round((Date.now() - ms) / 60000);
   if (m < 2) return "just now";
   if (m < 60) return `${m} min ago`;
@@ -22,9 +25,10 @@ const timeAgo = (ms) => {
 };
 
 /** A server that is open right now: what it is, four numbers, and a way back in. */
-function OpenCard({ s, onEnter, onClose }) {
+function OpenCard({ s, onEnter, onClose }: { s: Session; onEnter: (id: string) => void; onClose: (id: string) => void }) {
   const alerts = useAlerts(s.id);
-  const [info, setInfo] = useState(null);
+  // false once a check failed (the server stopped answering)
+  const [info, setInfo] = useState<SystemInfo | false | null>(null);
   useEffect(() => {
     let stop = false;
     const tick = () =>
@@ -48,12 +52,13 @@ function OpenCard({ s, onEnter, onClose }) {
   const down = info === false || alerts.some((a) => a.kind === "offline");
   const state = down ? "bad" : alerts.length ? (crit ? "bad" : "warn") : "ok";
   const note = down ? "Not responding" : alerts.length ? `${alerts.length} ${alerts.length === 1 ? "alert" : "alerts"}` : "";
-  const cpus = Number(info?.cpus) || 1;
-  const load = parseFloat(info?.load) || 0;
-  const mem = Number(info?.memPct);
-  const disk = Number(info?.diskPct);
-  const os = info?.os || getMeta(s.profileId)?.os;
-  const stat = (label, value, t, title) => (
+  const sys = info || null;
+  const cpus = Number(sys?.cpus) || 1;
+  const load = parseFloat(sys?.load ?? "") || 0;
+  const mem = Number(sys?.memPct);
+  const disk = Number(sys?.diskPct);
+  const os = sys?.os || (s.profileId ? getMeta(s.profileId)?.os : undefined);
+  const stat = (label: string, value: string, t: string, title?: string) => (
     <div title={title}>
       <dt>{label}</dt>
       <dd className={t}>{value}</dd>
@@ -70,7 +75,7 @@ function OpenCard({ s, onEnter, onClose }) {
             {s.label}
           </h2>
           <p>
-            {s.user}@{info?.ip || s.host}
+            {s.user}@{sys?.ip || s.host}
             {os ? ` · ${os}` : ""}
           </p>
         </div>
@@ -83,9 +88,9 @@ function OpenCard({ s, onEnter, onClose }) {
       </header>
       <dl className="srv-facts">
         {stat("CPU", info ? load.toFixed(2) : "–", info ? tone((load / cpus) * 100) : "", info ? `Load average on ${cpus} ${cpus === 1 ? "core" : "cores"}` : "")}
-        {stat("Memory", info ? `${mem}%` : "–", info ? tone(mem) : "", info?.mem)}
-        {stat("Disk", info ? `${disk}%` : "–", info ? tone(disk) : "", info?.disk)}
-        {stat("Uptime", info ? fmtUptime(info.upsecs) : "–", "", info?.kernel)}
+        {stat("Memory", info ? `${mem}%` : "–", info ? tone(mem) : "", sys?.mem)}
+        {stat("Disk", info ? `${disk}%` : "–", info ? tone(disk) : "", sys?.disk)}
+        {stat("Uptime", info ? fmtUptime(info.upsecs) : "–", "", sys?.kernel)}
       </dl>
       {(note || alerts.length > 0) && (
         <div className={`srv-alert ${state}`}>
@@ -97,28 +102,31 @@ function OpenCard({ s, onEnter, onClose }) {
   );
 }
 
-function SavedCard({ p, onConnect, onForget }) {
+function SavedCard({ p, onConnect, onForget }: { p: Profile; onConnect: (p: Profile) => void; onForget: (p: Profile) => void }) {
   const meta = getMeta(p.id);
   return (
-    <article className="srv-saved" onDoubleClick={() => onConnect(p)}>
-      <BrandIcon id={osBrand(meta?.os)} size={36} />
-      <div className="srv-saved-id">
-        <h3>{p.name}</h3>
-        <p>{meta?.os || "Not connected yet"}</p>
-        <small>
-          {p.user}@{meta?.ip || p.host}
-          {p.port !== 22 ? `:${p.port}` : ""}
-          {meta?.seen ? ` · last seen ${timeAgo(meta.seen)}` : ""}
-        </small>
-      </div>
-      <div className="srv-saved-act">
-        <button className="btn primary" onClick={() => onConnect(p)}>
+    <article className="srv-big offline" onDoubleClick={() => onConnect(p)}>
+      <header>
+        <BrandIcon id={osBrand(meta?.os)} size={36} />
+        <div className="srv-big-id">
+          <h2>
+            <i className="dot off" />
+            {p.name}
+          </h2>
+          <p>
+            {p.user}@{meta?.ip || p.host}
+            {p.port !== 22 ? `:${p.port}` : ""}
+            {meta?.os ? ` · ${meta.os}` : ""}
+          </p>
+        </div>
+        <button className="btn primary sm" onClick={() => onConnect(p)}>
           Sign in
         </button>
         <button className="icon-btn" title="Forget this server" aria-label={`Forget ${p.name}`} onClick={() => onForget(p)}>
           <UiIcon name="trash" size={14} />
         </button>
-      </div>
+      </header>
+      <div className="srv-offline-note">{meta?.seen ? `Last seen ${timeAgo(meta.seen)}` : "Not connected yet"}</div>
     </article>
   );
 }
@@ -129,11 +137,24 @@ function greeting() {
 }
 
 /** The first page: your servers. Everything about the app itself lives in Settings. */
-export default function Home({ sessions, connecting, onEnter, onCloseServer, onConnectProfile, onNewServer, onCancelConnect, onConnected, onAction, onSettings }) {
+export interface HomeProps {
+  sessions: Session[];
+  connecting: ConnectingState | null;
+  onEnter: (id: string) => void;
+  onCloseServer: (id: string) => void;
+  onConnectProfile: (p: Profile) => void;
+  onNewServer: () => void;
+  onCancelConnect: () => void;
+  onConnected: (c: Connected, req: ConnectedReq, profile: Profile) => void;
+  onAction: (a: NotifAction) => void;
+  onSettings: (section?: string) => void;
+}
+
+export default function Home({ sessions, connecting, onEnter, onCloseServer, onConnectProfile, onNewServer, onCancelConnect, onConnected, onAction, onSettings }: HomeProps) {
   const toast = useToast();
   const keys = useBindings();
   const [, setPref, resolved] = useThemePref();
-  const [profiles, setProfiles] = useState(null);
+  const [profiles, setProfiles] = useState<Profile[] | null>(null);
 
   const refresh = useCallback(
     () =>
@@ -152,7 +173,7 @@ export default function Home({ sessions, connecting, onEnter, onCloseServer, onC
     return () => window.removeEventListener("edgepane:data-changed", refresh);
   }, [refresh]);
 
-  const forget = async (p) => {
+  const forget = async (p: Profile) => {
     try {
       await api.profileDelete(p.id);
       forgetMeta(p.id);
@@ -226,7 +247,7 @@ export default function Home({ sessions, connecting, onEnter, onCloseServer, onC
                 {saved.length > 0 && (
                   <section className="home-sec">
                     <h2>{sessions.length ? "Other servers" : "Your servers"}</h2>
-                    <div className="srv-saved-grid">
+                    <div className="srv-big-grid">
                       {saved.map((p) => (
                         <SavedCard key={p.id} p={p} onConnect={onConnectProfile} onForget={forget} />
                       ))}

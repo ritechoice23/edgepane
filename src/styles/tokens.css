@@ -79,12 +79,12 @@
 
   --desk-fg: #ffffff;
   --desk-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
-  --w-base: #0b0e1b;
-  --w1: #4b3590;
-  --w2: #2a4f9e;
-  --w3: #7d4f6b;
-  --w4: #2c6a86;
-  --w-fade: 62%;
+  --w-base: #0c0f1a;
+  --w1: #3c3278;
+  --w2: #2a4684;
+  --w3: #5b3f5c;
+  --w4: #28566f;
+  --w-fade: 66%;
   --wall-veil: linear-gradient(transparent, rgba(0, 0, 0, 0.16));
   --sheen: linear-gradient(135deg, rgba(255, 255, 255, 0.13), rgba(255, 255, 255, 0.02) 42%, rgba(255, 255, 255, 0.05));
   --edge: rgba(255, 255, 255, 0.2);
@@ -146,11 +146,11 @@
 
   --desk-fg: #1b2030;
   --desk-shadow: 0 1px 0 rgba(255, 255, 255, 0.5);
-  --w-base: #d5dcf0;
-  --w1: #e3b3d1;
-  --w2: #9dbdf0;
-  --w3: #f1d3b3;
-  --w4: #bfb3ec;
+  --w-base: #d9dff0;
+  --w1: #e4bfd6;
+  --w2: #adc4ec;
+  --w3: #eed7bc;
+  --w4: #c4bbe8;
   --w-fade: 76%;
   --wall-veil: linear-gradient(transparent, rgba(255, 255, 255, 0.04));
   --sheen: linear-gradient(135deg, rgba(255, 255, 255, 0.7), rgba(255, 255, 255, 0.12) 45%, rgba(255, 255, 255, 0.3));

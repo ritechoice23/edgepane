@@ -1,15 +1,31 @@
 import { useEffect, useState } from "react";
+import type { DbColumnInfo, DbCsvHead, DbEngine } from "../../types/db.ts";
 import Modal from "../../components/Modal.tsx";
 import { api, open } from "../../api.ts";
 import { TYPES } from "../../lib/dbutil.ts";
 import { SqlPreview, errMsg } from "./ui.tsx";
+import type { DbCtx } from "./ui.tsx";
 import { useToast } from "../../components/Toast.tsx";
 import { UiIcon } from "../../components/Icons.tsx";
 
-export const blankColumn = (engine) => ({ name: "", type: engine === "postgres" ? "text" : "varchar(255)", nullable: true, auto: false, pk: false, comment: "", default: { kind: "none", value: "" } });
+export type ColumnDefaultKind = "none" | "null" | "value" | "expr";
+export type ColumnDefault = { kind: ColumnDefaultKind; value: string };
+
+/** A column as edited in the forms (and sent to `db_build`). */
+export type ColumnForm = {
+  name: string;
+  type: string;
+  nullable: boolean;
+  auto: boolean;
+  pk: boolean;
+  comment: string;
+  default: ColumnDefault;
+};
+
+export const blankColumn = (engine: DbEngine): ColumnForm => ({ name: "", type: engine === "postgres" ? "text" : "varchar(255)", nullable: true, auto: false, pk: false, comment: "", default: { kind: "none", value: "" } });
 
 /** Turn a column from the structure view into the form shape (and back, in `toBackendColumn`). */
-export function fromDescribed(c) {
+export function fromDescribed(c: DbColumnInfo): ColumnForm {
   const def = c.default;
   const isExpr = def != null && /^(current_timestamp|now\(\)|nextval|uuid|gen_random|\(|curdate)/i.test(String(def));
   return {
@@ -23,10 +39,15 @@ export function fromDescribed(c) {
   };
 }
 
-function DefaultField({ value, onChange }) {
+interface DefaultFieldProps {
+  value: ColumnDefault;
+  onChange: (v: ColumnDefault) => void;
+}
+
+function DefaultField({ value, onChange }: DefaultFieldProps) {
   return (
     <div className="db-default">
-      <select value={value.kind} onChange={(e) => onChange({ ...value, kind: e.target.value })}>
+      <select value={value.kind} onChange={(e) => onChange({ ...value, kind: e.target.value as ColumnDefaultKind })}>
         <option value="none">No default</option>
         <option value="null">NULL</option>
         <option value="value">Value</option>
@@ -37,8 +58,16 @@ function DefaultField({ value, onChange }) {
   );
 }
 
-function ColumnFields({ engine, c, onChange, showPk = true, showName = true }) {
-  const set = (k, v) => onChange({ ...c, [k]: v });
+interface ColumnFieldsProps {
+  engine: DbEngine;
+  c: ColumnForm;
+  onChange: (c: ColumnForm) => void;
+  showPk?: boolean;
+  showName?: boolean;
+}
+
+function ColumnFields({ engine, c, onChange, showPk = true, showName = true }: ColumnFieldsProps) {
+  const set = <K extends keyof ColumnForm>(k: K, v: ColumnForm[K]) => onChange({ ...c, [k]: v });
   return (
     <div className="form-grid">
       {showName && (
@@ -84,25 +113,36 @@ function ColumnFields({ engine, c, onChange, showPk = true, showName = true }) {
 }
 
 /** Add or change one column; shows the generated statements before running them. */
-export function ColumnDialog({ ctx, db, schema, table, column, onClose, onDone }) {
-  const [c, setC] = useState(column ? fromDescribed(column) : blankColumn(ctx.engine));
-  const [stmts, setStmts] = useState(null);
+export interface ColumnDialogProps {
+  ctx: DbCtx;
+  db: string;
+  schema: string;
+  table: string;
+  /** the column being changed; omit to add a new one */
+  column?: DbColumnInfo | null;
+  onClose: () => void;
+  onDone: () => void;
+}
+
+export function ColumnDialog({ ctx, db, schema, table, column, onClose, onDone }: ColumnDialogProps) {
+  const [c, setC] = useState<ColumnForm>(column ? fromDescribed(column) : blankColumn(ctx.engine));
+  const [stmts, setStmts] = useState<string[] | null>(null);
   const [err, setErr] = useState("");
   const editing = !!column;
   const next = async () => {
     try {
       const out = await api.dbBuild(ctx.engine, editing ? "modify_column" : "add_column", { db, schema, table, column: c });
       // A renamed column needs its own statement first.
-      if (editing && column.name !== c.name) out.unshift(...(await api.dbBuild(ctx.engine, "rename_column", { db, schema, table, column: column.name, to: c.name })));
+      if (column && column.name !== c.name) out.unshift(...(await api.dbBuild(ctx.engine, "rename_column", { db, schema, table, column: column.name, to: c.name })));
       setStmts(out);
     } catch (e) {
       setErr(errMsg(e));
     }
   };
-  if (stmts) return <SqlPreview ctx={ctx} title={editing ? `Change column ${column.name}` : "Add column"} statements={stmts} db={db} schema={schema} onDone={onDone} onClose={onClose} />;
+  if (stmts) return <SqlPreview ctx={ctx} title={column ? `Change column ${column.name}` : "Add column"} statements={stmts} db={db} schema={schema} onDone={onDone} onClose={onClose} />;
   return (
     <Modal
-      title={editing ? `Change column · ${column.name}` : `Add column · ${table}`}
+      title={column ? `Change column · ${column.name}` : `Add column · ${table}`}
       form
       onClose={onClose}
       footer={
@@ -123,12 +163,20 @@ export function ColumnDialog({ ctx, db, schema, table, column, onClose, onDone }
   );
 }
 
-export function CreateTable({ ctx, db, schema, onClose, onDone }) {
+export interface CreateTableProps {
+  ctx: DbCtx;
+  db: string;
+  schema: string;
+  onClose: () => void;
+  onDone: () => void;
+}
+
+export function CreateTable({ ctx, db, schema, onClose, onDone }: CreateTableProps) {
   const [name, setName] = useState("");
-  const [cols, setCols] = useState(() => [{ ...blankColumn(ctx.engine), name: "id", type: ctx.engine === "postgres" ? "bigint" : "bigint unsigned", nullable: false, auto: true, pk: true }, blankColumn(ctx.engine)]);
-  const [stmts, setStmts] = useState(null);
+  const [cols, setCols] = useState<ColumnForm[]>(() => [{ ...blankColumn(ctx.engine), name: "id", type: ctx.engine === "postgres" ? "bigint" : "bigint unsigned", nullable: false, auto: true, pk: true }, blankColumn(ctx.engine)]);
+  const [stmts, setStmts] = useState<string[] | null>(null);
   const [err, setErr] = useState("");
-  const set = (i, c) => setCols((l) => l.map((x, k) => (k === i ? c : x)));
+  const set = (i: number, c: ColumnForm) => setCols((l) => l.map((x, k) => (k === i ? c : x)));
   const used = cols.filter((c) => c.name.trim());
   const next = async () => {
     try {
@@ -196,12 +244,18 @@ export function CreateTable({ ctx, db, schema, onClose, onDone }) {
   );
 }
 
-export function CreateDatabase({ ctx, onClose, onDone }) {
+export interface CreateDatabaseProps {
+  ctx: DbCtx;
+  onClose: () => void;
+  onDone: () => void;
+}
+
+export function CreateDatabase({ ctx, onClose, onDone }: CreateDatabaseProps) {
   const pg = ctx.engine === "postgres";
   const [f, setF] = useState({ name: "", charset: pg ? "" : "utf8mb4", collation: pg ? "" : "utf8mb4_unicode_ci", owner: "", encoding: "" });
-  const [stmts, setStmts] = useState(null);
+  const [stmts, setStmts] = useState<string[] | null>(null);
   const [err, setErr] = useState("");
-  const set = (k, v) => setF((p) => ({ ...p, [k]: v }));
+  const set = (k: keyof typeof f, v: string) => setF((p) => ({ ...p, [k]: v }));
   const next = async () => {
     try {
       setStmts(await api.dbBuild(ctx.engine, "create_database", f));
@@ -260,11 +314,21 @@ export function CreateDatabase({ ctx, onClose, onDone }) {
   );
 }
 
-export function IndexDialog({ ctx, db, schema, table, columns, onClose, onDone }) {
+export interface IndexDialogProps {
+  ctx: DbCtx;
+  db: string;
+  schema: string;
+  table: string;
+  columns: Pick<DbColumnInfo, "name">[];
+  onClose: () => void;
+  onDone: () => void;
+}
+
+export function IndexDialog({ ctx, db, schema, table, columns, onClose, onDone }: IndexDialogProps) {
   const [name, setName] = useState(`idx_${table}_`);
   const [unique, setUnique] = useState(false);
-  const [picked, setPicked] = useState([]);
-  const [stmts, setStmts] = useState(null);
+  const [picked, setPicked] = useState<string[]>([]);
+  const [stmts, setStmts] = useState<string[] | null>(null);
   const [err, setErr] = useState("");
   const next = async () => {
     try {
@@ -318,7 +382,16 @@ export function IndexDialog({ ctx, db, schema, table, columns, onClose, onDone }
 }
 
 /** One question with one text answer (rename, a name for a saved query…). */
-export function Prompt({ title, label, initial = "", action = "OK", onSubmit, onClose }) {
+export interface PromptProps {
+  title: string;
+  label: string;
+  initial?: string;
+  action?: string;
+  onSubmit: (value: string) => void;
+  onClose: () => void;
+}
+
+export function Prompt({ title, label, initial = "", action = "OK", onSubmit, onClose }: PromptProps) {
   const [v, setV] = useState(initial);
   return (
     <Modal
@@ -362,14 +435,24 @@ export function Prompt({ title, label, initial = "", action = "OK", onSubmit, on
   );
 }
 
-export function ImportDialog({ ctx, db, schema, table, columns, onClose, onDone }) {
+export interface ImportDialogProps {
+  ctx: DbCtx;
+  db: string;
+  schema: string;
+  table: string;
+  columns: Pick<DbColumnInfo, "name">[];
+  onClose: () => void;
+  onDone: () => void;
+}
+
+export function ImportDialog({ ctx, db, schema, table, columns, onClose, onDone }: ImportDialogProps) {
   const toast = useToast();
   const [file, setFile] = useState("");
   const [delim, setDelim] = useState(",");
   const [header, setHeader] = useState(true);
   const [emptyNull, setEmptyNull] = useState(true);
-  const [head, setHead] = useState(null);
-  const [map, setMap] = useState([]);
+  const [head, setHead] = useState<DbCsvHead | null>(null);
+  const [map, setMap] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
 

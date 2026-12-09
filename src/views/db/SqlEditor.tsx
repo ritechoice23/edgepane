@@ -6,23 +6,57 @@ import { defaultHighlightStyle, syntaxHighlighting } from "@codemirror/language"
 import { Compartment, EditorState } from "@codemirror/state";
 import { oneDark } from "@codemirror/theme-one-dark";
 import { EditorView, keymap, lineNumbers, highlightActiveLine, placeholder } from "@codemirror/view";
+import type { DbExportFormat, DbQOut, DbQSet, DbSavedQuery } from "../../types/db.ts";
 import { api, save as saveFile } from "../../api.ts";
 import { UiIcon } from "../../components/Icons.tsx";
 import { useToast } from "../../components/Toast.tsx";
 import { EXPORTERS, fmtNum, parseErr, writeRows } from "../../lib/dbutil.ts";
 import { Prompt } from "./Forms.tsx";
 import { Confirm, DataGrid, MenuButton } from "./ui.tsx";
+import type { DbCtx } from "./ui.tsx";
 
-const load = (k) => {
+/** One editor tab, as kept by the Database shell. */
+export interface SqlTab {
+  /** editor tab id, used by Cancel */
+  id: string;
+  title: string;
+  db: string;
+  schema?: string;
+  sql?: string;
+  /** id of the saved query this tab belongs to */
+  qid?: string | null;
+}
+
+export interface SqlEditorProps {
+  ctx: DbCtx;
+  tab: SqlTab;
+  onTab: (patch: Partial<SqlTab>) => void;
+  dbs: { name: string }[];
+  schemas?: string[];
+  /** table name -> columns, for completion */
+  completion?: Record<string, string[]>;
+  onSchemaChanged?: () => void;
+  onAllowChanges: () => void;
+  onSaved?: (q: DbSavedQuery) => void;
+}
+
+type ResultState = { out: DbQOut; error?: undefined; readonly?: undefined } | { error: string; readonly: boolean; out?: undefined };
+
+const load = (k: string): string[] => {
   try {
-    return JSON.parse(localStorage.getItem(k) || "[]");
+    return JSON.parse(localStorage.getItem(k) || "[]") as string[];
   } catch {
     return [];
   }
 };
-const store = (k, v) => localStorage.setItem(k, JSON.stringify(v));
+const store = (k: string, v: string[]) => localStorage.setItem(k, JSON.stringify(v));
 
-function Result({ set, exporting }) {
+interface ResultProps {
+  set: DbQSet;
+  exporting?: boolean;
+}
+
+function Result({ set, exporting }: ResultProps) {
   if (!set.columns.length)
     return (
       <div className="db-affected">
@@ -37,33 +71,38 @@ function Result({ set, exporting }) {
   );
 }
 
-export default function SqlEditor({ ctx, tab, onTab, dbs, schemas, completion, onSchemaChanged, onAllowChanges, onSaved }) {
+export default function SqlEditor({ ctx, tab, onTab, dbs, schemas, completion, onSchemaChanged, onAllowChanges, onSaved }: SqlEditorProps) {
   const toast = useToast();
   const { id, engine } = ctx;
-  const host = useRef(null);
-  const view = useRef(null);
+  const host = useRef<HTMLDivElement>(null);
+  const view = useRef<EditorView | null>(null);
   const langC = useRef(new Compartment());
-  const [result, setResult] = useState(null); // { out } | { error, readonly }
+  const [result, setResult] = useState<ResultState | null>(null);
   const [active, setActive] = useState(0);
   const [running, setRunning] = useState(false);
   const [limit, setLimit] = useState(1000);
-  const [confirm, setConfirm] = useState(null);
-  const [naming, setNaming] = useState(null); // { copy } while the name prompt is open
+  const [confirm, setConfirm] = useState<{ why: string; sql: string } | null>(null);
+  const [naming, setNaming] = useState<{ copy: boolean } | null>(null); // while the name prompt is open
   const hkey = `edgepane.db.history.${ctx.key}`;
   const [hist, setHist] = useState(() => load(hkey));
 
   const tabRef = useRef(tab);
   tabRef.current = tab;
-  const runRef = useRef(() => {});
-  const saveRef = useRef(() => {});
-  const timer = useRef(null);
+  const runRef = useRef<() => void>(() => {});
+  const saveRef = useRef<() => void>(() => {});
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const getView = (): EditorView => {
+    const v = view.current;
+    if (!v) throw new Error("The editor is not ready");
+    return v;
+  };
 
   // The editor is created once per tab; its text goes back to the shell (debounced) so switching tabs keeps it.
   useEffect(() => {
     const dark = document.documentElement.dataset.theme !== "light";
-    const flush = () => onTab({ sql: view.current.state.doc.toString() });
+    const flush = () => onTab({ sql: v.state.doc.toString() });
     const v = new EditorView({
-      parent: host.current,
+      parent: host.current ?? undefined,
       state: EditorState.create({
         doc: tab.sql || "",
         extensions: [
@@ -103,21 +142,21 @@ export default function SqlEditor({ ctx, tab, onTab, dbs, schemas, completion, o
     view.current?.dispatch({ effects: langC.current.reconfigure(sql({ dialect: engine === "postgres" ? PostgreSQL : MySQL, upperCaseKeywords: true, schema: completion || {} })) });
   }, [completion, engine]);
 
-  const setDoc = (text) => {
-    const v = view.current;
+  const setDoc = (text: string) => {
+    const v = getView();
     v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: text } });
     v.focus();
   };
 
-  const remember = (text) => {
+  const remember = (text: string) => {
     const next = [text, ...hist.filter((h) => h !== text)].slice(0, 40);
     setHist(next);
     store(hkey, next);
   };
 
   const run = useCallback(
-    async (confirmed = false, forced = null) => {
-      const v = view.current;
+    async (confirmed = false, forced: string | null = null) => {
+      const v = getView();
       const sel = v.state.selection.main;
       const text = (forced ?? (sel.empty ? v.state.doc.toString() : v.state.sliceDoc(sel.from, sel.to))).trim();
       if (!text) return;
@@ -143,7 +182,7 @@ export default function SqlEditor({ ctx, tab, onTab, dbs, schemas, completion, o
   runRef.current = () => run(false);
 
   // Save keeps the query on this computer, under this server. A query that already has a name is updated in place.
-  const persist = async (name, copy) => {
+  const persist = async (name: string, copy: boolean) => {
     const t = tabRef.current;
     try {
       const q = await api.dbQuerySave(id, engine, {
@@ -152,7 +191,7 @@ export default function SqlEditor({ ctx, tab, onTab, dbs, schemas, completion, o
         db: t.db || "",
         schema: t.schema || "",
         folder: "",
-        sql: view.current.state.doc.toString(),
+        sql: getView().state.doc.toString(),
         created: 0,
         updated: 0,
       });
@@ -163,7 +202,7 @@ export default function SqlEditor({ ctx, tab, onTab, dbs, schemas, completion, o
     }
   };
   const save = () => {
-    if (!view.current.state.doc.toString().trim()) return toast("Write a query first", "error");
+    if (!getView().state.doc.toString().trim()) return toast("Write a query first", "error");
     if (tabRef.current.qid) persist(tabRef.current.title, false);
     else setNaming({ copy: false });
   };
@@ -180,7 +219,7 @@ export default function SqlEditor({ ctx, tab, onTab, dbs, schemas, completion, o
   const sets = result?.out?.sets || [];
   const cur = sets[active];
 
-  const exportSet = async (format) => {
+  const exportSet = async (format: DbExportFormat) => {
     const set = sets.find((s, i) => i === active && s.columns.length);
     if (!set) return;
     const x = EXPORTERS[format];
@@ -244,7 +283,7 @@ export default function SqlEditor({ ctx, tab, onTab, dbs, schemas, completion, o
         <MenuButton
           label="Export"
           title="Save the shown result to a file"
-          items={Object.entries(EXPORTERS).map(([k, x]) => ({ label: `${x.label}…`, run: () => exportSet(k), disabled: !cur?.columns.length }))}
+          items={Object.entries(EXPORTERS).map(([k, x]) => ({ label: `${x.label}…`, run: () => exportSet(k as DbExportFormat), disabled: !cur?.columns.length }))}
         />
         <button className="btn sm" onClick={save} title="Save this query on this computer (Ctrl/\u2318 + S)">
           Save

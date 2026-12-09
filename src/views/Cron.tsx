@@ -4,8 +4,44 @@ import { useToast } from "../components/Toast.tsx";
 import Modal from "../components/Modal.tsx";
 import { UiIcon, BrandIcon } from "../components/Icons.tsx";
 import { DOW, buildSched, describe, parseCron, serializeCron, validSched } from "./cron.ts";
+import type { AppViewProps } from "../os/registry.tsx";
+import type { CronInfo, CronScope } from "../types/manage.ts";
 
-const WHEN = [
+type When = "minute" | "5min" | "15min" | "hour" | "day" | "week" | "month" | "reboot" | "custom";
+type CronTab = "jobs" | "timers" | "history";
+
+/** A scheduled command in a crontab (shape produced by parseCron). */
+interface CronJob {
+  type: "job";
+  sched: string;
+  cmd: string;
+  off: boolean;
+  note: string;
+}
+/** Any other crontab line (comment, env var, blank), kept verbatim. */
+interface CronRaw {
+  type: "raw";
+  text: string;
+}
+type CronItem = CronJob | CronRaw;
+
+interface JobValues {
+  note: string;
+  cmd: string;
+  sched: string;
+}
+
+interface JobFormState {
+  note: string;
+  cmd: string;
+  kind: When;
+  custom: string;
+  time: string;
+  dow: number;
+  dom: number;
+}
+
+const WHEN: ReadonlyArray<readonly [When, string]> = [
   ["minute", "Every minute"],
   ["5min", "Every 5 minutes"],
   ["15min", "Every 15 minutes"],
@@ -17,13 +53,19 @@ const WHEN = [
   ["custom", "Custom schedule…"],
 ];
 
-function JobForm({ initial, onClose, onSave }) {
-  const [f, setF] = useState(
+export interface JobFormProps {
+  initial: CronJob | null;
+  onClose: () => void;
+  onSave: (v: JobValues) => void;
+}
+
+function JobForm({ initial, onClose, onSave }: JobFormProps) {
+  const [f, setF] = useState<JobFormState>(
     initial
       ? { note: initial.note, cmd: initial.cmd, kind: "custom", custom: initial.sched, time: "02:00", dow: 1, dom: 1 }
       : { note: "", cmd: "", kind: "day", custom: "", time: "02:00", dow: 1, dom: 1 }
   );
-  const set = (k, v) => setF((p) => ({ ...p, [k]: v }));
+  const set = <K extends keyof JobFormState>(k: K, v: JobFormState[K]) => setF((p) => ({ ...p, [k]: v }));
   const sched = buildSched(f);
   const ok = f.cmd.trim() && validSched(sched);
   const needsTime = ["day", "week", "month"].includes(f.kind);
@@ -56,7 +98,10 @@ function JobForm({ initial, onClose, onSave }) {
         </label>
         <label className="field">
           <span>Runs</span>
-          <select value={f.kind} onChange={(e) => set("kind", e.target.value)}>
+          <select value={f.kind} onChange={(e) => {
+              const w = WHEN.find(([k]) => k === e.target.value);
+              if (w) set("kind", w[0]);
+            }}>
             {WHEN.map(([k, l]) => (
               <option key={k} value={k}>
                 {l}
@@ -111,18 +156,22 @@ function JobForm({ initial, onClose, onSave }) {
   );
 }
 
-export default function Cron({ session }) {
+export interface CronProps extends Pick<AppViewProps, "session"> {}
+
+const TABS: ReadonlyArray<readonly [CronTab, string]> = [["jobs", "Tasks"], ["timers", "System timers"], ["history", "History"]];
+
+export default function Cron({ session }: CronProps) {
   const toast = useToast();
   const id = session.id;
-  const [scope, setScope] = useState("user");
-  const [tab, setTab] = useState("jobs");
-  const [items, setItems] = useState(null);
-  const [info, setInfo] = useState(null);
+  const [scope, setScope] = useState<CronScope>("user");
+  const [tab, setTab] = useState<CronTab>("jobs");
+  const [items, setItems] = useState<CronItem[] | null>(null);
+  const [info, setInfo] = useState<CronInfo | null>(null);
   const [logs, setLogs] = useState("");
   const [error, setError] = useState("");
-  const [form, setForm] = useState(null); // {index|null}
-  const [raw, setRaw] = useState(null);
-  const [del, setDel] = useState(null);
+  const [form, setForm] = useState<{ index: number | null } | null>(null);
+  const [raw, setRaw] = useState<string | null>(null);
+  const [del, setDel] = useState<number | null>(null);
 
   const loadJobs = useCallback(async () => {
     try {
@@ -147,7 +196,7 @@ export default function Cron({ session }) {
     if (tab === "history") api.cronLogs(id).then(setLogs).catch((e) => setLogs(errText(e)));
   }, [tab, id]);
 
-  const commit = async (next, okMsg) => {
+  const commit = async (next: CronItem[], okMsg?: string) => {
     try {
       await api.cronWrite(id, scope, serializeCron(next));
       setItems(next);
@@ -158,26 +207,33 @@ export default function Cron({ session }) {
     }
   };
 
-  const jobs = (items || []).map((it, i) => ({ it, i })).filter((x) => x.it.type === "job");
+  const jobAt = (index: number | null): CronJob | null => {
+    const it = index === null ? undefined : items?.[index];
+    return it?.type === "job" ? it : null;
+  };
+  const jobs = (items || []).flatMap((it, i) => (it.type === "job" ? [{ it, i }] : []));
 
-  const save = (v) => {
+  const save = (v: JobValues) => {
+    if (!items || !form) return;
     const next = [...items];
     if (form.index === null) {
       next.push({ type: "job", sched: v.sched, cmd: v.cmd, note: v.note, off: false });
     } else {
-      next[form.index] = { ...next[form.index], ...v };
+      const cur = next[form.index];
+      if (cur.type === "job") next[form.index] = { ...cur, ...v };
     }
     setForm(null);
     commit(next, "Scheduled task saved");
   };
 
-  const toggle = (i) => {
-    const next = items.map((x, k) => (k === i ? { ...x, off: !x.off } : x));
+  const toggle = (i: number) => {
+    if (!items) return;
+    const next = items.map((x, k) => (k === i && x.type === "job" ? { ...x, off: !x.off } : x));
     commit(next);
   };
 
   const svc = info?.service;
-  const svcOk = info?.serviceState === "active";
+  const svcOk = info?.service_state === "active";
 
   return (
     <div className="page cron">
@@ -188,8 +244,8 @@ export default function Cron({ session }) {
             {svc ? (
               <>
                 <i className={`dot ${svcOk ? "ok" : "bad"}`} style={{ display: "inline-block", marginRight: 6, boxShadow: "none" }} />
-                {svc} is {info.serviceState}
-                {info.serviceEnabled === "enabled" ? " and starts on boot" : ""}
+                {svc} is {info?.service_state}
+                {info?.service_enabled === "enabled" ? " and starts on boot" : ""}
               </>
             ) : info ? (
               "Cron is not installed. Install it from Packages."
@@ -201,7 +257,7 @@ export default function Cron({ session }) {
         <div className="head-actions">
           {tab === "jobs" && (
             <>
-              <button className="btn" disabled={items === null} onClick={() => setRaw(serializeCron(items))}>
+              <button className="btn" disabled={items === null} onClick={() => items && setRaw(serializeCron(items))}>
                 <UiIcon name="doc" size={13} /> Edit as text
               </button>
               <button className="btn primary" disabled={items === null} onClick={() => setForm({ index: null })}>
@@ -214,7 +270,7 @@ export default function Cron({ session }) {
 
       <div className="cron-bar">
         <div className="seg">
-          {[["jobs", "Tasks"], ["timers", "System timers"], ["history", "History"]].map(([k, l]) => (
+          {TABS.map(([k, l]) => (
             <button key={k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>
               {l}
             </button>
@@ -303,7 +359,7 @@ export default function Cron({ session }) {
               ))}
               {info && info.timers.length === 0 && (
                 <tr>
-                  <td colSpan="4" className="muted">
+                  <td colSpan={4} className="muted">
                     No timers found.
                   </td>
                 </tr>
@@ -311,7 +367,7 @@ export default function Cron({ session }) {
             </tbody>
           </table>
           </div>
-          {info?.system?.length > 0 && (
+          {info && info.system.length > 0 && (
             <>
               <h4 className="cron-h">Built-in cron folders</h4>
               <div className="cron-sys">
@@ -338,7 +394,7 @@ export default function Cron({ session }) {
         </>
       )}
 
-      {form && <JobForm initial={form.index === null ? null : items[form.index]} onClose={() => setForm(null)} onSave={save} />}
+      {form && <JobForm initial={jobAt(form.index)} onClose={() => setForm(null)} onSave={save} />}
 
       {raw !== null && (
         <Modal
@@ -363,7 +419,7 @@ export default function Cron({ session }) {
             </>
           }
         >
-          <textarea className="mono raw-area" spellCheck="false" value={raw} onChange={(e) => setRaw(e.target.value)} />
+          <textarea className="mono raw-area" spellCheck={false} value={raw} onChange={(e) => setRaw(e.target.value)} />
           <p className="muted small" style={{ margin: "8px 0 0" }}>
             The server checks the syntax when saving. The previous version is kept in ~/.edgepane-crontab.bak.
           </p>
@@ -383,7 +439,7 @@ export default function Cron({ session }) {
               <button
                 className="btn danger-fill"
                 onClick={() => {
-                  const next = items.filter((_, k) => k !== del);
+                  const next = (items || []).filter((_, k) => k !== del);
                   setDel(null);
                   commit(next, "Task deleted");
                 }}
@@ -394,9 +450,9 @@ export default function Cron({ session }) {
           }
         >
           <p>
-            <b>{describe(items[del].sched)}</b>
+            <b>{describe(jobAt(del)?.sched ?? "")}</b>
             <br />
-            <code>{items[del].cmd}</code>
+            <code>{jobAt(del)?.cmd}</code>
           </p>
         </Modal>
       )}

@@ -5,9 +5,11 @@ import { EXPORTERS, cellOf, fmtNum, keyOf, pkCols, writeRows } from "../../lib/d
 import { ImportDialog } from "./Forms.tsx";
 import Structure from "./Structure.tsx";
 import { Confirm, DataGrid, MenuButton, errMsg } from "./ui.tsx";
+import type { DbCtx, GridColumn, GridSort, MenuEntry } from "./ui.tsx";
 import { UiIcon } from "../../components/Icons.tsx";
+import type { DbCol, DbDescribe, DbExportFormat, DbFilter, DbFilterOp, DbRowsReq, DbTableKind, DbValue } from "../../types/db.ts";
 
-const OPS = [
+const OPS: [DbFilterOp, string][] = [
   ["contains", "contains"],
   ["=", "equals"],
   ["!=", "is not"],
@@ -23,29 +25,39 @@ const OPS = [
 const SIZES = [100, 500, 1000, 5000];
 
 /** One table or view: its rows (browse, filter, sort, edit, import, export) and its structure. */
-export default function TableView({ ctx, db, schema, table, kind, startTab = "data", onChanged }) {
+export interface TableViewProps {
+  ctx: DbCtx;
+  db: string;
+  schema: string;
+  table: string;
+  kind: DbTableKind;
+  startTab?: "data" | "structure";
+  onChanged?: () => void;
+}
+
+export default function TableView({ ctx, db, schema, table, kind, startTab = "data", onChanged }: TableViewProps) {
   const toast = useToast();
   const { id, engine } = ctx;
-  const [tab, setTab] = useState(startTab);
-  const [desc, setDesc] = useState(null);
+  const [tab, setTab] = useState<"data" | "structure">(startTab);
+  const [desc, setDesc] = useState<DbDescribe | null>(null);
   const [descErr, setDescErr] = useState("");
-  const [data, setData] = useState({ columns: [], rows: [] });
-  const [total, setTotal] = useState(null);
+  const [data, setData] = useState<{ columns: DbCol[]; rows: DbValue[][] }>({ columns: [], rows: [] });
+  const [total, setTotal] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [filters, setFilters] = useState([]);
-  const [applied, setApplied] = useState([]);
+  const [filters, setFilters] = useState<DbFilter[]>([]);
+  const [applied, setApplied] = useState<DbFilter[]>([]);
   const [showFilters, setShowFilters] = useState(false);
-  const [sort, setSort] = useState(null);
+  const [sort, setSort] = useState<GridSort | null>(null);
   const [page, setPage] = useState(0);
   const [size, setSize] = useState(500);
-  const [sel, setSel] = useState(() => new Set());
-  const [cellSel, setCellSel] = useState(null);
-  const [edit, setEdit] = useState(null); // { i, j, value }
-  const [pending, setPending] = useState({}); // { rowIndex: { col: value|null } }
-  const [inserts, setInserts] = useState([]); // [{ col: value|null }]
-  const [deletes, setDeletes] = useState(() => new Set());
-  const [dlg, setDlg] = useState(null);
+  const [sel, setSel] = useState<Set<number>>(() => new Set());
+  const [cellSel, setCellSel] = useState<{ i: number; j: number } | null>(null);
+  const [edit, setEdit] = useState<{ i: number; j: number; value: DbValue } | null>(null);
+  const [pending, setPending] = useState<Record<number, Record<string, DbValue>>>({}); // { rowIndex: { col: value|null } }
+  const [inserts, setInserts] = useState<Record<string, string>[]>([]); // [{ col: value }]
+  const [deletes, setDeletes] = useState<Set<number>>(() => new Set());
+  const [dlg, setDlg] = useState<{ kind: "delete" | "import" } | null>(null);
   const [applying, setApplying] = useState(false);
   const seq = useRef(0);
 
@@ -67,7 +79,7 @@ export default function TableView({ ctx, db, schema, table, kind, startTab = "da
     const n = ++seq.current;
     setLoading(true);
     setError("");
-    const req = { db, schema, table, filters: applied, sortCol: sort?.col || null, sortDesc: !!sort?.desc, offset: page * size, limit: size };
+    const req: DbRowsReq = { db, schema, table, filters: applied, sortCol: sort?.col || null, sortDesc: !!sort?.desc, offset: page * size, limit: size };
     try {
       const out = await api.dbRows(id, engine, req);
       if (n !== seq.current) return;
@@ -97,12 +109,12 @@ export default function TableView({ ctx, db, schema, table, kind, startTab = "da
   }, [load]);
 
   // Headers come from the structure when the table is empty (a query with no rows has no columns).
-  const columns = useMemo(() => {
+  const columns = useMemo((): GridColumn[] => {
     if (data.columns.length) return data.columns.map((c) => ({ ...c, key: desc?.columns.find((d) => d.name === c.name)?.key }));
     return (desc?.columns || []).map((c) => ({ name: c.name, ty: c.type, key: c.key, binary: /blob|binary|bytea/i.test(c.type) }));
   }, [data.columns, desc]);
 
-  const shownValue = (i, j) => {
+  const shownValue = (i: number, j: number): DbValue => {
     const ch = pending[i];
     const name = columns[j].name;
     return ch && name in ch ? ch[name] : data.rows[i][j];
@@ -112,7 +124,7 @@ export default function TableView({ ctx, db, schema, table, kind, startTab = "da
   const from = data.rows.length ? page * size + 1 : 0;
   const to = page * size + data.rows.length;
 
-  const doSort = (col) => {
+  const doSort = (col: string) => {
     setPage(0);
     setSort((s) => (s?.col !== col ? { col, desc: false } : !s.desc ? { col, desc: true } : null));
   };
@@ -124,7 +136,7 @@ export default function TableView({ ctx, db, schema, table, kind, startTab = "da
     setCell(i, j, value);
   };
 
-  const setCell = (i, j, value) => {
+  const setCell = (i: number, j: number, value: DbValue) => {
     const name = columns[j].name;
     const orig = data.rows[i][j];
     setPending((p) => {
@@ -138,7 +150,7 @@ export default function TableView({ ctx, db, schema, table, kind, startTab = "da
     });
   };
 
-  const cellMenu = (i, j) => {
+  const cellMenu = (i: number, j: number): MenuEntry[] => {
     if (!canEdit) return [];
     const gone = deletes.has(i);
     return [
@@ -149,7 +161,7 @@ export default function TableView({ ctx, db, schema, table, kind, startTab = "da
     ];
   };
 
-  const startEdit = (i, j) => {
+  const startEdit = (i: number, j: number) => {
     if (!canEdit || columns[j].binary || deletes.has(i)) return;
     setEdit({ i, j, value: shownValue(i, j) });
   };
@@ -183,7 +195,7 @@ export default function TableView({ ctx, db, schema, table, kind, startTab = "da
     }
   };
 
-  const exportTable = async (format, scope = "all") => {
+  const exportTable = async (format: DbExportFormat, scope: "all" | "page" = "all") => {
     const x = EXPORTERS[format];
     const path = await save({ defaultPath: `${table}${scope === "page" ? `-page-${page + 1}` : ""}.${x.ext}`, filters: [{ name: x.label, extensions: [x.ext] }] });
     if (!path) return;
@@ -229,7 +241,7 @@ export default function TableView({ ctx, db, schema, table, kind, startTab = "da
       </div>
 
       {tab === "structure" ? (
-        <Structure ctx={ctx} db={db} schema={schema} table={table} kind={kind} desc={desc} error={descErr} reload={loadDesc} onChanged={() => (onChanged?.(), load())} onClosed={onChanged} />
+        <Structure ctx={ctx} db={db} schema={schema} table={table} kind={kind} desc={desc} error={descErr} reload={loadDesc} onChanged={() => (onChanged?.(), load())} />
       ) : (
         <>
           <div className="toolbar db-toolbar">
@@ -249,9 +261,9 @@ export default function TableView({ ctx, db, schema, table, kind, startTab = "da
               label={<>Export <UiIcon name="chevronDown" size={10} stroke={2.2} /></>}
               title="Export this page or every row (both respect the filter)"
               items={[
-                ...Object.entries(EXPORTERS).map(([k, x]) => ({ label: `${x.label} · current page (${fmtNum(data.rows.length)} rows)…`, run: () => exportTable(k, "page"), disabled: !data.rows.length })),
+                ...Object.entries(EXPORTERS).map(([k, x]) => ({ label: `${x.label} · current page (${fmtNum(data.rows.length)} rows)…`, run: () => exportTable(k as DbExportFormat, "page"), disabled: !data.rows.length })),
                 { sep: true },
-                ...Object.entries(EXPORTERS).map(([k, x]) => ({ label: `${x.label} · all rows${total != null ? ` (${fmtNum(total)})` : ""}…`, run: () => exportTable(k, "all") })),
+                ...Object.entries(EXPORTERS).map(([k, x]) => ({ label: `${x.label} · all rows${total != null ? ` (${fmtNum(total)})` : ""}…`, run: () => exportTable(k as DbExportFormat, "all") })),
               ]}
             />
             <button className="btn sm" disabled={!isTable || ctx.readonly} title={ctx.readonly ? "Read-only mode is on" : "Import rows from a CSV file"} onClick={() => setDlg({ kind: "import" })}>
@@ -278,7 +290,7 @@ export default function TableView({ ctx, db, schema, table, kind, startTab = "da
             <button className="tbtn" disabled={pages ? page + 1 >= pages : data.rows.length < size} onClick={() => setPage((p) => p + 1)}>
               ›
             </button>
-            <button className="tbtn" disabled={!pages || page + 1 >= pages} onClick={() => setPage(pages - 1)} title="Last page">
+            <button className="tbtn" disabled={!pages || page + 1 >= pages} onClick={() => setPage((pages ?? 1) - 1)} title="Last page">
               »
             </button>
           </div>
@@ -292,14 +304,14 @@ export default function TableView({ ctx, db, schema, table, kind, startTab = "da
                       <option key={c.name}>{c.name}</option>
                     ))}
                   </select>
-                  <select value={f.op} onChange={(e) => setFilters((l) => l.map((x, k) => (k === i ? { ...x, op: e.target.value } : x)))}>
+                  <select value={f.op} onChange={(e) => setFilters((l) => l.map((x, k) => (k === i ? { ...x, op: e.target.value as DbFilterOp } : x)))}>
                     {OPS.map(([v, l]) => (
                       <option key={v} value={v}>
                         {l}
                       </option>
                     ))}
                   </select>
-                  {f.op !== "null" && f.op !== "notnull" && <input placeholder="value" value={f.value} onChange={(e) => setFilters((l) => l.map((x, k) => (k === i ? { ...x, value: e.target.value } : x)))} onKeyDown={(e) => e.key === "Enter" && applyFilters()} />}
+                  {f.op !== "null" && f.op !== "notnull" && <input placeholder="value" value={f.value ?? ""} onChange={(e) => setFilters((l) => l.map((x, k) => (k === i ? { ...x, value: e.target.value } : x)))} onKeyDown={(e) => e.key === "Enter" && applyFilters()} />}
                   <button className="tbtn danger" onClick={() => setFilters((l) => l.filter((_, k) => k !== i))}>
                     <UiIcon name="close" size={11} />
                   </button>

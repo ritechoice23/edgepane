@@ -1,23 +1,36 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, errText } from "../api.ts";
 import Chart from "../components/Chart.tsx";
+import type { ChartRow } from "../components/Chart.tsx";
 import { useAlerts } from "../useAlerts.ts";
 import { bytes, duration, pctClass, rate } from "../lib/format.ts";
 import { describe, review } from "../activity.ts";
+import type { ReviewedChange } from "../activity.ts";
+import type { AppViewProps } from "../os/registry.tsx";
+import type { Overview as OverviewData } from "../types/security.ts";
 
-const RANGES = [["1h", 3600], ["6h", 21600], ["24h", 86400], ["7d", 604800]];
+/** The "changed in the last hour" card: detected changes already attributed to in-app actions. */
+interface RecentChanges {
+  hasHistory: boolean;
+  items: ReviewedChange[];
+}
+
+const RANGES: [string, number][] = [["1h", 3600], ["6h", 21600], ["24h", 86400], ["7d", 604800]];
 const CPU = [{ key: "cpu", color: "var(--m-user)", label: "CPU" }];
 const MEM = [{ key: "mem", color: "var(--m-nice)", label: "Memory" }, { key: "swap", color: "var(--m-cache)", label: "Swap" }];
 const DISK = [{ key: "disk", color: "var(--m-virt)", label: "Disk" }];
 const NET = [{ key: "rx", color: "var(--m-user)", label: "In" }, { key: "tx", color: "var(--m-sys)", label: "Out" }];
 const LOAD = [{ key: "load", color: "var(--m-cache)", label: "Load" }];
 
-const lastOf = (rows, k) => {
-  for (let i = rows.length - 1; i >= 0; i--) if (typeof rows[i][k] === "number") return rows[i][k];
+const lastOf = (rows: ChartRow[], k: "cpu" | "rx" | "tx"): number | null => {
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const v = rows[i][k];
+    if (typeof v === "number") return v;
+  }
   return null;
 };
 
-function Meter({ pct }) {
+function Meter({ pct }: { pct: number }) {
   return (
     <div className={`meter ${pctClass(pct)}`}>
       <i style={{ width: `${Math.min(100, pct)}%` }} />
@@ -25,14 +38,14 @@ function Meter({ pct }) {
   );
 }
 
-export default function Overview({ session, active, openApp }) {
+export default function Overview({ session, active, openApp }: AppViewProps) {
   const id = session.id;
   const alerts = useAlerts(id);
-  const [ov, setOv] = useState(null);
+  const [ov, setOv] = useState<OverviewData | null>(null);
   const [err, setErr] = useState("");
   const [range, setRange] = useState(3600);
-  const [rows, setRows] = useState([]);
-  const [recent, setRecent] = useState(null);
+  const [rows, setRows] = useState<ChartRow[]>([]);
+  const [recent, setRecent] = useState<RecentChanges | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -43,7 +56,7 @@ export default function Overview({ session, active, openApp }) {
     }
   }, [id]);
 
-  const loadHistory = useCallback(() => api.historyQuery(session.key, range, 160).then(setRows).catch(() => {}), [session.key, range]);
+  const loadHistory = useCallback(() => api.historyQuery(session.key, range, 160).then((r) => setRows(r.map((p) => ({ ...p })))).catch(() => {}), [session.key, range]);
 
   // Health refreshes while the window is visible; history follows the chosen range.
   useEffect(() => {
@@ -78,10 +91,10 @@ export default function Overview({ session, active, openApp }) {
   const cpus = ov?.cpus || 1;
   const load1 = ov?.load ? parseFloat(ov.load[0]) : null;
   const attention = useMemo(() => {
-    const list = [];
+    const list: string[] = [];
     if (ov?.reboot) list.push("A restart is needed to finish updates");
-    if (ov?.updates > 0) list.push(`${ov.updates} package update${ov.updates === 1 ? "" : "s"} available`);
-    if (ov?.sshFailures >= 20) list.push(`${ov.sshFailures} failed SSH logins in the last 24 hours`);
+    if (ov?.updates && ov.updates > 0) list.push(`${ov.updates} package update${ov.updates === 1 ? "" : "s"} available`);
+    if (ov?.sshFailures != null && ov.sshFailures >= 20) list.push(`${ov.sshFailures} failed SSH logins in the last 24 hours`);
     return list;
   }, [ov]);
 
@@ -198,7 +211,7 @@ export default function Overview({ session, active, openApp }) {
             </div>
             <dl className="kv">
               <dt>System</dt>
-              <dd title={ov?.os}>{ov?.os || "–"}</dd>
+              <dd title={ov?.os ?? undefined}>{ov?.os || "–"}</dd>
               <dt>Kernel</dt>
               <dd>{ov?.kernel || "–"}</dd>
               <dt>Uptime</dt>

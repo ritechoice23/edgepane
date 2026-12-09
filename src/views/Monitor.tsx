@@ -1,24 +1,69 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { CSSProperties, KeyboardEvent } from "react";
 import { api, errText } from "../api.ts";
 import Modal from "../components/Modal.tsx";
 import { useToast } from "../components/Toast.tsx";
 import { UiIcon } from "../components/Icons.tsx";
+import type { AppViewProps } from "../os/registry.tsx";
+import type { KillSignal, MonProc, SystemInfo } from "../types/core.ts";
+
+/** A process row plus the CPU % computed from two snapshots. */
+interface ProcRow extends MonProc {
+  cpu: number;
+}
+
+interface CoreLoad {
+  user: number;
+  nice: number;
+  sys: number;
+  total: number;
+}
+
+interface MemView {
+  total: number;
+  used: number;
+  buffers: number;
+  cache: number;
+  swapTotal: number;
+  swapUsed: number;
+}
+
+interface MonView {
+  agg: CoreLoad;
+  cores: CoreLoad[];
+  mem: MemView;
+  load: string[];
+  uptime: number;
+  hz: number;
+  procs: ProcRow[];
+  threads: number;
+  running: number;
+}
+
+/** The previous snapshot, kept to diff against. */
+interface PrevSample {
+  uptime: number;
+  cpu: number[][];
+  ticks: Map<number, number>;
+}
+
+type SortKey = "pid" | "user" | "pri" | "ni" | "virt" | "res" | "state" | "cpu" | "mem" | "ticks" | "cmd";
 
 const HISTORY = 90;
 const MAX_ROWS = 400;
 
-const fmtK = (k) => (k < 1024 ? `${k}K` : k < 1048576 ? `${(k / 1024).toFixed(k < 10240 ? 1 : 0)}M` : `${(k / 1048576).toFixed(1)}G`);
-const fmtMem = (k) => (k < 1048576 ? `${(k / 1024).toFixed(0)}M` : `${(k / 1048576).toFixed(2)}G`);
-const fmtUp = (s) => {
+const fmtK = (k: number) => (k < 1024 ? `${k}K` : k < 1048576 ? `${(k / 1024).toFixed(k < 10240 ? 1 : 0)}M` : `${(k / 1048576).toFixed(1)}G`);
+const fmtMem = (k: number) => (k < 1048576 ? `${(k / 1024).toFixed(0)}M` : `${(k / 1048576).toFixed(2)}G`);
+const fmtUp = (s: number) => {
   const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
   return d ? `${d}d ${h}h ${m}m` : h ? `${h}h ${m}m` : `${m}m ${Math.floor(s % 60)}s`;
 };
-const fmtTime = (ticks, hz) => {
+const fmtTime = (ticks: number, hz: number) => {
   const s = ticks / hz;
   return `${Math.floor(s / 60)}:${(s % 60).toFixed(2).padStart(5, "0")}`;
 };
 
-const SIGNALS = [
+const SIGNALS: [KillSignal, string, string][] = [
   ["TERM", "SIGTERM", "Ask the process to exit cleanly"],
   ["KILL", "SIGKILL", "Force it to stop immediately"],
   ["HUP", "SIGHUP", "Hang up / reload config"],
@@ -28,7 +73,7 @@ const SIGNALS = [
 ];
 
 /** Stacked horizontal meter, htop style. */
-function Meter({ label, segs, text, hot }) {
+function Meter({ label, segs, text, hot }: { label: string | number; segs: { pct: number; color: string }[]; text: string; hot?: boolean }) {
   return (
     <div className="mon-meter">
       <span className="meter-label">{label}</span>
@@ -42,7 +87,7 @@ function Meter({ label, segs, text, hot }) {
   );
 }
 
-function Spark({ data, color, max = 100 }) {
+function Spark({ data, color, max = 100 }: { data: number[]; color: string; max?: number }) {
   const W = 300, H = 56;
   const pts = data.map((v, i) => [(i / (HISTORY - 1)) * W, H - (Math.min(v, max) / max) * (H - 4) - 2]);
   const off = HISTORY - data.length;
@@ -63,7 +108,7 @@ function Spark({ data, color, max = 100 }) {
   );
 }
 
-const COLS = [
+const COLS: { k: SortKey; label: string; num?: boolean }[] = [
   { k: "pid", label: "PID", num: true },
   { k: "user", label: "USER" },
   { k: "pri", label: "PRI", num: true },
@@ -77,24 +122,24 @@ const COLS = [
   { k: "cmd", label: "Command" },
 ];
 
-export default function Monitor({ session, elevated, active, focused }) {
+export default function Monitor({ session, elevated, active, focused }: AppViewProps) {
   const toast = useToast();
   const id = session.id;
-  const [data, setData] = useState(null);
-  const [info, setInfo] = useState(null);
+  const [data, setData] = useState<MonView | null>(null);
+  const [info, setInfo] = useState<SystemInfo | null>(null);
   const [error, setError] = useState("");
   const [paused, setPaused] = useState(false);
   const [every, setEvery] = useState(2000);
   const [q, setQ] = useState("");
   const [kernel, setKernel] = useState(false);
-  const [sort, setSort] = useState({ k: "cpu", dir: -1 });
-  const [selPid, setSelPid] = useState(null);
-  const [kill, setKill] = useState(null);
-  const [cpuHist, setCpuHist] = useState([]);
-  const [memHist, setMemHist] = useState([]);
-  const prev = useRef(null);
-  const root = useRef(null);
-  const search = useRef(null);
+  const [sort, setSort] = useState<{ k: SortKey; dir: number }>({ k: "cpu", dir: -1 });
+  const [selPid, setSelPid] = useState<number | null>(null);
+  const [kill, setKill] = useState<ProcRow | null>(null);
+  const [cpuHist, setCpuHist] = useState<number[]>([]);
+  const [memHist, setMemHist] = useState<number[]>([]);
+  const prev = useRef<PrevSample | null>(null);
+  const root = useRef<HTMLDivElement>(null);
+  const search = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     api.systemInfo(id).then(setInfo).catch(() => {});
@@ -136,7 +181,7 @@ export default function Monitor({ session, elevated, active, focused }) {
 
       prev.current = { uptime: s.uptime, cpu: s.cpu, ticks: new Map(s.procs.map((pr) => [pr.pid, pr.ticks])) };
 
-      const view = {
+      const view: MonView = {
         agg: cores[0] || { user: 0, nice: 0, sys: 0, total: 0 },
         cores: cores.slice(1),
         mem,
@@ -162,8 +207,8 @@ export default function Monitor({ session, elevated, active, focused }) {
   useEffect(() => {
     if (!active || paused) return;
     let stop = false;
-    let timer;
-    const loop = async (delay) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const loop = async (delay: number) => {
       timer = setTimeout(async () => {
         if (stop) return;
         await tick();
@@ -191,18 +236,19 @@ export default function Monitor({ session, elevated, active, focused }) {
     const { k, dir } = sort;
     list = [...list].sort((a, b) => {
       const x = a[k], y = b[k];
-      return (typeof x === "string" ? x.localeCompare(y) : x - y) * dir || a.pid - b.pid;
+      return (typeof x === "string" && typeof y === "string" ? x.localeCompare(y) : Number(x) - Number(y)) * dir || a.pid - b.pid;
     });
     return list.slice(0, MAX_ROWS);
   }, [data, q, kernel, sort]);
 
   const selected = rows.find((r) => r.pid === selPid) || null;
 
-  const onSort = (k) => setSort((s) => (s.k === k ? { k, dir: -s.dir } : { k, dir: ["cmd", "user", "state"].includes(k) ? 1 : -1 }));
+  const onSort = (k: SortKey) => setSort((s) => (s.k === k ? { k, dir: -s.dir } : { k, dir: ["cmd", "user", "state"].includes(k) ? 1 : -1 }));
 
-  const doKill = async (sig) => {
+  const doKill = async (sig: KillSignal) => {
     const p = kill;
     setKill(null);
+    if (!p) return;
     try {
       await api.killProcess(id, p.pid, sig, elevated);
       toast(`SIG${sig} sent to ${p.pid}`);
@@ -212,13 +258,14 @@ export default function Monitor({ session, elevated, active, focused }) {
     }
   };
 
-  const onKey = (e) => {
-    if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") {
-      if (e.key === "Escape") (e.target.blur(), root.current?.focus());
+  const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
+    const target = e.target as HTMLElement;
+    if (target.tagName === "INPUT" || target.tagName === "SELECT") {
+      if (e.key === "Escape") (target.blur(), root.current?.focus());
       return;
     }
     const i = rows.findIndex((r) => r.pid === selPid);
-    const move = (n) => {
+    const move = (n: number) => {
       const r = rows[Math.max(0, Math.min(rows.length - 1, n))];
       if (r) {
         setSelPid(r.pid);
@@ -238,7 +285,7 @@ export default function Monitor({ session, elevated, active, focused }) {
   };
 
   const mem = data?.mem;
-  const pct = (v, t) => (t ? (v / t) * 100 : 0);
+  const pct = (v: number, t: number) => (t ? (v / t) * 100 : 0);
 
   return (
     <div className="mon" tabIndex={0} ref={root} onKeyDown={onKey}>
@@ -369,13 +416,13 @@ export default function Monitor({ session, elevated, active, focused }) {
                   <td className="num dim">{fmtK(p.virt)}</td>
                   <td className="num">{fmtK(p.res)}</td>
                   <td className={`st st-${p.state[0]}`}>{p.state[0]}</td>
-                  <td className="num heat" style={{ "--v": `${Math.min(100, p.cpu)}%`, "--c": "var(--m-user)" }}>
+                  <td className="num heat" style={{ "--v": `${Math.min(100, p.cpu)}%`, "--c": "var(--m-user)" } as CSSProperties}>
                     <span>{p.cpu.toFixed(1)}</span>
                   </td>
-                  <td className="num heat" style={{ "--v": `${Math.min(100, p.mem * 2)}%`, "--c": "var(--m-nice)" }}>
+                  <td className="num heat" style={{ "--v": `${Math.min(100, p.mem * 2)}%`, "--c": "var(--m-nice)" } as CSSProperties}>
                     <span>{p.mem.toFixed(1)}</span>
                   </td>
-                  <td className="num dim">{fmtTime(p.ticks, data.hz)}</td>
+                  <td className="num dim">{fmtTime(p.ticks, data?.hz ?? 1)}</td>
                   <td className="cmd">
                     <b>{name}</b> <span className="dim">{args.join(" ")}</span>
                   </td>

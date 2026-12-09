@@ -1,14 +1,29 @@
 import { useRef } from "react";
+import type { PointerEvent as ReactPointerEvent, ReactNode } from "react";
+import type { WinState } from "./registry.tsx";
 
 const MIN_W = 380;
 const MIN_H = 240;
-const DIRS = ["n", "s", "e", "w", "ne", "nw", "se", "sw"];
+const DIRS: Dir[] = ["n", "s", "e", "w", "ne", "nw", "se", "sw"];
+
+type Dir = "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
+
+export interface WindowProps {
+  win: WinState;
+  focused: boolean;
+  onFocus: () => void;
+  onChange: (patch: Partial<WinState>) => void;
+  onClose: () => void;
+  onMinimize: () => void;
+  onMaximize: () => void;
+  children?: ReactNode;
+}
 
 /** A draggable, resizable window. Content stays mounted while minimized. */
-export default function Window({ win, focused, onFocus, onChange, onClose, onMinimize, onMaximize, children }) {
-  const ref = useRef(null);
+export default function Window({ win, focused, onFocus, onChange, onClose, onMinimize, onMaximize, children }: WindowProps) {
+  const ref = useRef<HTMLDivElement>(null);
 
-  const track = (move) => {
+  const track = (move: (ev: PointerEvent) => void) => {
     document.body.classList.add("dragging");
     const up = () => {
       document.body.classList.remove("dragging");
@@ -19,15 +34,15 @@ export default function Window({ win, focused, onFocus, onChange, onClose, onMin
     window.addEventListener("pointerup", up);
   };
 
-  const startDrag = (e) => {
-    if (e.button !== 0 || e.target.closest(".win-btns")) return;
+  const startDrag = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 || (e.target as Element).closest(".win-btns")) return;
     onFocus();
     if (win.max) return;
     const sx = e.clientX, sy = e.clientY, ox = win.x, oy = win.y;
     track((ev) => onChange({ x: ox + ev.clientX - sx, y: Math.max(0, oy + ev.clientY - sy) }));
   };
 
-  const startResize = (dir) => (e) => {
+  const startResize = (dir: Dir) => (e: ReactPointerEvent<HTMLDivElement>) => {
     if (e.button !== 0 || win.max) return;
     e.stopPropagation();
     onFocus();
@@ -35,7 +50,7 @@ export default function Window({ win, focused, onFocus, onChange, onClose, onMin
     const { x, y, w, h } = win;
     track((ev) => {
       const dx = ev.clientX - sx, dy = ev.clientY - sy;
-      const p = {};
+      const p: Partial<WinState> = {};
       if (dir.includes("e")) p.w = Math.max(MIN_W, w + dx);
       if (dir.includes("s")) p.h = Math.max(MIN_H, h + dy);
       if (dir.includes("w")) {

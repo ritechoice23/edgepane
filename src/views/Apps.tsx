@@ -4,18 +4,29 @@ import { useToast } from "../components/Toast.tsx";
 import Modal from "../components/Modal.tsx";
 import { BrandIcon, UiIcon } from "../components/Icons.tsx";
 import { JobPanel, useJob } from "../components/Job.tsx";
+import type { AppInfo, Catalog } from "../types/core.ts";
+import type { AppId, AppViewProps } from "../os/registry.tsx";
+
+interface PendingRemoval {
+  label: string;
+  package: string;
+}
+
+/** The job's `meta` is whatever `start` was given; here that is `{ pkgs }`. */
+const metaPkgs = (meta: unknown): string[] | undefined =>
+  typeof meta === "object" && meta !== null && "pkgs" in meta && Array.isArray(meta.pkgs) ? (meta.pkgs as string[]) : undefined;
 
 const CATS = ["All", "Web", "Languages", "Databases", "DevOps", "Security", "Tools"];
 
-export default function Apps({ session, openApp }) {
+export default function Apps({ session, openApp }: AppViewProps) {
   const toast = useToast();
   const id = session.id;
-  const [cat, setCat] = useState(null);
+  const [cat, setCat] = useState<Catalog | null>(null);
   const [error, setError] = useState("");
   const [q, setQ] = useState("");
   const [tag, setTag] = useState("All");
-  const [selId, setSelId] = useState(null); // app shown in the detail sheet
-  const [confirm, setConfirm] = useState(null); // { label, package } pending removal
+  const [selId, setSelId] = useState<string | null>(null); // app shown in the detail sheet
+  const [confirm, setConfirm] = useState<PendingRemoval | null>(null); // { label, package } pending removal
 
   const load = useCallback(async () => {
     try {
@@ -30,24 +41,24 @@ export default function Apps({ session, openApp }) {
     load();
   }, [load]);
 
-  const { job, running, start, dismiss } = useJob((ok) => {
+  const { job, running, start, dismiss } = useJob((ok: boolean) => {
     toast(ok ? "All done" : "That did not finish — see the log", ok ? "info" : "error");
     load();
   });
 
-  const install = (title, packages) => start(title, (jid) => api.appInstall(id, jid, cat.pm, packages), { pkgs: packages });
-  const remove = (a) => start(`Removing ${a.label}`, (jid) => api.appRemove(id, jid, cat.pm, [a.package]), { pkgs: [a.package] });
+  const install = (title: string, packages: string[]) => start(title, (jid: string) => api.appInstall(id, jid, cat!.pm, packages), { pkgs: packages });
+  const remove = (a: PendingRemoval) => start(`Removing ${a.label}`, (jid: string) => api.appRemove(id, jid, cat!.pm, [a.package]), { pkgs: [a.package] });
   // Derived from the catalog so the sheet refreshes itself after an install or removal finishes.
   const sel = useMemo(() => (cat?.apps || []).find((a) => a.id === selId) || null, [cat, selId]);
   const extensions = useMemo(() => (sel ? (cat?.apps || []).filter((a) => a.parent === sel.id) : []), [cat, sel]);
-  const setSel = (a) => setSelId(a ? a.id : null);
+  const setSel = (a: AppInfo | null) => setSelId(a ? a.id : null);
 
   const apps = useMemo(() => {
     const t = q.trim().toLowerCase();
     const all = cat?.apps || [];
-    const text = (a) => (a.label + a.desc + a.package).toLowerCase();
+    const text = (a: AppInfo) => (a.label + a.desc + a.package).toLowerCase();
     // Add-ons (PHP extensions) live inside their parent's sheet; a search that hits one surfaces the parent.
-    const hit = (a) => !t || text(a).includes(t) || all.some((x) => x.parent === a.id && text(x).includes(t));
+    const hit = (a: AppInfo) => !t || text(a).includes(t) || all.some((x) => x.parent === a.id && text(x).includes(t));
     return all.filter((a) => {
       if (a.parent) return false;
       if (tag === "Installed") return (a.installed || all.some((x) => x.parent === a.id && x.installed)) && hit(a);
@@ -56,10 +67,10 @@ export default function Apps({ session, openApp }) {
   }, [cat, q, tag]);
 
   const custom = q.trim().split(/\s+/).filter(Boolean);
-  const busy = (a) => running && (job.meta?.pkgs?.includes(a.package) || a.variants?.some((v) => job.meta?.pkgs?.includes(v.package)));
+  const busy = (a: AppInfo) => running && (metaPkgs(job?.meta)?.includes(a.package) || a.variants?.some((v) => metaPkgs(job?.meta)?.includes(v.package)));
   const counts = useMemo(() => ({ installed: (cat?.apps || []).filter((a) => !a.parent && a.installed).length, total: (cat?.apps || []).filter((a) => !a.parent).length }), [cat]);
 
-  const action = (a, big) =>
+  const action = (a: AppInfo, big?: boolean) =>
     a.installed ? (
       <span className="pill ok">Installed</span>
     ) : busy(a) ? (
@@ -77,8 +88,8 @@ export default function Apps({ session, openApp }) {
     );
 
   // What each installed package unlocks elsewhere in the desktop.
-  const opens = (a) =>
-    ({ nginx: "websites", apache: "websites", caddy: "websites", php: "settings", mariadb: "settings", mysql: "settings", postgresql: "settings", redis: "settings" })[a.id];
+  const opens = (a: AppInfo): AppId | undefined =>
+    ({ nginx: "websites", apache: "websites", caddy: "websites", php: "settings", mariadb: "settings", mysql: "settings", postgresql: "settings", redis: "settings" } as Record<string, AppId>)[a.id];
 
   return (
     <div className="page store">
@@ -149,7 +160,7 @@ export default function Apps({ session, openApp }) {
               )}
               <span className="grow" />
               {sel.installed && opens(sel) && (
-                <button className="btn" onClick={() => (openApp(opens(sel)), setSel(null))}>
+                <button className="btn" onClick={() => (openApp(opens(sel)!), setSel(null))}>
                   {opens(sel) === "websites" ? "Manage websites" : "Open settings"}
                 </button>
               )}
@@ -270,7 +281,7 @@ export default function Apps({ session, openApp }) {
           }
         >
           <p>
-            This uninstalls the <code>{confirm.package}</code> package with {cat.pm}. Its service will stop. Data folders such as databases are usually kept by the package manager, but back up anything important first.
+            This uninstalls the <code>{confirm.package}</code> package with {cat?.pm}. Its service will stop. Data folders such as databases are usually kept by the package manager, but back up anything important first.
           </p>
         </Modal>
       )}

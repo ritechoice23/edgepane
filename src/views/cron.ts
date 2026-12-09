@@ -1,12 +1,32 @@
 // Crontab <-> structured items, and plain-English schedules.
 // Unknown lines (comments, env vars) are kept verbatim so saving never destroys anything.
 
+/** A scheduled command; `off` means it is kept in the file but commented out with the edgepane marker. */
+export interface CronJob {
+  type: "job";
+  sched: string;
+  cmd: string;
+  off: boolean;
+  note: string;
+}
+
+/** Any other line (comments, environment variables, blanks), kept verbatim. */
+export interface CronRaw {
+  type: "raw";
+  text: string;
+}
+
+export type CronItem = CronJob | CronRaw;
+
+/** The choices in the New-job form. */
+export type SchedKind = "minute" | "5min" | "15min" | "hour" | "day" | "week" | "month" | "reboot" | "custom";
+
 const OFF = "#edgepane-off: ";
 const JOB = /^(@(?:reboot|yearly|annually|monthly|weekly|daily|midnight|hourly)|(?:\S+\s+){4}\S+)\s+(\S.*)$/;
 const ENV = /^\s*[A-Za-z_]\w*\s*=/;
 
-export function parseCron(text) {
-  const items = [];
+export function parseCron(text: string): CronItem[] {
+  const items: CronItem[] = [];
   for (const line of text.replace(/\r/g, "").split("\n")) {
     const t = line.trim();
     const off = t.startsWith(OFF);
@@ -16,7 +36,7 @@ export function parseCron(text) {
       const prev = items[items.length - 1];
       const before = items[items.length - 2];
       let note = "";
-      const isNote = (x) => x?.type === "raw" && /^#\s?\S/.test(x.text) && !x.text.startsWith(OFF);
+      const isNote = (x: CronItem | undefined): x is CronRaw => x?.type === "raw" && /^#\s?\S/.test(x.text) && !x.text.startsWith(OFF);
       if (isNote(prev) && !isNote(before)) {
         note = prev.text.replace(/^#\s?/, "");
         items.pop();
@@ -26,12 +46,12 @@ export function parseCron(text) {
       items.push({ type: "raw", text: line });
     }
   }
-  while (items.length && items[items.length - 1].type === "raw" && items[items.length - 1].text === "") items.pop();
+  for (let last = items[items.length - 1]; last && last.type === "raw" && last.text === ""; last = items[items.length - 1]) items.pop();
   return items;
 }
 
-export function serializeCron(items) {
-  const out = [];
+export function serializeCron(items: CronItem[]) {
+  const out: string[] = [];
   for (const it of items) {
     if (it.type === "raw") out.push(it.text);
     else {
@@ -43,19 +63,19 @@ export function serializeCron(items) {
 }
 
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-const DAY_ABBR = { sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6 };
+const DAY_ABBR: Record<string, number> = { sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6 };
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-const pad = (n) => String(n).padStart(2, "0");
-const num = (s) => (/^\d+$/.test(s) ? +s : null);
+const pad = (n: number | string) => String(n).padStart(2, "0");
+const num = (s: string) => (/^\d+$/.test(s) ? +s : null);
 
-function dayName(tok) {
+function dayName(tok: string) {
   const k = tok.toLowerCase().slice(0, 3);
   const n = k in DAY_ABBR ? DAY_ABBR[k] : num(tok);
   return n === null ? null : DAYS[n % 7];
 }
 
-export function describe(sched) {
-  const special = {
+export function describe(sched: string) {
+  const special: Record<string, string> = {
     "@reboot": "At startup",
     "@hourly": "Every hour",
     "@daily": "Every day at 00:00",
@@ -69,11 +89,11 @@ export function describe(sched) {
   const f = sched.split(/\s+/);
   if (f.length !== 5) return sched;
   const [mi, h, dom, mon, dow] = f;
-  const step = (s) => /^\*\/(\d+)$/.exec(s)?.[1];
+  const step = (s: string) => /^\*\/(\d+)$/.exec(s)?.[1];
   const time = num(mi) !== null && num(h) !== null ? `${pad(h)}:${pad(mi)}` : null;
-  const tail = [];
+  const tail: string[] = [];
 
-  let when;
+  let when: string;
   if (mi === "*" && h === "*") when = "Every minute";
   else if (step(mi) && h === "*") when = `Every ${step(mi)} minutes`;
   else if (num(mi) !== null && h === "*") when = `Every hour at :${pad(mi)}`;
@@ -107,7 +127,7 @@ export function describe(sched) {
 export const DOW = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
 /** Build a schedule from the New-job form. */
-export function buildSched({ kind, time = "02:00", dow = 1, dom = 1, custom = "" }) {
+export function buildSched({ kind, time = "02:00", dow = 1, dom = 1, custom = "" }: { kind: SchedKind; time?: string; dow?: number | string; dom?: number | string; custom?: string }) {
   const [h, m] = time.split(":").map((x) => +x || 0);
   switch (kind) {
     case "minute": return "* * * * *";
@@ -122,4 +142,4 @@ export function buildSched({ kind, time = "02:00", dow = 1, dom = 1, custom = ""
   }
 }
 
-export const validSched = (s) => /^@(reboot|yearly|annually|monthly|weekly|daily|midnight|hourly)$/.test(s) || /^(\S+\s+){4}\S+$/.test(s);
+export const validSched = (s: string) => /^@(reboot|yearly|annually|monthly|weekly|daily|midnight|hourly)$/.test(s) || /^(\S+\s+){4}\S+$/.test(s);

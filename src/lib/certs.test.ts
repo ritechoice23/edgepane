@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import type { Cert } from "../types/manage.ts";
 import { certOfSite, certState, covers, coversAll, daysText, reusable, sitesUsing } from "./certs.ts";
 
-const le = { path: "/etc/letsencrypt/live/a.com/fullchain.pem", paths: ["/etc/letsencrypt/live/a.com/cert.pem"], kind: "letsencrypt", name: "a.com", domains: ["a.com", "*.b.com"], daysLeft: 40, expires: 1 };
+const le: Cert = { auth: null, subject: "a.com", issuer: "R3", notBefore: "", notAfter: "", selfSigned: false, fingerprint: "", used: true, path: "/etc/letsencrypt/live/a.com/fullchain.pem", paths: ["/etc/letsencrypt/live/a.com/cert.pem"], kind: "letsencrypt", name: "a.com", domains: ["a.com", "*.b.com"], daysLeft: 40, expires: 1 };
 
 test("state thresholds", () => {
   assert.equal(certState({ ...le, daysLeft: -1 }), "expired");

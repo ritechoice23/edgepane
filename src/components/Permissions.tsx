@@ -1,13 +1,30 @@
 import { useEffect, useState } from "react";
 import { api, errText } from "../api.ts";
 import Modal from "./Modal.tsx";
+import type { Names, PathInfo } from "../types/security.ts";
 import { PRESETS, bitsToMode, describeMode, isWorldWritable, modeToBits, validMode } from "../views/perms.ts";
 
-function Row({ label, bits, onChange }) {
+interface RwxBits {
+  r: boolean;
+  w: boolean;
+  x: boolean;
+}
+
+type PermClass = "u" | "g" | "o";
+type PermBit = keyof RwxBits;
+type PermSpecial = "suid" | "sgid" | "sticky";
+
+interface RowProps {
+  label: string;
+  bits: RwxBits;
+  onChange: (bit: PermBit, on: boolean) => void;
+}
+
+function Row({ label, bits, onChange }: RowProps) {
   return (
     <>
       <span>{label}</span>
-      {["r", "w", "x"].map((k) => (
+      {(["r", "w", "x"] as const).map((k) => (
         <label key={k}>
           <input type="checkbox" checked={bits[k]} onChange={(e) => onChange(k, e.target.checked)} />
         </label>
@@ -17,9 +34,21 @@ function Row({ label, bits, onChange }) {
 }
 
 /** Files "Permissions…" dialog: owner, group and a read/write/run grid, explained in plain words. */
-export default function Permissions({ id, path, name, sudo, onClose, onDone }) {
-  const [info, setInfo] = useState(null);
-  const [names, setNames] = useState({ users: [], groups: [] });
+export interface PermissionsProps {
+  /** connection id */
+  id: string;
+  path: string;
+  /** display name for the title */
+  name: string;
+  sudo: boolean;
+  onClose: () => void;
+  /** called after the change was applied */
+  onDone: () => void;
+}
+
+export default function Permissions({ id, path, name, sudo, onClose, onDone }: PermissionsProps) {
+  const [info, setInfo] = useState<PathInfo | null>(null);
+  const [names, setNames] = useState<Names>({ users: [], groups: [] });
   const [error, setError] = useState("");
   const [mode, setMode] = useState("");
   const [owner, setOwner] = useState("");
@@ -51,8 +80,8 @@ export default function Permissions({ id, path, name, sudo, onClose, onDone }) {
   }
 
   const bits = modeToBits(mode);
-  const setBit = (cls, k, v) => setMode(bitsToMode({ ...bits, [cls]: { ...bits[cls], [k]: v } }));
-  const setSpecial = (k, v) => setMode(bitsToMode({ ...bits, [k]: v }));
+  const setBit = (cls: PermClass, k: PermBit, v: boolean) => setMode(bitsToMode({ ...bits, [cls]: { ...bits[cls], [k]: v } }));
+  const setSpecial = (k: PermSpecial, v: boolean) => setMode(bitsToMode({ ...bits, [k]: v }));
   const modeOk = validMode(mode);
   const changed = mode !== info.mode || owner !== info.owner || group !== info.group;
 
@@ -123,11 +152,11 @@ export default function Permissions({ id, path, name, sudo, onClose, onDone }) {
             <b>{info.is_dir ? "See inside" : "Read"}</b>
             <b>{info.is_dir ? "Add / remove" : "Write"}</b>
             <b>{info.is_dir ? "Open" : "Run"}</b>
-            {[
+            {([
               ["u", "Owner"],
               ["g", "Group"],
               ["o", "Everyone"],
-            ].map(([cls, label]) => (
+            ] as const).map(([cls, label]) => (
               <Row key={cls} label={label} bits={bits[cls]} onChange={(k, v) => setBit(cls, k, v)} />
             ))}
           </div>

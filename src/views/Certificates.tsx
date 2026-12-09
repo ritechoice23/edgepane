@@ -6,17 +6,21 @@ import { UiIcon } from "../components/Icons.tsx";
 import { JobPanel, useJob } from "../components/Job.tsx";
 import AddHttps from "./AddHttps.tsx";
 import { KIND_LABEL, certState, daysText, sitesUsing } from "../lib/certs.ts";
+import type { AppViewProps } from "../os/registry.tsx";
+import type { Cert, CertScan, HttpsReq, Site } from "../types/manage.ts";
 
-const STATE_PILL = { valid: "ok", expiring: "warn", expired: "bad" };
+const STATE_PILL: Record<"valid" | "expiring" | "expired", string> = { valid: "ok", expiring: "warn", expired: "bad" };
 
-export default function Certificates({ session, elevated }) {
+export interface CertificatesProps extends Pick<AppViewProps, "session" | "elevated"> {}
+
+export default function Certificates({ session, elevated }: CertificatesProps) {
   const toast = useToast();
   const id = session.id;
-  const [scan, setScan] = useState(null);
-  const [sites, setSites] = useState([]);
+  const [scan, setScan] = useState<CertScan | null>(null);
+  const [sites, setSites] = useState<Site[]>([]);
   const [error, setError] = useState("");
-  const [confirm, setConfirm] = useState(null);
-  const [securing, setSecuring] = useState(null);
+  const [confirm, setConfirm] = useState<Cert | null>(null);
+  const [securing, setSecuring] = useState<Site | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -44,7 +48,7 @@ export default function Certificates({ session, elevated }) {
   const attention = certs.filter((c) => certState(c) !== "valid");
   const plain = useMemo(() => sites.filter((s) => s.enabled && !s.ssl && s.domains.length > 0), [sites]);
 
-  const renew = (c, dry) =>
+  const renew = (c: Cert | null, dry: boolean) =>
     start(`${dry ? "Testing renewal of" : "Renewing"} ${c ? c.name : "all certificates"}`, (j) => api.certsRenew(id, j, c ? c.name : null, dry, false));
 
   return (
@@ -169,9 +173,10 @@ export default function Certificates({ session, elevated }) {
               <button
                 className="btn danger"
                 onClick={() => {
-                  const c = confirm;
+                  const name = confirm.name;
                   setConfirm(null);
-                  start(`Deleting ${c.name}`, (j) => api.certsDelete(id, j, c.name));
+                  if (!name) return; // only certbot-managed certificates (with a name) offer Delete
+                  start(`Deleting ${name}`, (j) => api.certsDelete(id, j, name));
                 }}
               >
                 Delete certificate
@@ -189,7 +194,7 @@ export default function Certificates({ session, elevated }) {
           site={securing}
           certs={certs}
           onClose={() => setSecuring(null)}
-          onStart={(req) => {
+          onStart={(req: HttpsReq) => {
             const name = securing.name;
             setSecuring(null);
             start(`Adding HTTPS to ${name}`, (j) => api.siteHttps(id, j, req));

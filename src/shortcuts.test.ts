@@ -1,11 +1,13 @@
 // Run: node src/shortcuts.test.ts
 import assert from "node:assert/strict";
-const store = {};
-globalThis.localStorage = { getItem: (k) => store[k] ?? null, setItem: (k, v) => (store[k] = v), removeItem: (k) => delete store[k] };
-globalThis.window = { dispatchEvent() {}, addEventListener() {}, removeEventListener() {} };
-globalThis.Event = class {};
+const store: Record<string, string> = {};
+Object.assign(globalThis, {
+  localStorage: { getItem: (k: string) => store[k] ?? null, setItem: (k: string, v: string) => (store[k] = v), removeItem: (k: string) => delete store[k] },
+  window: { dispatchEvent() {}, addEventListener() {}, removeEventListener() {} },
+  Event: class {},
+});
 const m = await import("./shortcuts.ts");
-const ev = (code, mods = {}) => ({ code, key: code, ctrlKey: !!mods.ctrl, altKey: !!mods.alt, shiftKey: !!mods.shift, metaKey: !!mods.meta });
+const ev = (code: string, mods: { ctrl?: boolean; alt?: boolean; shift?: boolean; meta?: boolean } = {}) => ({ code, key: code, ctrlKey: !!mods.ctrl, altKey: !!mods.alt, shiftKey: !!mods.shift, metaKey: !!mods.meta });
 
 assert.equal(m.comboFromEvent(ev("KeyF", { ctrl: true, alt: true })), "Ctrl+Alt+F");
 assert.equal(m.comboFromEvent(ev("ControlLeft", { ctrl: true })), null); // modifier alone
@@ -14,7 +16,7 @@ assert.equal(m.actionForEvent(ev("Digit2", { alt: true })), "server:2");
 assert.ok(m.checkCombo("KeyA")); // bare letter rejected
 assert.ok(m.checkCombo("Ctrl+C")); // reserved
 assert.equal(m.checkCombo("Ctrl+Alt+K"), null);
-assert.equal(m.conflictFor("Ctrl+Alt+T", "open:files").id, "open:terminal");
+assert.equal(m.conflictFor("Ctrl+Alt+T", "open:files")!.id, "open:terminal");
 
 m.setBinding("open:files", "Ctrl+Alt+K");
 assert.equal(m.bindings()["open:files"], "Ctrl+Alt+K");

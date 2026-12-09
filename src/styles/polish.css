@@ -168,3 +168,12 @@ button:focus-visible, a:focus-visible, summary:focus-visible, [role="button"]:fo
 .srv-alert { font-size: var(--fs-sm); padding: 5px 9px; border-radius: var(--r-sm); background: var(--warn-bg); color: var(--warn); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .srv-alert.bad { background: var(--bad-bg); color: var(--bad); }
 .srv-alert em { font-style: normal; opacity: 0.75; }
+
+/* top bar, left side: every control shares one box and one visual icon size */
+.tb-left { gap: 4px; }
+.tb-left .menu-btn.desk-btn { width: 30px; height: 22px; padding: 0; align-self: center; display: inline-flex; align-items: center; justify-content: center; }
+.tb-center { margin-right: 2px; }
+.server-pill { height: 22px; padding: 0 10px; box-sizing: border-box; line-height: 1; }
+
+/* saved servers share the open-server card; only the body differs */
+.srv-offline-note { font-size: var(--fs-sm); color: var(--text-3); padding-top: 8px; border-top: 1px solid var(--hair); }

@@ -2,24 +2,36 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, errText, listen } from "../api.ts";
 import { useToast } from "../components/Toast.tsx";
 import { ago } from "../lib/format.ts";
+import type { AgentInfo, AgentLevel, AuditEntry, PendingInfo } from "../types/core.ts";
 import AgentSetup from "./AgentSetup.tsx";
 
-const LEVELS = [
+/** Unsaved edits of the agent access settings; the port stays text while it is being typed. */
+interface AgentDraft {
+  enabled: boolean;
+  port: string | number;
+  level: AgentLevel;
+}
+
+export interface AgentsProps {
+  active: boolean;
+}
+
+const LEVELS: [AgentLevel, string, string][] = [
   ["read", "Look only", "Agents can read health, logs, services, files and the activity log. They cannot change anything."],
   ["ask", "Ask me first", "Every change an agent wants to make waits here for your approval."],
   ["allow", "Allow safe changes", "Service restarts and file edits run directly (file edits keep the old version). Commands still ask first."],
 ];
 
-export default function Agents({ active }) {
+export default function Agents({ active }: AgentsProps) {
   const toast = useToast();
-  const [info, setInfo] = useState(null);
-  const [draft, setDraft] = useState(null);
-  const [pending, setPending] = useState([]);
-  const [recent, setRecent] = useState([]);
+  const [info, setInfo] = useState<AgentInfo | null>(null);
+  const [draft, setDraft] = useState<AgentDraft | null>(null);
+  const [pending, setPending] = useState<PendingInfo[]>([]);
+  const [recent, setRecent] = useState<AuditEntry[]>([]);
   const [show, setShow] = useState(false);
   const [busy, setBusy] = useState(false);
 
-  const shown = useRef(null);
+  const shown = useRef<AgentInfo | null>(null);
   const load = useCallback(async () => {
     try {
       const i = await api.agentGet();
@@ -38,8 +50,8 @@ export default function Agents({ active }) {
   }, [load]);
 
   useEffect(() => {
-    let off;
-    listen("agent-approval", (e) => setPending(e.payload)).then((f) => (off = f)).catch(() => {});
+    let off: (() => void) | undefined;
+    listen<PendingInfo[]>("agent-approval", (e) => setPending(e.payload)).then((f) => (off = f)).catch(() => {});
     api.agentPending().then(setPending).catch(() => {});
     return () => off?.();
   }, []);
@@ -55,7 +67,7 @@ export default function Agents({ active }) {
   if (!info || !draft) return <div className="center muted">Loading…</div>;
 
   const dirty = draft.enabled !== info.enabled || Number(draft.port) !== info.port || draft.level !== info.level;
-  const save = async (patch = {}) => {
+  const save = async (patch: Partial<AgentDraft> = {}) => {
     setBusy(true);
     try {
       const next = { ...draft, ...patch };
@@ -70,7 +82,7 @@ export default function Agents({ active }) {
     }
   };
 
-  const decide = (id, approve) => api.agentDecide(id, approve).catch((e) => toast(errText(e), "error"));
+  const decide = (id: string, approve: boolean) => api.agentDecide(id, approve).catch((e) => toast(errText(e), "error"));
   const rotate = async () => {
     try {
       // Agents we set up keep working: they get the new token straight away.
@@ -82,7 +94,7 @@ export default function Agents({ active }) {
       toast(errText(e), "error");
     }
   };
-  const copy = (t, msg) => navigator.clipboard?.writeText(t).then(() => toast(msg));
+  const copy = (t: string, msg: string) => navigator.clipboard?.writeText(t).then(() => toast(msg));
   const command = `claude mcp add --transport http edgepane ${info.url} --header "Authorization: Bearer ${info.token}"`;
 
   return (

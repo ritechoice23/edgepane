@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useRef, useState, Suspense } from "react";
-import { APPS, AppIcon, preloadApps } from "./registry.tsx";
+import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from "react";
+import { APPS, APP_LIST, AppIcon, isAppId, preloadApps } from "./registry.tsx";
+import type { AppId, AppLaunchProps, CloseGuard, NotifAction, WinState } from "./registry.tsx";
+import type { Profile, Session } from "../types/core.ts";
+import type { UiIconName } from "../components/Icons.tsx";
 import { prefetchServer } from "../api.ts";
 import Window from "./Window.tsx";
 import TopBar from "./TopBar.tsx";
@@ -7,25 +11,58 @@ import Spotlight from "./Spotlight.tsx";
 import MissionControl from "./MissionControl.tsx";
 import ErrorBoundary from "../components/ErrorBoundary.tsx";
 import ContextMenu from "../components/ContextMenu.tsx";
+import type { ContextMenuItem } from "../components/ContextMenu.tsx";
 
-export default function Desktop({ session, onDisconnect, active = true, servers = [], activeId, onSwitch, onAddServer, onCloseServer, onHome, onAction, onSettings, launch, onLaunched }) {
-  const [wins, setWins] = useState([]);
-  const [focusId, setFocusId] = useState(null);
+
+interface DesktopIcon {
+  key: string;
+  app: AppId;
+  label: string;
+  props: AppLaunchProps;
+  glyph?: UiIconName;
+}
+
+/** An app a notification wants opened on this server. */
+export interface LaunchRequest {
+  conn?: string;
+  app: string;
+  n?: number;
+}
+
+export interface DesktopProps {
+  session: Session;
+  onDisconnect: () => void;
+  active?: boolean;
+  servers?: Session[];
+  activeId: string | null;
+  onSwitch: (id: string) => void;
+  onAddServer: (profile: Profile | null) => void;
+  onCloseServer: (id: string) => void;
+  onHome: () => void;
+  onAction: (a: NotifAction) => void;
+  onSettings: (section?: string) => void;
+  launch: LaunchRequest | null;
+  onLaunched?: () => void;
+}
+
+export default function Desktop({ session, onDisconnect, active = true, servers = [], activeId, onSwitch, onAddServer, onCloseServer, onHome, onAction, onSettings, launch, onLaunched }: DesktopProps) {
+  const [wins, setWins] = useState<WinState[]>([]);
+  const [focusId, setFocusId] = useState<string | null>(null);
   const [elevated, setElevated] = useState(false);
-  const [menu, setMenu] = useState(null);
-  const [selIcon, setSelIcon] = useState(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; items: ContextMenuItem[] } | null>(null);
+  const [selIcon, setSelIcon] = useState<string | null>(null);
   const [spot, setSpot] = useState(false);
   const [mc, setMc] = useState(false);
   const zRef = useRef(10);
   const seq = useRef(0);
-  const guards = useRef({});
-  const deskRef = useRef(null);
+  const guards = useRef<Record<string, CloseGuard>>({});
+  const deskRef = useRef<HTMLDivElement>(null);
   const winsRef = useRef(wins);
   winsRef.current = wins;
 
-  const patch = useCallback((id, p) => setWins((l) => l.map((w) => (w.id === id ? { ...w, ...p } : w))), []);
+  const patch = useCallback((id: string, p: Partial<WinState>) => setWins((l) => l.map((w) => (w.id === id ? { ...w, ...p } : w))), []);
 
-  const focus = useCallback((id) => {
+  const focus = useCallback((id: string) => {
     setFocusId((cur) => {
       if (cur === id) return cur;
       zRef.current += 1;
@@ -35,10 +72,10 @@ export default function Desktop({ session, onDisconnect, active = true, servers 
     });
   }, []);
 
-  const topVisible = (list, except) =>
+  const topVisible = (list: WinState[], except?: string): string | null =>
     list.filter((w) => !w.min && w.id !== except).sort((a, b) => b.z - a.z)[0]?.id ?? null;
 
-  const openApp = useCallback((app, props = {}) => {
+  const openApp = useCallback((app: AppId, props: AppLaunchProps = {}) => {
     const a = APPS[app];
     const existing = a.single && winsRef.current.find((w) => w.app === app);
     zRef.current += 1;
@@ -52,7 +89,7 @@ export default function Desktop({ session, onDisconnect, active = true, servers 
     seq.current += 1;
     const id = `w${seq.current}`;
     const n = (seq.current - 1) % 8;
-    const r = deskRef.current.getBoundingClientRect();
+    const r = deskRef.current!.getBoundingClientRect();
     const w = Math.min(a.w, r.width - 40);
     const h = Math.min(a.h, r.height - 40);
     const x = Math.max(10, Math.min(150 + n * 28, r.width - w - 10));
@@ -61,7 +98,7 @@ export default function Desktop({ session, onDisconnect, active = true, servers 
     setFocusId(id);
   }, []);
 
-  const close = useCallback((id) => {
+  const close = useCallback((id: string) => {
     const guard = guards.current[id];
     if (guard && guard() === false) return;
     delete guards.current[id];
@@ -75,7 +112,7 @@ export default function Desktop({ session, onDisconnect, active = true, servers 
     }, 160);
   }, [patch]);
 
-  const minimize = useCallback((id) => {
+  const minimize = useCallback((id: string) => {
     patch(id, { minimizing: true });
     setTimeout(() => {
       setWins((l) => {
@@ -86,10 +123,10 @@ export default function Desktop({ session, onDisconnect, active = true, servers 
     }, 220);
   }, [patch]);
 
-  const toggleMax = useCallback((id) => setWins((l) => l.map((w) => (w.id === id ? { ...w, max: !w.max } : w))), []);
+  const toggleMax = useCallback((id: string) => setWins((l) => l.map((w) => (w.id === id ? { ...w, max: !w.max } : w))), []);
 
   // Show Desktop: hide every window, or bring back the ones it hid.
-  const hidden = useRef([]);
+  const hidden = useRef<string[]>([]);
   const showDesktop = useCallback(() => {
     const visible = winsRef.current.filter((w) => !w.min);
     if (visible.length) {
@@ -114,7 +151,7 @@ export default function Desktop({ session, onDisconnect, active = true, servers 
 
   // A notification asked for an app on this server.
   useEffect(() => {
-    if (launch && APPS[launch.app]) {
+    if (launch && isAppId(launch.app)) {
       openApp(launch.app);
       onLaunched?.();
     }
@@ -124,22 +161,25 @@ export default function Desktop({ session, onDisconnect, active = true, servers 
   const api = { openApp, focus, close, minimize, toggleMax, showDesktop, toggleMc };
 
   // Shortcuts arrive from the app shell as "edgepane:action" events; only the visible desktop answers.
-  const focusRef = useRef(null);
+  const focusRef = useRef<string | null>(null);
   focusRef.current = focusId;
   const elevRef = useRef(elevated);
   elevRef.current = elevated;
   useEffect(() => {
     if (!active) return;
-    const cycle = (dir) => {
+    const cycle = (dir: number) => {
       const list = winsRef.current.filter((w) => !w.closing).sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true }));
       if (!list.length) return;
       const i = list.findIndex((w) => w.id === focusRef.current);
       focus(list[(i + dir + list.length) % list.length].id);
     };
-    const on = (e) => {
-      const id = e.detail;
+    const on = (e: Event) => {
+      const id = (e as CustomEvent<string>).detail;
       const cur = focusRef.current;
-      if (id.startsWith("open:")) openApp(id.slice(5));
+      if (id.startsWith("open:")) {
+        const app = id.slice(5);
+        if (isAppId(app)) openApp(app);
+      }
       else if (id === "spotlight") setSpot((v) => !v);
       else if (id === "missionControl") setMc((v) => !v);
       else if (id === "showDesktop") showDesktop();
@@ -154,8 +194,8 @@ export default function Desktop({ session, onDisconnect, active = true, servers 
     return () => window.removeEventListener("edgepane:action", on);
   }, [active, openApp, focus, close, minimize, toggleMax, showDesktop, session.isRoot]);
 
-  const desktopIcons = [
-    ...Object.entries(APPS).filter(([, a]) => a.desktop).map(([id, a]) => ({ key: id, app: id, label: a.title, props: {} })),
+  const desktopIcons: DesktopIcon[] = [
+    ...APP_LIST.filter(([, a]) => a.desktop).map(([id, a]) => ({ key: id, app: id, label: a.title, props: {} })),
   ];
   desktopIcons.splice(1, 0, { key: "home", app: "files", label: "Home", props: { startPath: session.home }, glyph: "home" });
 
@@ -163,8 +203,8 @@ export default function Desktop({ session, onDisconnect, active = true, servers 
   // gets no menu at all); only the bare desktop and its icons answer here.
   const closeMenu = useCallback(() => setMenu(null), []);
 
-  const ctx = (e) => {
-    const t = e.target;
+  const ctx = (e: ReactMouseEvent<HTMLDivElement>) => {
+    const t = e.target as Element;
     if (t.closest?.(".win")) {
       // Keep the native menu where it is useful (text fields, terminal, selected text); otherwise hide it.
       const editable = t.closest("input, textarea, select, [contenteditable='true'], .xterm, .cm-editor");
@@ -172,7 +212,7 @@ export default function Desktop({ session, onDisconnect, active = true, servers 
       return;
     }
     e.preventDefault();
-    const icon = t.closest?.(".dicon");
+    const icon = t.closest<HTMLElement>(".dicon");
     if (icon) {
       const i = desktopIcons.find((d) => d.key === icon.dataset.key);
       if (i) {
@@ -185,7 +225,7 @@ export default function Desktop({ session, onDisconnect, active = true, servers 
     setMenu({ x: e.clientX, y: e.clientY, items: menuItems });
   };
 
-  const menuItems = [
+  const menuItems: ContextMenuItem[] = [
     { label: "New Terminal", run: () => openApp("terminal") },
     { label: "Open Files", run: () => openApp("files") },
     { label: "System Monitor", run: () => openApp("monitor") },
@@ -225,8 +265,8 @@ export default function Desktop({ session, onDisconnect, active = true, servers 
       <div
         className="desk"
         ref={deskRef}
-        onPointerDown={(e) => {
-          if (e.target === e.currentTarget || e.target.classList.contains("icons")) {
+        onPointerDown={(e: ReactPointerEvent<HTMLDivElement>) => {
+          if (e.target === e.currentTarget || (e.target as Element).classList.contains("icons")) {
             setSelIcon(null);
           }
         }}
@@ -270,8 +310,8 @@ export default function Desktop({ session, onDisconnect, active = true, servers 
                 active={!w.min}
                 focused={focusId === w.id}
                 openApp={openApp}
-                setTitle={(t) => patch(w.id, { title: t })}
-                guard={(fn) => (guards.current[w.id] = fn)}
+                setTitle={(t: string) => patch(w.id, { title: t })}
+                guard={(fn) => void (guards.current[w.id] = fn)}
               />
               </Suspense>
               </ErrorBoundary>

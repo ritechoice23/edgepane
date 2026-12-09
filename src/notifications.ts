@@ -1,15 +1,45 @@
 import { useSyncExternalStore } from "react";
 import { api, listen } from "./api.ts";
+import type { PendingInfo } from "./types/core.ts";
+import type { Alert, AlertSeverity } from "./types/security.ts";
+
+/** An alert that cleared during this run. */
+export interface ResolvedAlert extends Alert {
+  resolvedAt: number;
+}
+
+interface Snapshot {
+  alerts: Alert[];
+  approvals: PendingInfo[];
+  resolved: ResolvedAlert[];
+}
+
+/** Where a notification's button leads: a page of the app shell, or an app on one server's desktop. */
+export type NotificationAction = { label: string; page: string } | { label: string; conn: string; app: string };
+
+/** One row of the notification list. */
+export interface AppNotification {
+  id: string;
+  kind: "alert" | "approval";
+  severity: AlertSeverity;
+  title: string;
+  body: string;
+  server: string;
+  /** unix seconds */
+  ts: number;
+  resolved: boolean;
+  action: NotificationAction;
+}
 
 // One shared store behind the bell, the notification list and the Home page badge:
 //  - active alerts from every connected server (disk, memory, load, failed services, offline)
 //  - AI agent requests waiting for an answer
 //  - alerts that cleared during this run, kept briefly so nothing vanishes unseen
-let alerts = [];
-let approvals = [];
-let resolved = [];
-let snapshot = { alerts, approvals, resolved };
-const subs = new Set();
+let alerts: Alert[] = [];
+let approvals: PendingInfo[] = [];
+let resolved: ResolvedAlert[] = [];
+let snapshot: Snapshot = { alerts, approvals, resolved };
+const subs = new Set<() => void>();
 let started = false;
 let primed = false;
 
@@ -18,8 +48,8 @@ const publish = () => {
   subs.forEach((f) => f());
 };
 
-const setAlerts = (next) => {
-  next = Array.isArray(next) ? next : [];
+const setAlerts = (incoming: Alert[] | null | undefined) => {
+  const next: Alert[] = Array.isArray(incoming) ? incoming : [];
   if (primed) {
     const live = new Set(next.map((a) => a.id));
     const gone = alerts.filter((a) => !live.has(a.id)).map((a) => ({ ...a, resolvedAt: Date.now() }));
@@ -36,14 +66,14 @@ function start() {
   api.alertsActive().then(setAlerts).catch(() => setAlerts([]));
   api.agentPending().then((p) => ((approvals = p || []), publish())).catch(() => {});
   try {
-    listen("alerts-changed", (e) => setAlerts(e.payload)).catch(() => {});
-    listen("agent-approval", (e) => ((approvals = e.payload || []), publish())).catch(() => {});
+    listen<Alert[]>("alerts-changed", (e) => setAlerts(e.payload)).catch(() => {});
+    listen<PendingInfo[] | null>("agent-approval", (e) => ((approvals = e.payload || []), publish())).catch(() => {});
   } catch {
     /* not running inside the desktop shell */
   }
 }
 
-const subscribe = (f) => {
+const subscribe = (f: () => void) => {
   start();
   subs.add(f);
   return () => subs.delete(f);
@@ -56,7 +86,13 @@ export const clearResolved = () => {
 };
 
 /** What each alert kind means, and where the "fix it" button should lead. */
-const KINDS = {
+interface KindInfo {
+  why: string;
+  cta: string;
+  app?: string;
+  page?: string;
+}
+const KINDS: Record<string, KindInfo> = {
   disk: { why: "When the disk fills up, writes fail and services can crash.", app: "overview", cta: "See storage" },
   memory: { why: "The server may slow down or start stopping programs to free memory.", app: "monitor", cta: "Open System Monitor" },
   load: { why: "The server is busier than its CPUs can handle, so everything is slow.", app: "monitor", cta: "Open System Monitor" },
@@ -65,8 +101,8 @@ const KINDS = {
   offline: { why: "The server stopped answering. It may be restarting or unreachable.", page: "servers", cta: "Go to servers" },
 };
 
-export function describeAlert(a) {
-  const k = KINDS[a.kind] || { why: "", app: "overview", cta: "Open" };
+export function describeAlert(a: Alert & { resolvedAt?: number }): AppNotification {
+  const k: KindInfo = KINDS[a.kind] || { why: "", app: "overview", cta: "Open" };
   return {
     id: a.id,
     kind: "alert",
@@ -76,11 +112,11 @@ export function describeAlert(a) {
     server: a.label,
     ts: a.since,
     resolved: !!a.resolvedAt,
-    action: k.page ? { label: k.cta, page: k.page } : { label: k.cta, conn: a.conn, app: k.app },
+    action: k.page ? { label: k.cta, page: k.page } : { label: k.cta, conn: a.conn, app: k.app ?? "overview" },
   };
 }
 
-export function describeApproval(p) {
+export function describeApproval(p: PendingInfo): AppNotification {
   return {
     id: `ap:${p.id}`,
     kind: "approval",
@@ -103,7 +139,7 @@ export function useNotifications() {
 }
 
 /** Active alerts across every connected server. Pass a connection id to filter. */
-export function useAlerts(connId) {
+export function useAlerts(connId?: string | null) {
   const s = useSyncExternalStore(subscribe, get);
   return connId ? s.alerts.filter((a) => a.conn === connId) : s.alerts;
 }

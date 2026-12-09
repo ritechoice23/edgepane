@@ -1,12 +1,29 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import type { KeyboardEvent } from "react";
 import { api, errText } from "../api.ts";
 import { useToast } from "../components/Toast.tsx";
 import { detectForm } from "../lib/confmodel.ts";
+import type { FormKind } from "../lib/confmodel.ts";
+import type { AppViewProps } from "../os/registry.tsx";
 import ConfigForm from "./ConfigForm.tsx";
 
 // Form is the default for files we understand (web server, PHP, databases, SSH, systemd…); Text is always one click away.
 const VIEW_KEY = "edgepane.editor.view";
-const savedView = () => {
+type EditorView = "form" | "text";
+
+/** Validate-then-reload settings for a config file the backend knows how to apply. */
+interface ApplyPlan {
+  check: string;
+  units: string[];
+  mode: "reload";
+}
+
+export interface EditorProps extends AppViewProps {
+  /** the file to edit */
+  path?: string;
+}
+
+const savedView = (): EditorView => {
   try {
     return localStorage.getItem(VIEW_KEY) === "text" ? "text" : "form";
   } catch {
@@ -15,7 +32,7 @@ const savedView = () => {
 };
 
 /** Files whose service can validate them and reload; null means a plain save. Only /etc is supported by the backend. */
-function applyPlan(path, form) {
+function applyPlan(path: string, form: FormKind | null): ApplyPlan | null {
   if (!form || !path.startsWith("/etc/")) return null;
   if (form.kind === "tree") {
     return form.syntax === "nginx" ? { check: "nginx", units: ["nginx"], mode: "reload" } : { check: "apache", units: ["apache2", "httpd"], mode: "reload" };
@@ -24,29 +41,29 @@ function applyPlan(path, form) {
   return m && m.mode === "reload" ? { check: m.check, units: m.units, mode: "reload" } : null;
 }
 
-const LANGS = {
+const LANGS: Record<string, string> = {
   js: "JavaScript", mjs: "JavaScript", ts: "TypeScript", tsx: "TSX", jsx: "JSX", py: "Python", sh: "Shell", bash: "Shell", php: "PHP", rb: "Ruby",
   go: "Go", rs: "Rust", c: "C", cpp: "C++", java: "Java", sql: "SQL", html: "HTML", css: "CSS", json: "JSON", yml: "YAML", yaml: "YAML", toml: "TOML",
   md: "Markdown", conf: "Config", ini: "INI", service: "systemd unit", log: "Log", env: "Env", txt: "Plain Text",
 };
 
-export default function Editor({ session, elevated, path, setTitle, guard }) {
+export default function Editor({ session, elevated, path = "", setTitle, guard }: EditorProps) {
   const toast = useToast();
   const [text, setText] = useState("");
   const [orig, setOrig] = useState("");
-  const [state, setState] = useState("loading"); // loading | ready | error
+  const [state, setState] = useState<"loading" | "ready" | "error">("loading");
   const [error, setError] = useState("");
   const [pos, setPos] = useState({ ln: 1, col: 1 });
-  const [view, setViewState] = useState(savedView);
-  const ta = useRef(null);
-  const gutter = useRef(null);
+  const [view, setViewState] = useState<EditorView>(savedView);
+  const ta = useRef<HTMLTextAreaElement>(null);
+  const gutter = useRef<HTMLDivElement>(null);
   const dirty = state === "ready" && text !== orig;
   const dirtyRef = useRef(false);
   dirtyRef.current = dirty;
   const textRef = useRef(text);
   textRef.current = text;
-  const name = path.split("/").pop();
-  const ext = name.includes(".") ? name.split(".").pop().toLowerCase() : "";
+  const name = path.split("/").pop() ?? "";
+  const ext = name.includes(".") ? (name.split(".").pop() ?? "").toLowerCase() : "";
   const lang = LANGS[ext] || (name.startsWith(".") ? "Config" : "Plain Text");
 
   useEffect(() => {
@@ -71,7 +88,7 @@ export default function Editor({ session, elevated, path, setTitle, guard }) {
   // Decided from the file as it was opened, so the toggle never vanishes while you edit.
   const form = useMemo(() => (state === "ready" ? detectForm(path, orig) : null), [state, path, orig]);
   const showForm = !!form && view === "form";
-  const setView = (v) => {
+  const setView = (v: EditorView) => {
     setViewState(v);
     try {
       localStorage.setItem(VIEW_KEY, v);
@@ -119,10 +136,10 @@ export default function Editor({ session, elevated, path, setTitle, guard }) {
     );
 
   // Form fields apply when they lose focus; settle that first so Ctrl+S never saves a stale file.
-  const saveFromForm = (e) => {
+  const saveFromForm = (e: KeyboardEvent<HTMLDivElement>) => {
     if ((e.ctrlKey || e.metaKey) && e.key === "s") {
       e.preventDefault();
-      document.activeElement?.blur?.();
+      (document.activeElement as HTMLElement | null)?.blur?.();
       setTimeout(save, 0);
     }
   };
@@ -172,7 +189,7 @@ export default function Editor({ session, elevated, path, setTitle, guard }) {
             value={text}
             autoFocus
             onChange={(e) => setText(e.target.value)}
-            onScroll={(e) => gutter.current && (gutter.current.scrollTop = e.target.scrollTop)}
+            onScroll={(e) => gutter.current && (gutter.current.scrollTop = e.currentTarget.scrollTop)}
             onKeyUp={track}
             onClick={track}
             onSelect={track}
@@ -183,7 +200,7 @@ export default function Editor({ session, elevated, path, setTitle, guard }) {
               }
               if (e.key === "Tab") {
                 e.preventDefault();
-                const t = e.target;
+                const t = e.currentTarget;
                 const s = t.selectionStart;
                 setText(text.slice(0, s) + "  " + text.slice(t.selectionEnd));
                 requestAnimationFrame(() => (t.selectionStart = t.selectionEnd = s + 2));

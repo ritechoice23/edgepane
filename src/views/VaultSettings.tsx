@@ -1,10 +1,24 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { api, errText } from "../api.ts";
 import { useToast } from "../components/Toast.tsx";
 import { useVault } from "../components/Vault.tsx";
 import Modal from "../components/Modal.tsx";
+import type { Prefs, Profile, SavedSecret, Secret, VaultStatus } from "../types/core.ts";
 
-const Row = ({ name, help, children }) => (
+interface RevealState {
+  id: string;
+  name: string;
+  pw: string;
+  secret?: Secret;
+  err?: string;
+}
+
+interface ChangeState {
+  old: string;
+  next: string;
+}
+
+const Row = ({ name, help, children }: { name: string; help?: string; children?: ReactNode }) => (
   <div className="set-row">
     <div className="set-label">
       <div className="set-name">{name}</div>
@@ -14,18 +28,18 @@ const Row = ({ name, help, children }) => (
   </div>
 );
 
-const what = (s) => [s.password && "password", s.key && "SSH key", s.passphrase && "key passphrase", s.sudo && "sudo password"].filter(Boolean).join(", ") || "nothing";
+const what = (s: SavedSecret) => [s.password && "password", s.key && "SSH key", s.passphrase && "key passphrase", s.sudo && "sudo password"].filter(Boolean).join(", ") || "nothing";
 
 /** Saved logins: status of the encrypted vault, what is stored per server, and the master password controls. */
 export default function VaultSettings() {
   const toast = useToast();
   const vault = useVault();
-  const [st, setSt] = useState(null);
-  const [saved, setSaved] = useState({});
-  const [servers, setServers] = useState([]);
-  const [prefs, setPrefs] = useState(null);
-  const [reveal, setReveal] = useState(null); // { id, name, pw, secret? }
-  const [change, setChange] = useState(null); // { old, next }
+  const [st, setSt] = useState<VaultStatus | null>(null);
+  const [saved, setSaved] = useState<Record<string, SavedSecret>>({});
+  const [servers, setServers] = useState<Profile[]>([]);
+  const [prefs, setPrefs] = useState<Prefs | null>(null);
+  const [reveal, setReveal] = useState<RevealState | null>(null); // { id, name, pw, secret? }
+  const [change, setChange] = useState<ChangeState | null>(null); // { old, next }
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
@@ -50,7 +64,7 @@ export default function VaultSettings() {
     };
   }, [load]);
 
-  const act = async (fn, ok) => {
+  const act = async (fn: () => Promise<unknown>, ok?: string) => {
     setBusy(true);
     try {
       await fn();
@@ -64,7 +78,7 @@ export default function VaultSettings() {
   };
 
   if (!st || !prefs) return <div className="center muted">Loading…</div>;
-  const name = (id) => servers.find((s) => s.id === id)?.name || "Server removed from the list";
+  const name = (id: string) => servers.find((s) => s.id === id)?.name || "Server removed from the list";
   const ids = Object.keys(saved);
 
   return (
@@ -87,7 +101,7 @@ export default function VaultSettings() {
               </Row>
               <Row name="Lock automatically after" help="Idle time without connecting to a saved server.">
                 <select value={prefs.vaultLockMins} onChange={(e) => act(async () => setPrefs(await api.prefsSet({ ...prefs, vaultLockMins: Number(e.target.value) })))}>
-                  {[[5, "5 minutes"], [15, "15 minutes"], [30, "30 minutes"], [120, "2 hours"], [0, "Never"]].map(([v, l]) => (
+                  {([[5, "5 minutes"], [15, "15 minutes"], [30, "30 minutes"], [120, "2 hours"], [0, "Never"]] satisfies [number, string][]).map(([v, l]) => (
                     <option key={v} value={v}>{l}</option>
                   ))}
                   {![5, 15, 30, 120, 0].includes(prefs.vaultLockMins) && <option value={prefs.vaultLockMins}>{prefs.vaultLockMins} minutes</option>}
@@ -146,7 +160,7 @@ export default function VaultSettings() {
             </form>
           ) : (
             <div className="login-fields">
-              {[["Password", reveal.secret.password], ["Key passphrase", reveal.secret.passphrase], ["sudo password", reveal.secret.sudo]].filter(([, v]) => v).map(([l, v]) => (
+              {([["Password", reveal.secret.password], ["Key passphrase", reveal.secret.passphrase], ["sudo password", reveal.secret.sudo]] satisfies [string, string | null][]).filter((e): e is [string, string] => !!e[1]).map(([l, v]) => (
                 <label key={l}>{l}<input readOnly value={v} onFocus={(e) => e.target.select()} /></label>
               ))}
               {reveal.secret.keyPem && <label>Private key<textarea readOnly rows={6} className="mono" value={reveal.secret.keyPem} onFocus={(e) => e.target.select()} /></label>}

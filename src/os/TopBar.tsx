@@ -1,4 +1,8 @@
 import { useEffect, useRef, useState } from "react";
+import type { ReactNode } from "react";
+import type { NotifAction, WinState } from "./registry.tsx";
+import type { Profile, Session, SystemInfo } from "../types/core.ts";
+import type { ThemePref } from "../theme.ts";
 import { api as backend, errText } from "../api.ts";
 import { useThemePref } from "../theme.ts";
 import { formatCombo, useBindings } from "../shortcuts.ts";
@@ -26,7 +30,7 @@ const PowerIcon = () => (
   </svg>
 );
 
-const LockIcon = ({ open }) => (
+const LockIcon = ({ open }: { open: boolean }) => (
   <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
     <rect x="3" y="7" width="10" height="7" rx="1.8" />
     <path d={open ? "M5.5 7V5a2.5 2.5 0 0 1 4.9-.7" : "M5.5 7V5a2.5 2.5 0 0 1 5 0v2"} />
@@ -44,22 +48,32 @@ const PlusIcon = () => (
 );
 
 /** Centered server pill + dropdown: switch between open servers, reopen saved ones, add another. */
-function ServerSwitcher({ session, servers, activeId, active, onSwitch, onAdd, onClose }) {
+interface ServerSwitcherProps {
+  session: Session;
+  servers: Session[];
+  activeId: string | null;
+  active: boolean;
+  onSwitch: (id: string) => void;
+  onAdd: (profile: Profile | null) => void;
+  onClose: (id: string) => void;
+}
+
+function ServerSwitcher({ session, servers, activeId, active, onSwitch, onAdd, onClose }: ServerSwitcherProps) {
   const keys = useBindings();
   const allAlerts = useAlerts();
   const [open, setOpen] = useState(false);
-  const [saved, setSaved] = useState([]);
-  const state = (id) => {
+  const [saved, setSaved] = useState<Profile[]>([]);
+  const state = (id: string) => {
     const a = allAlerts.filter((x) => x.conn === id);
     return a.some((x) => x.severity === "crit") ? "bad" : a.length ? "warn" : "";
   };
-  const ref = useRef(null);
+  const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!open) return;
     backend.profilesList().then(setSaved).catch(() => {});
-    const off = (e) => !ref.current?.contains(e.target) && setOpen(false);
-    const esc = (e) => e.key === "Escape" && setOpen(false);
+    const off = (e: Event) => !ref.current?.contains(e.target as Node) && setOpen(false);
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
     window.addEventListener("pointerdown", off);
     window.addEventListener("keydown", esc);
     return () => {
@@ -70,14 +84,14 @@ function ServerSwitcher({ session, servers, activeId, active, onSwitch, onAdd, o
 
   useEffect(() => {
     if (!active) return;
-    const on = (e) => e.detail === "serverMenu" && setOpen((o) => !o);
+    const on = (e: Event) => (e as CustomEvent<string>).detail === "serverMenu" && setOpen((o) => !o);
     window.addEventListener("edgepane:action", on);
     return () => window.removeEventListener("edgepane:action", on);
   }, [active]);
 
   const openIds = new Set(servers.map((x) => x.profileId));
   const others = saved.filter((p) => !openIds.has(p.id));
-  const pick = (fn) => () => {
+  const pick = (fn: () => void) => () => {
     setOpen(false);
     fn();
   };
@@ -138,14 +152,14 @@ function ServerSwitcher({ session, servers, activeId, active, onSwitch, onAdd, o
 }
 
 /** The bell: a list of what needs attention, each with a short explanation and a button that goes straight to the fix. */
-export function Bell({ onAction }) {
+export function Bell({ onAction }: { onAction: (a: NotifAction) => void }) {
   const { count, crit } = useNotifications();
   const [open, setOpen] = useState(false);
-  const ref = useRef(null);
+  const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
-    const off = (e) => !ref.current?.contains(e.target) && setOpen(false);
-    const esc = (e) => e.key === "Escape" && setOpen(false);
+    const off = (e: Event) => !ref.current?.contains(e.target as Node) && setOpen(false);
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
     window.addEventListener("pointerdown", off);
     window.addEventListener("keydown", esc);
     return () => {
@@ -172,14 +186,23 @@ export function Bell({ onAction }) {
   );
 }
 
-function Menu({ label, items, className = "", title }) {
+interface MenuItem {
+  label?: string;
+  sep?: boolean;
+  disabled?: boolean;
+  checked?: boolean;
+  hint?: string;
+  run?: () => void;
+}
+
+function Menu({ label, items, className = "", title }: { label: ReactNode; items: MenuItem[]; className?: string; title?: string }) {
   const [open, setOpen] = useState(false);
-  const ref = useRef(null);
+  const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!open) return;
-    const off = (e) => !ref.current?.contains(e.target) && setOpen(false);
-    const esc = (e) => e.key === "Escape" && setOpen(false);
+    const off = (e: Event) => !ref.current?.contains(e.target as Node) && setOpen(false);
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
     window.addEventListener("pointerdown", off, true);
     window.addEventListener("keydown", esc);
     window.addEventListener("blur", off);
@@ -222,7 +245,7 @@ function Menu({ label, items, className = "", title }) {
 }
 
 /** 3d 4h / 5h 12m / 8m */
-export function fmtUptime(secs) {
+export function fmtUptime(secs: string | number | undefined): string {
   const s = Number(secs);
   if (!Number.isFinite(s) || s < 0) return "–";
   const d = Math.floor(s / 86400);
@@ -233,13 +256,35 @@ export function fmtUptime(secs) {
   return `${m}m`;
 }
 
-export default function TopBar({ session, wins, focusId, elevated, setElevated, onDisconnect, showDesktop, toggleMc, active, servers, activeId, onSwitch, onAddServer, onCloseServer, onHome, onAction, onSettings, openApp }) {
+export interface TopBarProps {
+  session: Session;
+  wins: WinState[];
+  focusId: string | null;
+  elevated: boolean;
+  setElevated: (v: boolean) => void;
+  onDisconnect: () => void;
+  showDesktop: () => void;
+  toggleMc: () => void;
+  active: boolean;
+  servers: Session[];
+  activeId: string | null;
+  onSwitch: (id: string) => void;
+  onAddServer: (profile: Profile | null) => void;
+  onCloseServer: (id: string) => void;
+  onHome: () => void;
+  onAction: (a: NotifAction) => void;
+  onSettings: (section?: string) => void;
+  /** Part of the shared desktop api spread in; the bar itself does not use it. */
+  openApp?: unknown;
+}
+
+export default function TopBar({ session, wins, focusId, elevated, setElevated, onDisconnect, showDesktop, toggleMc, active, servers, activeId, onSwitch, onAddServer, onCloseServer, onHome, onAction, onSettings }: TopBarProps) {
   const keys = useBindings();
   const toast = useToast();
   const [pref, setPref, resolved] = useThemePref();
-  const [info, setInfo] = useState(null);
+  const [info, setInfo] = useState<SystemInfo | null>(null);
   const [now, setNow] = useState(new Date());
-  const [power, setPower] = useState(null); // "reboot" | "poweroff"
+  const [power, setPower] = useState<"reboot" | "poweroff" | null>(null); // "reboot" | "poweroff"
   const [busy, setBusy] = useState(false);
   const cur = wins.find((w) => w.id === focusId && !w.min);
 
@@ -257,6 +302,7 @@ export default function TopBar({ session, wins, focusId, elevated, setElevated, 
   }, [session.id]);
 
   const runPower = async () => {
+    if (!power) return;
     setBusy(true);
     try {
       await backend.powerAction(session.id, power);
@@ -269,13 +315,14 @@ export default function TopBar({ session, wins, focusId, elevated, setElevated, 
     }
   };
 
-  const themeMenu = [["system", "Auto (match system)"], ["light", "Light"], ["dark", "Dark"]].map(([v, label]) => ({
+  const themeChoices: [ThemePref, string][] = [["system", "Auto (match system)"], ["light", "Light"], ["dark", "Dark"]];
+  const themeMenu: MenuItem[] = themeChoices.map(([v, label]) => ({
     label,
     checked: pref === v,
     run: () => setPref(v),
   }));
 
-  const powerMenu = [
+  const powerMenu: MenuItem[] = [
     { label: `Signed in as ${session.user}`, disabled: true },
     ...(session.isRoot ? [] : [{ label: "Run Files and Editor with sudo", checked: elevated, hint: formatCombo(keys.toggleSudo), run: () => setElevated(!elevated) }]),
     { sep: true },
@@ -293,25 +340,24 @@ export default function TopBar({ session, wins, focusId, elevated, setElevated, 
     <div className="topbar" data-tauri-drag-region>
       <div className="tb-left" data-tauri-drag-region>
         <button className="menu-btn desk-btn home-btn" onClick={() => onHome()} title={`Home: all your servers (${formatCombo(keys.home)})`}>
-          <UiIcon name="home" size={15} />
+          <UiIcon name="home" size={19} />
         </button>
-      <ServerSwitcher session={session} servers={servers} activeId={activeId} active={active} onSwitch={onSwitch} onAdd={onAddServer} onClose={onCloseServer} />
+        <ServerSwitcher session={session} servers={servers} activeId={activeId} active={active} onSwitch={onSwitch} onAdd={onAddServer} onClose={onCloseServer} />
         <button className="menu-btn desk-btn" onClick={showDesktop} title={`Show Desktop (${formatCombo(keys.showDesktop)})`}>
-          <svg width="15" height="15" viewBox="0 0 15 13" fill="none">
+          <svg width="16" height="16" viewBox="0 0 15 13" fill="none">
             <rect x="1" y="1" width="13" height="8" rx="1.5" stroke="currentColor" strokeWidth="1.3" />
             <path d="M5 12h5M7.5 9v3" stroke="currentColor" strokeWidth="1.3" />
           </svg>
         </button>
         <button className="menu-btn desk-btn" onClick={toggleMc} title={`All Windows (${formatCombo(keys.missionControl)})`}>
-          <svg width="15" height="15" viewBox="0 0 15 13" fill="none">
+          <svg width="16" height="16" viewBox="0 0 15 13" fill="none">
             <rect x="1" y="1" width="5.5" height="4.5" rx="1" stroke="currentColor" strokeWidth="1.2" />
             <rect x="8.5" y="1" width="5.5" height="4.5" rx="1" stroke="currentColor" strokeWidth="1.2" />
             <rect x="1" y="7.5" width="13" height="4.5" rx="1" stroke="currentColor" strokeWidth="1.2" />
           </svg>
         </button>
-        
-        <button className="menu-btn" onClick={() => window.dispatchEvent(new CustomEvent("edgepane:action", { detail: "spotlight" }))} title={`Search everything (${formatCombo(keys.spotlight)})`} aria-label="Search">
-          <UiIcon name="search" size={15} />
+        <button className="menu-btn desk-btn" onClick={() => window.dispatchEvent(new CustomEvent("edgepane:action", { detail: "spotlight" }))} title={`Search everything (${formatCombo(keys.spotlight)})`} aria-label="Search">
+          <UiIcon name="search" size={19} />
         </button>
       </div>
 

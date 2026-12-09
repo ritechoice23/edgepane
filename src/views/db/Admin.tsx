@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import type { DbDatabase, DbMyUser, DbPgUser, DbProcess, DbUser, DbVariables } from "../../types/db.ts";
 import { api, open, save } from "../../api.ts";
 import Modal from "../../components/Modal.tsx";
 import { useToast } from "../../components/Toast.tsx";
 import { PRIVILEGES, fmtNum } from "../../lib/dbutil.ts";
 import { Confirm, SqlPreview, errMsg } from "./ui.tsx";
+import type { DbCtx } from "./ui.tsx";
 import { UiIcon } from "../../components/Icons.tsx";
 
 // ------------------------------------------------------------------ users
@@ -14,7 +16,17 @@ const randomPassword = () => {
   return Array.from(b, (n) => a[n % a.length]).join("");
 };
 
-function PasswordField({ value, onChange }) {
+const isPgUser = (u: DbUser): u is DbPgUser => "superuser" in u;
+const isMyUser = (u: DbUser): u is DbMyUser => "plugin" in u;
+/** MySQL accounts are user@host; PostgreSQL roles have no host. */
+const hostOf = (u: DbUser): string | undefined => ("host" in u ? u.host : undefined);
+
+interface PasswordFieldProps {
+  value: string;
+  onChange: (v: string) => void;
+}
+
+function PasswordField({ value, onChange }: PasswordFieldProps) {
   return (
     <div className="db-pass">
       <input className="mono" type="text" value={value} onChange={(e) => onChange(e.target.value)} autoComplete="off" />
@@ -25,12 +37,20 @@ function PasswordField({ value, onChange }) {
   );
 }
 
-function NewUser({ ctx, onClose, onDone }) {
+type NewUserForm = { user: string; host: string; password: string; superuser: boolean; createdb: boolean; createrole: boolean };
+
+interface NewUserProps {
+  ctx: DbCtx;
+  onClose: () => void;
+  onDone: () => void;
+}
+
+function NewUser({ ctx, onClose, onDone }: NewUserProps) {
   const pg = ctx.engine === "postgres";
-  const [f, setF] = useState({ user: "", host: "%", password: randomPassword(), superuser: false, createdb: false, createrole: false });
-  const [stmts, setStmts] = useState(null);
+  const [f, setF] = useState<NewUserForm>({ user: "", host: "%", password: randomPassword(), superuser: false, createdb: false, createrole: false });
+  const [stmts, setStmts] = useState<string[] | null>(null);
   const [err, setErr] = useState("");
-  const set = (k, v) => setF((p) => ({ ...p, [k]: v }));
+  const set = <K extends keyof NewUserForm>(k: K, v: NewUserForm[K]) => setF((p) => ({ ...p, [k]: v }));
   const next = async () => {
     try {
       setStmts(await api.dbBuild(ctx.engine, "create_user", f));
@@ -91,13 +111,19 @@ function NewUser({ ctx, onClose, onDone }) {
   );
 }
 
-function SetPassword({ ctx, user, onClose }) {
+interface SetPasswordProps {
+  ctx: DbCtx;
+  user: DbUser;
+  onClose: () => void;
+}
+
+function SetPassword({ ctx, user, onClose }: SetPasswordProps) {
   const [pw, setPw] = useState(randomPassword());
-  const [stmts, setStmts] = useState(null);
+  const [stmts, setStmts] = useState<string[] | null>(null);
   const [err, setErr] = useState("");
   const next = async () => {
     try {
-      setStmts(await api.dbBuild(ctx.engine, "set_password", { user: user.user, host: user.host, password: pw }));
+      setStmts(await api.dbBuild(ctx.engine, "set_password", { user: user.user, host: hostOf(user), password: pw }));
     } catch (e) {
       setErr(errMsg(e));
     }
@@ -128,20 +154,31 @@ function SetPassword({ ctx, user, onClose }) {
   );
 }
 
-function GrantDialog({ ctx, user, revoke, dbs, onClose, onDone }) {
+type GrantLevel = "global" | "database" | "schema" | "all_tables" | "table";
+
+interface GrantDialogProps {
+  ctx: DbCtx;
+  user: DbUser;
+  revoke: boolean;
+  dbs: DbDatabase[];
+  onClose: () => void;
+  onDone: () => void;
+}
+
+function GrantDialog({ ctx, user, revoke, dbs, onClose, onDone }: GrantDialogProps) {
   const pg = ctx.engine === "postgres";
-  const levels = pg ? [["database", "A database"], ["schema", "A schema"], ["all_tables", "All tables in a schema"], ["table", "One table"]] : [["global", "Everything on the server"], ["database", "A database"], ["table", "One table"]];
-  const [level, setLevel] = useState(levels[0][0]);
+  const levels: [GrantLevel, string][] = pg ? [["database", "A database"], ["schema", "A schema"], ["all_tables", "All tables in a schema"], ["table", "One table"]] : [["global", "Everything on the server"], ["database", "A database"], ["table", "One table"]];
+  const [level, setLevel] = useState<GrantLevel>(levels[0][0]);
   const [target, setTarget] = useState({ db: dbs[0]?.name || "", schema: "public", table: "" });
-  const [privs, setPrivs] = useState([]);
+  const [privs, setPrivs] = useState<string[]>([]);
   const [opt, setOpt] = useState(false);
-  const [stmts, setStmts] = useState(null);
+  const [stmts, setStmts] = useState<string[] | null>(null);
   const [err, setErr] = useState("");
-  const list = pg ? PRIVILEGES.postgres[level] : PRIVILEGES.mysql.global;
+  const list = pg ? PRIVILEGES.postgres[level as keyof typeof PRIVILEGES.postgres] : PRIVILEGES.mysql.global;
   useEffect(() => setPrivs([]), [level]);
   const next = async () => {
     try {
-      setStmts(await api.dbBuild(ctx.engine, revoke ? "revoke" : "grant", { user: user.user, host: user.host, privileges: privs, target: { level, ...target }, grant_option: opt }));
+      setStmts(await api.dbBuild(ctx.engine, revoke ? "revoke" : "grant", { user: user.user, host: hostOf(user), privileges: privs, target: { level, ...target }, grant_option: opt }));
     } catch (e) {
       setErr(errMsg(e));
     }
@@ -152,7 +189,7 @@ function GrantDialog({ ctx, user, revoke, dbs, onClose, onDone }) {
   const needTable = level === "table";
   return (
     <Modal
-      title={`${revoke ? "Revoke privileges from" : "Grant privileges to"} ${user.user}${user.host ? "@" + user.host : ""}`}
+      title={`${revoke ? "Revoke privileges from" : "Grant privileges to"} ${user.user}${hostOf(user) ? "@" + hostOf(user) : ""}`}
       wide
       onClose={onClose}
       footer={
@@ -170,7 +207,7 @@ function GrantDialog({ ctx, user, revoke, dbs, onClose, onDone }) {
       <div className="form-grid">
         <label className="field">
           <span>Applies to</span>
-          <select value={level} onChange={(e) => setLevel(e.target.value)}>
+          <select value={level} onChange={(e) => setLevel(e.target.value as GrantLevel)}>
             {levels.map(([v, l]) => (
               <option key={v} value={v}>
                 {l}
@@ -221,14 +258,21 @@ function GrantDialog({ ctx, user, revoke, dbs, onClose, onDone }) {
   );
 }
 
-export function UsersPanel({ ctx, dbs }) {
+export interface UsersPanelProps {
+  ctx: DbCtx;
+  dbs: DbDatabase[];
+}
+
+type UserDialog = { kind: "new" | "password" | "grant" | "revoke" | "drop" };
+
+export function UsersPanel({ ctx, dbs }: UsersPanelProps) {
   const toast = useToast();
   const pg = ctx.engine === "postgres";
-  const [users, setUsers] = useState([]);
-  const [sel, setSel] = useState(null);
-  const [grants, setGrants] = useState([]);
+  const [users, setUsers] = useState<DbUser[]>([]);
+  const [sel, setSel] = useState<DbUser | null>(null);
+  const [grants, setGrants] = useState<string[]>([]);
   const [error, setError] = useState("");
-  const [dlg, setDlg] = useState(null);
+  const [dlg, setDlg] = useState<UserDialog | null>(null);
   const [q, setQ] = useState("");
 
   const load = useCallback(async () => {
@@ -236,7 +280,7 @@ export function UsersPanel({ ctx, dbs }) {
       const l = await api.dbUsers(ctx.id, ctx.engine);
       setUsers(l);
       setError("");
-      setSel((s) => (s && l.find((u) => u.user === s.user && u.host === s.host)) || l[0] || null);
+      setSel((s) => (s && l.find((u) => u.user === s.user && hostOf(u) === hostOf(s))) || l[0] || null);
     } catch (e) {
       setError(errMsg(e));
     }
@@ -248,7 +292,7 @@ export function UsersPanel({ ctx, dbs }) {
   const loadGrants = useCallback(async () => {
     if (!sel) return setGrants([]);
     try {
-      setGrants(await api.dbGrants(ctx.id, ctx.engine, sel.user, sel.host || ""));
+      setGrants(await api.dbGrants(ctx.id, ctx.engine, sel.user, hostOf(sel) || ""));
     } catch (e) {
       setGrants([`Could not read privileges: ${errMsg(e)}`]);
     }
@@ -257,10 +301,10 @@ export function UsersPanel({ ctx, dbs }) {
     loadGrants();
   }, [loadGrants]);
 
-  const shown = useMemo(() => users.filter((u) => `${u.user}@${u.host || ""}`.toLowerCase().includes(q.toLowerCase())), [users, q]);
-  const label = (u) => (pg ? u.user : `${u.user}@${u.host}`);
+  const shown = useMemo(() => users.filter((u) => `${u.user}@${hostOf(u) || ""}`.toLowerCase().includes(q.toLowerCase())), [users, q]);
+  const label = (u: DbUser) => (pg ? u.user : `${u.user}@${hostOf(u)}`);
   const ro = ctx.readonly;
-  const own = sel && sel.user === ctx.user;
+  const own = !!sel && sel.user === ctx.user;
 
   return (
     <div className="db-users">
@@ -272,8 +316,8 @@ export function UsersPanel({ ctx, dbs }) {
           {shown.map((u) => (
             <div key={label(u)} className={`tr-row leaf ${sel && label(sel) === label(u) ? "on" : ""}`} onClick={() => setSel(u)}>
               <span className="grow mono">{label(u)}</span>
-              {pg && u.superuser && <em>super</em>}
-              {pg && !u.login && <em>no login</em>}
+              {pg && isPgUser(u) && u.superuser && <em>super</em>}
+              {pg && isPgUser(u) && !u.login && <em>no login</em>}
             </div>
           ))}
         </div>
@@ -304,9 +348,11 @@ export function UsersPanel({ ctx, dbs }) {
                 Drop…
               </button>
             </div>
-            {pg && (
+            {pg && isPgUser(sel) && (
               <div className="db-flags">
-                {[["superuser", "Superuser"], ["createdb", "Create databases"], ["createrole", "Create roles"], ["login", "Can sign in"]].map(([k, l]) => (
+                {(
+                  [["superuser", "Superuser"], ["createdb", "Create databases"], ["createrole", "Create roles"], ["login", "Can sign in"]] as const
+                ).map(([k, l]) => (
                   <span key={k} className={`pill ${sel[k] ? "ok" : ""}`}>
                     {l}: {sel[k] ? "yes" : "no"}
                   </span>
@@ -315,7 +361,7 @@ export function UsersPanel({ ctx, dbs }) {
                 {sel.validUntil && <span className="pill">Valid until {sel.validUntil}</span>}
               </div>
             )}
-            {!pg && <div className="db-flags"><span className="pill">Sign-in method: {sel.plugin || "default"}</span></div>}
+            {!pg && isMyUser(sel) && <div className="db-flags"><span className="pill">Sign-in method: {sel.plugin || "default"}</span></div>}
             <h4>Privileges</h4>
             <pre className="db-ddl">{grants.length ? grants.join("\n") : "No privileges"}</pre>
           </>
@@ -324,9 +370,9 @@ export function UsersPanel({ ctx, dbs }) {
       </div>
 
       {dlg?.kind === "new" && <NewUser ctx={ctx} onDone={load} onClose={() => setDlg(null)} />}
-      {dlg?.kind === "password" && <SetPassword ctx={ctx} user={sel} onClose={() => setDlg(null)} />}
-      {(dlg?.kind === "grant" || dlg?.kind === "revoke") && <GrantDialog ctx={ctx} user={sel} revoke={dlg.kind === "revoke"} dbs={dbs} onDone={loadGrants} onClose={() => setDlg(null)} />}
-      {dlg?.kind === "drop" && (
+      {dlg?.kind === "password" && sel && <SetPassword ctx={ctx} user={sel} onClose={() => setDlg(null)} />}
+      {(dlg?.kind === "grant" || dlg?.kind === "revoke") && sel && <GrantDialog ctx={ctx} user={sel} revoke={dlg.kind === "revoke"} dbs={dbs} onDone={loadGrants} onClose={() => setDlg(null)} />}
+      {dlg?.kind === "drop" && sel && (
         <DropUser
           ctx={ctx}
           user={sel}
@@ -342,10 +388,18 @@ export function UsersPanel({ ctx, dbs }) {
   );
 }
 
-function DropUser({ ctx, user, own, onDone, onClose }) {
-  const [stmts, setStmts] = useState(null);
+interface DropUserProps {
+  ctx: DbCtx;
+  user: DbUser;
+  own: boolean;
+  onDone: () => void;
+  onClose: () => void;
+}
+
+function DropUser({ ctx, user, own, onDone, onClose }: DropUserProps) {
+  const [stmts, setStmts] = useState<string[] | null>(null);
   useEffect(() => {
-    api.dbBuild(ctx.engine, "drop_user", { user: user.user, host: user.host }).then(setStmts).catch(() => onClose());
+    api.dbBuild(ctx.engine, "drop_user", { user: user.user, host: hostOf(user) }).then(setStmts).catch(() => onClose());
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   if (!stmts) return null;
@@ -364,12 +418,16 @@ function DropUser({ ctx, user, own, onDone, onClose }) {
 
 // ------------------------------------------------------------------ tools
 
-function Processes({ ctx }) {
+interface ToolPaneProps {
+  ctx: DbCtx;
+}
+
+function Processes({ ctx }: ToolPaneProps) {
   const toast = useToast();
-  const [rows, setRows] = useState([]);
+  const [rows, setRows] = useState<DbProcess[]>([]);
   const [error, setError] = useState("");
   const [auto, setAuto] = useState(true);
-  const [kill, setKill] = useState(null);
+  const [kill, setKill] = useState<DbProcess | null>(null);
   const load = useCallback(async () => {
     try {
       setRows(await api.dbProcesses(ctx.id, ctx.engine));
@@ -452,10 +510,10 @@ function Processes({ ctx }) {
   );
 }
 
-function Variables({ ctx }) {
-  const [data, setData] = useState(null);
+function Variables({ ctx }: ToolPaneProps) {
+  const [data, setData] = useState<DbVariables | null>(null);
   const [error, setError] = useState("");
-  const [which, setWhich] = useState("variables");
+  const [which, setWhich] = useState<keyof DbVariables>("variables");
   const [q, setQ] = useState("");
   useEffect(() => {
     api.dbVariables(ctx.id, ctx.engine).then(setData).catch((e) => setError(errMsg(e)));
@@ -506,7 +564,14 @@ function Variables({ ctx }) {
   );
 }
 
-function Backups({ ctx, dbs, initialDb = "", mode = "" }) {
+interface BackupsProps {
+  ctx: DbCtx;
+  dbs: DbDatabase[];
+  initialDb?: string;
+  mode?: string;
+}
+
+function Backups({ ctx, dbs, initialDb = "", mode = "" }: BackupsProps) {
   const toast = useToast();
   const [db, setDb] = useState(mode === "backup" ? initialDb : "");
   const [busy, setBusy] = useState("");
@@ -583,13 +648,29 @@ function Backups({ ctx, dbs, initialDb = "", mode = "" }) {
   );
 }
 
-export function ToolsPanel({ ctx, dbs, initial = {} }) {
-  const [t, setT] = useState(initial.tab || "processes");
+type ToolsTab = "processes" | "variables" | "backups";
+
+/** What a Tools tab was opened with (e.g. straight to Back up for one database). */
+export interface ToolsInitial {
+  tab?: ToolsTab;
+  db?: string;
+  mode?: string;
+}
+
+export interface ToolsPanelProps {
+  ctx: DbCtx;
+  dbs: DbDatabase[];
+  initial?: ToolsInitial;
+}
+
+export function ToolsPanel({ ctx, dbs, initial = {} }: ToolsPanelProps) {
+  const [t, setT] = useState<ToolsTab>(initial.tab || "processes");
+  const tabs: [ToolsTab, string][] = [["processes", "connections"], ["variables", ctx.engine === "postgres" ? "settings" : "variables"], ["backups", "backup & restore"]];
   return (
     <div className="db-tools">
       <div className="db-sub">
         <div className="seg">
-          {[["processes", "connections"], ["variables", ctx.engine === "postgres" ? "settings" : "variables"], ["backups", "backup & restore"]].map(([k, l]) => (
+          {tabs.map(([k, l]) => (
             <button key={k} className={t === k ? "on" : ""} onClick={() => setT(k)}>
               {l}
             </button>

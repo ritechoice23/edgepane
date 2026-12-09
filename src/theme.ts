@@ -1,18 +1,47 @@
 import { useEffect, useState } from "react";
 
 // pref: "system" | "light" | "dark". Resolved theme lands on <html data-theme>.
+export type ThemePref = "system" | "light" | "dark";
+export type ResolvedTheme = "light" | "dark";
+
+/** The xterm colour theme built from the current tokens (ANSI colours only in the light theme). */
+export interface TermTheme {
+  background: string;
+  foreground: string;
+  cursor: string;
+  selectionBackground: string;
+  black?: string;
+  red?: string;
+  green?: string;
+  yellow?: string;
+  blue?: string;
+  magenta?: string;
+  cyan?: string;
+  white?: string;
+  brightBlack?: string;
+  brightRed?: string;
+  brightGreen?: string;
+  brightYellow?: string;
+  brightBlue?: string;
+  brightMagenta?: string;
+  brightCyan?: string;
+  brightWhite?: string;
+}
 const KEY = "edgepane.theme";
 const mq = window.matchMedia("(prefers-color-scheme: light)");
 
-export const getPref = () => localStorage.getItem(KEY) || "system";
-export const resolve = (pref = getPref()) => (pref === "system" ? (mq.matches ? "light" : "dark") : pref);
+export const getPref = (): ThemePref => {
+  const v = localStorage.getItem(KEY);
+  return v === "light" || v === "dark" ? v : "system";
+};
+export const resolve = (pref: ThemePref = getPref()): ResolvedTheme => (pref === "system" ? (mq.matches ? "light" : "dark") : pref);
 
 export function applyTheme() {
   document.documentElement.dataset.theme = resolve();
   window.dispatchEvent(new Event("themechange"));
 }
 
-export function setPref(pref) {
+export function setPref(pref: ThemePref) {
   localStorage.setItem(KEY, pref);
   window.dispatchEvent(new Event("themepref"));
   applyTheme();
@@ -24,19 +53,19 @@ export function initTheme() {
 }
 
 export function useThemePref() {
-  const [pref, setP] = useState(getPref());
+  const [pref, setP] = useState<ThemePref>(getPref());
   useEffect(() => {
     const on = () => setP(getPref());
     window.addEventListener("themepref", on);
     return () => window.removeEventListener("themepref", on);
   }, []);
-  return [pref, setPref, resolve(pref)];
+  return [pref, setPref, resolve(pref)] as const;
 }
 
-const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const css = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 
 /** xterm theme derived from the current tokens. */
-export function termTheme() {
+export function termTheme(): TermTheme {
   const light = document.documentElement.dataset.theme === "light";
   const base = { background: css("--term-bg"), foreground: css("--term-fg"), cursor: css("--accent"), selectionBackground: light ? "#b9d6ff" : "#2f4a7a" };
   return light

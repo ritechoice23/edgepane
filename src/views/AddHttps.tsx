@@ -2,23 +2,32 @@ import { useEffect, useMemo, useState } from "react";
 import { api } from "../api.ts";
 import Modal from "../components/Modal.tsx";
 import { reusable } from "../lib/certs.ts";
+import type { Cert, HttpsMethod, HttpsReq, Preflight, Site } from "../types/manage.ts";
 
-const METHODS = [
+const METHODS: ReadonlyArray<readonly [HttpsMethod, string, string]> = [
   ["letsencrypt", "Let's Encrypt", "Free, trusted by browsers, renews itself"],
   ["existing", "Existing certificate", "One already on this server covers these domains"],
   ["custom", "My own certificate", "Paste a certificate you bought or were given"],
   ["selfsigned", "Self-signed", "For testing or internal use; browsers will warn"],
 ];
 
-const valid = (d) => /^[A-Za-z0-9._*-]+$/.test(d) && d !== "_";
+const valid = (d: string) => /^[A-Za-z0-9._*-]+$/.test(d) && d !== "_";
+
+export interface AddHttpsProps {
+  id: string;
+  site: Site;
+  certs: Cert[];
+  onClose: () => void;
+  onStart: (req: HttpsReq) => void;
+}
 
 /** Put HTTPS on one website. `onStart(request)` begins the job. */
-export default function AddHttps({ id, site, certs, onClose, onStart }) {
+export default function AddHttps({ id, site, certs, onClose, onStart }: AddHttpsProps) {
   const domains = useMemo(() => site.domains.filter(valid), [site]);
   const [picked, setPicked] = useState(domains);
   const matches = useMemo(() => reusable(certs, picked), [certs, picked]);
   const options = METHODS.filter(([k]) => k !== "existing" || matches.length > 0);
-  const [method, setMethod] = useState("letsencrypt");
+  const [method, setMethod] = useState<HttpsMethod>("letsencrypt");
   const [email, setEmail] = useState("");
   const [agree, setAgree] = useState(false);
   const [redirect, setRedirect] = useState(true);
@@ -26,9 +35,9 @@ export default function AddHttps({ id, site, certs, onClose, onStart }) {
   const [key, setKey] = useState("");
   const [chain, setChain] = useState("");
   const [existing, setExisting] = useState("");
-  const [pf, setPf] = useState(null);
+  const [pf, setPf] = useState<Preflight | null>(null);
 
-  const eff = options.some(([k]) => k === method) ? method : "letsencrypt";
+  const eff: HttpsMethod = options.some(([k]) => k === method) ? method : "letsencrypt";
   const real = picked.filter((d) => !d.includes("*"));
   const realKey = real.join(",");
 
@@ -47,7 +56,7 @@ export default function AddHttps({ id, site, certs, onClose, onStart }) {
     };
   }, [id, eff, realKey]);
 
-  const toggle = (d) => setPicked((p) => (p.includes(d) ? p.filter((x) => x !== d) : [...p, d]));
+  const toggle = (d: string) => setPicked((p) => (p.includes(d) ? p.filter((x) => x !== d) : [...p, d]));
 
   const ok =
     picked.length > 0 &&
@@ -72,9 +81,9 @@ export default function AddHttps({ id, site, certs, onClose, onStart }) {
       existing: eff === "existing" ? existing || matches[0]?.name : null,
     });
 
-  const dnsRow = (d) => {
+  const dnsRow = (d: string) => {
     const hit = pf?.dns.find((x) => x.domain === d);
-    if (!hit) return null;
+    if (!pf || !hit) return null;
     if (hit.ips.length === 0) return <span className="pill bad">no DNS record</span>;
     const mine = hit.ips.some((ip) => pf.local.includes(ip));
     return <span className={`pill ${mine ? "ok" : "warn"}`}>{mine ? "points here" : `points to ${hit.ips[0]}`}</span>;
@@ -155,8 +164,8 @@ export default function AddHttps({ id, site, certs, onClose, onStart }) {
           <label className="field span2">
             <span>Certificate</span>
             <select value={existing || matches[0]?.name || ""} onChange={(e) => setExisting(e.target.value)}>
-              {matches.map((c) => (
-                <option key={c.name} value={c.name}>
+              {matches.map((c: Cert) => (
+                <option key={c.name} value={c.name ?? ""}>
                   {c.name} · {c.domains.join(", ")} · {c.daysLeft} days left
                 </option>
               ))}

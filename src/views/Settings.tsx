@@ -1,17 +1,42 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type Dispatch, type SetStateAction } from "react";
 import { api, errText } from "../api.ts";
 import { useToast } from "../components/Toast.tsx";
 import Modal from "../components/Modal.tsx";
 import { BrandIcon, UiIcon } from "../components/Icons.tsx";
 import { TARGETS, allPatterns, fieldsOf, globToRe, isOn, sameValue } from "./settingsSchema.ts";
+import type { Field as SettingField, Preset, Target, TargetMeta } from "./settingsSchema.ts";
+import type { OpenApp, AppViewProps } from "../os/registry.tsx";
+import type { Session } from "../types/core.ts";
+import type { ConfChange, KeyRef, UnitMode } from "../types/manage.ts";
+
+/** Unsaved edits by slot ("key@section"). */
+type Draft = Record<string, string>;
+
+/** A config file found on the server, with the target that knows how to edit it. */
+interface Inst {
+  key: string;
+  target: Target;
+  path: string;
+  meta: TargetMeta;
+}
+
+type LiveState = "loading" | "none" | "ok";
 
 const CAT_ORDER = ["Web", "PHP", "Databases", "Security"];
 
-const show = (v) => (v === "" ? "(empty)" : String(v));
+const show = (v: unknown) => (v === "" ? "(empty)" : String(v));
 
-function Field({ f, raw, live, draft, setDraft }) {
+interface FieldProps {
+  f: SettingField;
+  raw: string | null | undefined;
+  live: string | undefined;
+  draft: string | undefined;
+  setDraft: Dispatch<SetStateAction<Draft>>;
+}
+
+function Field({ f, raw, live, draft, setDraft }: FieldProps) {
   const edited = draft !== undefined;
-  const known = (v) => v !== undefined && v !== null;
+  const known = (v: string | null | undefined): v is string => v !== undefined && v !== null;
   const base = known(raw) ? raw : live; // what the server is really using, if we could find out
   const shown = edited ? draft : base;
   const slot = f.key + "@" + (f.section || "");
@@ -21,7 +46,7 @@ function Field({ f, raw, live, draft, setDraft }) {
       delete n[slot];
       return n;
     });
-  const set = (v) => setDraft((d) => ({ ...d, [slot]: v }));
+  const set = (v: string) => setDraft((d) => ({ ...d, [slot]: v }));
   const nothing = !known(base);
 
   let note = null;
@@ -70,11 +95,11 @@ function Field({ f, raw, live, draft, setDraft }) {
           <div className="set-input">
             <input
               value={shown ?? ""}
-              placeholder={f.placeholder || f.def || ""}
+              placeholder={(f.type === "text" && f.placeholder) || f.def || ""}
               inputMode={f.type === "number" ? "numeric" : undefined}
               onChange={(e) => set(f.type === "number" ? e.target.value.replace(/[^\d]/g, "") : e.target.value)}
             />
-            {f.unit && <span className="muted small">{f.unit}</span>}
+            {f.type === "number" && f.unit && <span className="muted small">{f.unit}</span>}
           </div>
         )}
       </div>
@@ -82,24 +107,24 @@ function Field({ f, raw, live, draft, setDraft }) {
   );
 }
 
-function Editor({ session, inst, openApp }) {
+function Editor({ session, inst, openApp }: { session: Session; inst: Inst; openApp: OpenApp }) {
   const toast = useToast();
   const { target, path, meta } = inst;
-  const [vals, setVals] = useState(null);
-  const [live, setLive] = useState({}); // what the running service reports, by key
-  const [liveState, setLiveState] = useState(meta.probe ? "loading" : "none");
-  const [draft, setDraft] = useState({});
+  const [vals, setVals] = useState<Record<string, string | null> | null>(null);
+  const [live, setLive] = useState<Record<string, string>>({}); // what the running service reports, by key
+  const [liveState, setLiveState] = useState<LiveState>(meta.probe ? "loading" : "none");
+  const [draft, setDraft] = useState<Draft>({});
   const [err, setErr] = useState("");
   const [saving, setSaving] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const [pending, setPending] = useState(false); // saved but service not yet restarted
 
-  const keys = useMemo(() => fieldsOf(target).map((f) => ({ key: f.key, section: f.section || null })), [target]);
+  const keys = useMemo((): KeyRef[] => fieldsOf(target).map((f) => ({ key: f.key, section: f.section || null })), [target]);
 
   const load = useCallback(async () => {
     try {
       const r = await api.confRead(session.id, path, target.style, keys);
-      const m = {};
+      const m: Record<string, string | null> = {};
       r.forEach((v, i) => (m[keys[i].key + "@" + (keys[i].section || "")] = v.value));
       setVals(m);
       setErr("");
@@ -111,7 +136,7 @@ function Editor({ session, inst, openApp }) {
     try {
       const names = keys.map((k) => k.key);
       const r = await api.confLive(session.id, meta.probe, names);
-      const l = {};
+      const l: Record<string, string> = {};
       r.forEach((v) => v.value != null && (l[v.key] = v.value));
       setLive(l);
       setLiveState(Object.keys(l).length ? "ok" : "none");
@@ -129,17 +154,17 @@ function Editor({ session, inst, openApp }) {
     load();
   }, [load, meta.probe]);
 
-  const slot = (f) => f.key + "@" + (f.section || "");
+  const slot = (f: SettingField) => f.key + "@" + (f.section || "");
   // What the server is using right now: the file's value, else the running service's.
-  const baseOf = (f) => vals?.[slot(f)] ?? live[f.key];
-  const effective = (f) => (draft[slot(f)] !== undefined ? draft[slot(f)] : baseOf(f));
-  const changes = fieldsOf(target)
+  const baseOf = (f: SettingField) => vals?.[slot(f)] ?? live[f.key];
+  const effective = (f: SettingField) => (draft[slot(f)] !== undefined ? draft[slot(f)] : baseOf(f));
+  const changes: ConfChange[] = fieldsOf(target)
     .filter((f) => draft[slot(f)] !== undefined && String(draft[slot(f)]).trim() !== "" && !sameValue(f, draft[slot(f)], baseOf(f)))
     .map((f) => ({ key: f.key, value: String(draft[slot(f)]).trim(), section: f.section || null }));
 
-  const applyPreset = (p) => {
+  const applyPreset = (p: Preset) => {
     // Only touch what would actually change; leave the server's own values alone otherwise.
-    const next = {};
+    const next: Draft = {};
     let same = 0;
     for (const f of fieldsOf(target)) {
       if (p.values[f.key] === undefined) continue;
@@ -155,13 +180,13 @@ function Editor({ session, inst, openApp }) {
     );
   };
 
-  const save = async (mode) => {
+  const save = async (mode: UnitMode) => {
     setConfirm(false);
     setSaving(true);
     try {
       const r = await api.confApply(session.id, path, target.style, changes, meta.check, meta.units, mode);
       toast(r.message);
-      setPending(mode === "none" && meta.needsRestart);
+      setPending(mode === "none" && !!meta.needsRestart);
       setDraft({});
       await load();
     } catch (e) {
@@ -226,7 +251,11 @@ function Editor({ session, inst, openApp }) {
 
       {vals &&
         target.groups.map((g) => {
-          const shown = g.fields.filter((f) => !f.when || Object.entries(f.when).every(([k, list]) => list.includes(effective(fieldsOf(target).find((x) => x.key === k)) ?? fieldsOf(target).find((x) => x.key === k)?.def)));
+          const shown = g.fields.filter((f) => !f.when || Object.entries(f.when).every(([k, list]) => {
+            const dep = fieldsOf(target).find((x) => x.key === k);
+            const cur = dep ? effective(dep) ?? dep.def : undefined;
+            return typeof cur === "string" && list.includes(cur);
+          }));
           if (!shown.length) return null;
           return (
             <section key={g.group} className="set-group">
@@ -278,17 +307,17 @@ function Editor({ session, inst, openApp }) {
   );
 }
 
-export default function Settings({ session, openApp }) {
-  const [insts, setInsts] = useState(null);
+export default function Settings({ session, openApp }: AppViewProps) {
+  const [insts, setInsts] = useState<Inst[] | null>(null);
   const [error, setError] = useState("");
-  const [selKey, setSelKey] = useState(null);
+  const [selKey, setSelKey] = useState<string | null>(null);
 
   useEffect(() => {
     let stop = false;
     (async () => {
       try {
         const found = await api.pathsExist(session.id, allPatterns());
-        const list = [];
+        const list: Inst[] = [];
         for (const t of TARGETS) {
           for (const p of found) {
             if (t.paths.some((g) => globToRe(g).test(p)) && !list.some((i) => i.path === p && i.target.id === t.id)) {
@@ -310,7 +339,7 @@ export default function Settings({ session, openApp }) {
   }, [session.id]);
 
   const sel = insts?.find((i) => i.key === selKey);
-  const groups = CAT_ORDER.map((c) => [c, (insts || []).filter((i) => i.target.cat === c)]).filter(([, l]) => l.length);
+  const groups = CAT_ORDER.map((c): [string, Inst[]] => [c, (insts || []).filter((i) => i.target.cat === c)]).filter(([, l]) => l.length);
 
   return (
     <div className="settings">

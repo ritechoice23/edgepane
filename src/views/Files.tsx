@@ -1,15 +1,35 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { KeyboardEvent } from "react";
 import { api, errText, open, save } from "../api.ts";
 import Modal from "../components/Modal.tsx";
 import ContextMenu from "../components/ContextMenu.tsx";
 import { useToast } from "../components/Toast.tsx";
 import { FsIcon, UiIcon } from "../components/Icons.tsx";
 import Permissions from "../components/Permissions.tsx";
+import type { ContextMenuItem } from "../components/ContextMenu.tsx";
+import type { AppViewProps } from "../os/registry.tsx";
+import type { FileEntry } from "../types/core.ts";
 
-const join = (dir, name) => (dir === "/" ? "/" + name : dir + "/" + name);
-const parent = (p) => p.replace(/\/[^/]+\/?$/, "") || "/";
+type SortKey = "name" | "mtime" | "size" | "mode" | "owner";
 
-function fmtSize(n) {
+/** A rename / delete / create dialog; `onOk` receives the trimmed text (empty for a plain confirmation). */
+interface Prompt {
+  title: string;
+  value?: string;
+  confirm?: boolean;
+  onOk: (v: string) => void;
+}
+
+interface ContextState {
+  x: number;
+  y: number;
+  entry: FileEntry | null;
+}
+
+const join = (dir: string, name: string) => (dir === "/" ? "/" + name : dir + "/" + name);
+const parent = (p: string) => p.replace(/\/[^/]+\/?$/, "") || "/";
+
+function fmtSize(n: number) {
   if (n < 1024) return `${n} B`;
   const u = ["KB", "MB", "GB", "TB"];
   let i = -1;
@@ -20,9 +40,9 @@ function fmtSize(n) {
   return `${n.toFixed(n < 10 ? 1 : 0)} ${u[i]}`;
 }
 
-const fmtDate = (s) => (s ? new Date(s * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "");
+const fmtDate = (s: number) => (s ? new Date(s * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "");
 
-const EXT = {
+const EXT: Record<string, string> = {
   image: "png jpg jpeg gif webp svg ico bmp avif",
   archive: "zip tar gz tgz bz2 xz 7z rar deb rpm",
   code: "js mjs ts tsx jsx py sh bash php rb go rs c h cpp java lua pl sql html css scss vue",
@@ -31,14 +51,14 @@ const EXT = {
   pdf: "pdf",
   text: "md txt rst",
 };
-const kindFor = (e) => {
+const kindFor = (e: FileEntry) => {
   if (e.is_dir) return "folder";
   if (e.is_link) return "link";
-  const x = e.name.split(".").pop().toLowerCase();
+  const x = (e.name.split(".").pop() ?? "").toLowerCase();
   return Object.entries(EXT).find(([, list]) => list.split(" ").includes(x))?.[0] || "file";
 };
 
-const COLS = [
+const COLS: { k: SortKey; label: string }[] = [
   { k: "name", label: "Name" },
   { k: "mtime", label: "Date Modified" },
   { k: "size", label: "Size" },
@@ -46,27 +66,27 @@ const COLS = [
   { k: "owner", label: "Owner" },
 ];
 
-export default function Files({ session, elevated, startPath, openApp, setTitle }) {
+export default function Files({ session, elevated, startPath, openApp, setTitle }: AppViewProps) {
   const toast = useToast();
   const id = session.id;
-  const root = useRef(null);
+  const root = useRef<HTMLDivElement>(null);
   const [path, setPath] = useState("");
   const [addr, setAddr] = useState("");
-  const [entries, setEntries] = useState([]);
-  const [sel, setSel] = useState(null);
+  const [entries, setEntries] = useState<FileEntry[]>([]);
+  const [sel, setSel] = useState<FileEntry | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const [prompt, setPrompt] = useState(null);
-  const [perm, setPerm] = useState(null); // { path, name }
-  const [hist, setHist] = useState({ stack: [], i: -1 });
+  const [prompt, setPrompt] = useState<Prompt | null>(null);
+  const [perm, setPerm] = useState<{ path: string; name: string } | null>(null);
+  const [hist, setHist] = useState<{ stack: string[]; i: number }>({ stack: [], i: -1 });
   const [hidden, setHidden] = useState(false);
-  const [sort, setSort] = useState({ k: "name", dir: 1 });
-  const [ctx, setCtx] = useState(null);
+  const [sort, setSort] = useState<{ k: SortKey; dir: number }>({ k: "name", dir: 1 });
+  const [ctx, setCtx] = useState<ContextState | null>(null);
   const histRef = useRef(hist);
   histRef.current = hist;
 
   const load = useCallback(
-    async (target, mode = "push") => {
+    async (target: string, mode: "push" | "keep" = "push") => {
       setLoading(true);
       setError("");
       try {
@@ -75,7 +95,7 @@ export default function Files({ session, elevated, startPath, openApp, setTitle 
         setAddr(l.path);
         setEntries(l.entries);
         setSel(null);
-        setTitle(l.path === "/" ? "Computer" : l.path.split("/").pop());
+        setTitle(l.path === "/" ? "Computer" : l.path.split("/").pop() ?? l.path);
         if (mode === "push") {
           const h = histRef.current;
           if (h.stack[h.i] !== l.path) setHist({ stack: [...h.stack.slice(0, h.i + 1), l.path], i: h.i + 1 });
@@ -102,19 +122,19 @@ export default function Files({ session, elevated, startPath, openApp, setTitle 
     return [...list].sort((a, b) => {
       if (a.is_dir !== b.is_dir) return a.is_dir ? -1 : 1;
       const x = a[k], y = b[k];
-      const c = typeof x === "string" ? x.localeCompare(y, undefined, { numeric: true, sensitivity: "base" }) : x - y;
+      const c = typeof x === "string" && typeof y === "string" ? x.localeCompare(y, undefined, { numeric: true, sensitivity: "base" }) : Number(x) - Number(y);
       return c * dir || a.name.localeCompare(b.name);
     });
   }, [entries, hidden, sort]);
 
-  const step = (d) => {
+  const step = (d: number) => {
     const i = hist.i + d;
     if (i < 0 || i >= hist.stack.length) return;
     setHist({ ...hist, i });
     load(hist.stack[i], "keep");
   };
 
-  const run = async (label, fn) => {
+  const run = async (label: string, fn: () => Promise<void>) => {
     try {
       await fn();
       if (label) toast(label);
@@ -124,7 +144,7 @@ export default function Files({ session, elevated, startPath, openApp, setTitle 
     }
   };
 
-  const openEntry = (e) => {
+  const openEntry = (e: FileEntry) => {
     const full = join(path, e.name);
     if (e.is_dir) load(full);
     else openApp("editor", { path: full });
@@ -133,12 +153,12 @@ export default function Files({ session, elevated, startPath, openApp, setTitle 
   const doUpload = async () => {
     const f = await open({ multiple: false, title: "Upload file" });
     if (typeof f !== "string") return;
-    const name = f.split(/[\\/]/).pop();
+    const name = f.split(/[\\/]/).pop() ?? "";
     toast(`Uploading ${name}…`);
     run(`Uploaded ${name}`, () => api.upload(id, f, join(path, name), elevated));
   };
 
-  const doDownload = async (e) => {
+  const doDownload = async (e: FileEntry | null) => {
     if (!e || e.is_dir) return;
     const dest = await save({ defaultPath: e.name });
     if (!dest) return;
@@ -151,15 +171,15 @@ export default function Files({ session, elevated, startPath, openApp, setTitle 
     }
   };
 
-  const doRename = (e) =>
+  const doRename = (e: FileEntry | null) =>
     e &&
     setPrompt({
       title: `Rename “${e.name}”`,
       value: e.name,
-      onOk: (v) => run("Renamed", () => api.renamePath(id, join(path, e.name), join(path, v), elevated)),
+      onOk: (v: string) => run("Renamed", () => api.renamePath(id, join(path, e.name), join(path, v), elevated)),
     });
 
-  const doDelete = (e) =>
+  const doDelete = (e: FileEntry | null) =>
     e &&
     setPrompt({
       title: `Delete “${e.name}”${e.is_dir ? " and everything in it" : ""}?`,
@@ -172,10 +192,10 @@ export default function Files({ session, elevated, startPath, openApp, setTitle 
   const newFile = () =>
     setPrompt({ title: "New file", value: "", onOk: (v) => run("File created", () => api.writeText(id, join(path, v), "", elevated)) });
 
-  const onKey = (ev) => {
-    if (ev.target.tagName === "INPUT") return;
+  const onKey = (ev: KeyboardEvent<HTMLDivElement>) => {
+    if ((ev.target as HTMLElement).tagName === "INPUT") return;
     const i = rows.findIndex((r) => r.name === sel?.name);
-    const move = (n) => {
+    const move = (n: number) => {
       const r = rows[Math.max(0, Math.min(rows.length - 1, n))];
       if (r) {
         setSel(r);
@@ -191,7 +211,7 @@ export default function Files({ session, elevated, startPath, openApp, setTitle 
     else if (ev.key === "F5") load(path, "keep");
   };
 
-  const places = [
+  const places: [string, string, string][] = [
     ["home", "Home", session.home],
     ["computer", "Computer", "/"],
     ["etc", "etc", "/etc"],
@@ -204,7 +224,7 @@ export default function Files({ session, elevated, startPath, openApp, setTitle 
   const crumbs = path.split("/").filter(Boolean);
   const hiddenCount = entries.filter((e) => e.name.startsWith(".")).length;
 
-  const menuFor = (e) =>
+  const menuFor = (e: FileEntry | null): ContextMenuItem[] =>
     e
       ? [
           { label: e.is_dir ? "Open" : "Open in Text Editor", run: () => openEntry(e) },
@@ -389,7 +409,7 @@ export default function Files({ session, elevated, startPath, openApp, setTitle 
                 onClick={() => {
                   const p = prompt;
                   setPrompt(null);
-                  p.onOk(p.value?.trim());
+                  p.onOk(p.value?.trim() ?? "");
                 }}
               >
                 {prompt.confirm ? "Delete" : "OK"}
@@ -406,7 +426,7 @@ export default function Files({ session, elevated, startPath, openApp, setTitle 
                 if (prompt.value?.trim()) {
                   const p = prompt;
                   setPrompt(null);
-                  p.onOk(p.value.trim());
+                  p.onOk(p.value?.trim() ?? "");
                 }
               }}
             >

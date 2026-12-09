@@ -6,16 +6,53 @@ import { UiIcon } from "../components/Icons.tsx";
 import { JobPanel, useJob } from "../components/Job.tsx";
 import { ACTION_TEXT, SERVICES, editable, exposure, isAnywhere, isDbPort, portCovers, rulePorts, ruleTitle, ruleToForm, sameApartFromNote, serviceName, touchesSsh, validAddr, validPorts } from "./firewall.ts";
 
-const BACKEND_NAME = { ufw: "UFW", firewalld: "firewalld" };
+import type { AppViewProps } from "../os/registry.tsx";
+import type { FwAction, FwBackend, FwDefaultDirection, FwPolicy, FwRule, FwStatus, Listening, NewRule } from "../types/security.ts";
+
+const BACKEND_NAME: Partial<Record<FwBackend, string>> = { ufw: "UFW", firewalld: "firewalld" };
+
+/** Form values of the rule dialog. */
+interface RuleFormState {
+  action: FwAction;
+  direction: "in" | "out";
+  preset: string;
+  port: string;
+  proto: string;
+  scope: "any" | "ip";
+  from: string;
+  comment: string;
+}
+
+/** What the dialog opens with; `editing` is the rule being edited, when there is one. */
+type RuleDraft = Partial<RuleFormState> & { editing?: FwRule };
+
+type Confirm =
+  | { kind: "off" }
+  | { kind: "open-all" }
+  | { kind: "ssh"; rule: FwRule }
+  | { kind: "ssh-edit"; old: FwRule; next: NewRule };
+
+const isPolicy = (v: string): v is FwPolicy => v === "allow" || v === "deny" || v === "reject";
+
+type FwTab = "rules" | "ports" | "banned";
 
 // ---------------------------------------------------------------- add rule
 
-function RuleForm({ fw, sshPorts, initial, editing, onClose, onSave }) {
-  const ufw = fw.backend === "ufw";
-  const [f, setF] = useState({ action: "allow", direction: "in", preset: "", port: "", proto: "tcp", scope: "any", from: "", comment: "", ...initial });
-  const set = (k, v) => setF((p) => ({ ...p, [k]: v }));
+export interface RuleFormProps {
+  fw: FwStatus;
+  sshPorts: number[];
+  initial: RuleDraft;
+  editing: boolean;
+  onClose: () => void;
+  onSave: (rule: NewRule) => void;
+}
 
-  const pick = (id) => {
+function RuleForm({ fw, sshPorts, initial, editing, onClose, onSave }: RuleFormProps) {
+  const ufw = fw.backend === "ufw";
+  const [f, setF] = useState<RuleFormState>({ action: "allow", direction: "in", preset: "", port: "", proto: "tcp", scope: "any", from: "", comment: "", ...initial });
+  const set = <K extends keyof RuleFormState>(k: K, v: RuleFormState[K]) => setF((p) => ({ ...p, [k]: v }));
+
+  const pick = (id: string) => {
     const s = SERVICES.find((x) => x.id === id);
     setF((p) => (s ? { ...p, preset: id, port: s.port, proto: s.proto || "", comment: p.comment || s.short } : { ...p, preset: "" }));
   };
@@ -29,6 +66,12 @@ function RuleForm({ fw, sshPorts, initial, editing, onClose, onSave }) {
   const blocksSsh = f.direction === "in" && (f.action === "deny" || f.action === "reject") && f.port.trim() && portsOk && f.scope === "any" && sshPorts.some((p) => portCovers(f.port, p));
   const publicDb = f.action === "allow" && f.direction === "in" && f.scope === "any" && f.port.split(",").some((p) => isDbPort(p.trim()));
 
+  const actions: Array<[FwAction, string, string]> = [
+    ["allow", "Allow", "Let this traffic through"],
+    ["deny", "Block", "Silently drop it"],
+    ["reject", "Reject", "Drop and tell the sender"],
+    ...(ufw ? [["limit", "Rate-limit", "Allow, but slow down abusers"] satisfies [FwAction, string, string]] : []),
+  ];
   const dir = f.direction === "in" ? "incoming" : "outgoing";
   const what = f.port.trim() ? `${(f.proto || "TCP and UDP").toUpperCase()} port ${f.port.trim()}` : "all traffic";
   const who = f.scope === "ip" ? (f.from.trim() || "…") : "anywhere";
@@ -54,12 +97,7 @@ function RuleForm({ fw, sshPorts, initial, editing, onClose, onSave }) {
         <div className="field span2">
           <span>What should happen?</span>
           <div className="kind-row">
-            {[
-              ["allow", "Allow", "Let this traffic through"],
-              ["deny", "Block", "Silently drop it"],
-              ["reject", "Reject", "Drop and tell the sender"],
-              ...(ufw ? [["limit", "Rate-limit", "Allow, but slow down abusers"]] : []),
-            ].map(([k, t, d]) => (
+            {actions.map(([k, t, d]) => (
               <button key={k} className={`kind ${f.action === k ? "on" : ""}`} onClick={() => set("action", k)}>
                 <b>{t}</b>
                 <small>{d}</small>
@@ -152,15 +190,17 @@ function RuleForm({ fw, sshPorts, initial, editing, onClose, onSave }) {
 
 // -------------------------------------------------------------------- app
 
-export default function Firewall({ session, active }) {
+export interface FirewallProps extends Pick<AppViewProps, "session" | "active"> {}
+
+export default function Firewall({ session, active }: FirewallProps) {
   const toast = useToast();
   const id = session.id;
-  const [fw, setFw] = useState(null);
+  const [fw, setFw] = useState<FwStatus | null>(null);
   const [error, setError] = useState("");
-  const [tab, setTab] = useState("rules");
+  const [tab, setTab] = useState<FwTab>("rules");
   const [busy, setBusy] = useState(false);
-  const [adding, setAdding] = useState(null);
-  const [confirm, setConfirm] = useState(null);
+  const [adding, setAdding] = useState<RuleDraft | null>(null);
+  const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [q, setQ] = useState("");
 
   const load = useCallback(async () => {
@@ -185,7 +225,7 @@ export default function Firewall({ session, active }) {
   const sshPort = sshPorts[0];
 
   /** Run a change, then refresh. */
-  const act = async (fn, ok) => {
+  const act = async (fn: () => Promise<unknown>, ok?: string) => {
     setBusy(true);
     try {
       await fn();
@@ -197,29 +237,6 @@ export default function Firewall({ session, active }) {
       load();
     }
   };
-
-  const addRule = (rule) => act(() => api.fwAdd(id, fw.backend, fw.zone, rule), "Rule added");
-  /** There is no in-place edit in UFW/firewalld: apply the new rule, then drop the old one (never a gap). */
-  const editRule = (old, n) =>
-    act(async () => {
-      if (sameApartFromNote(old, n)) {
-        await api.fwRemove(id, fw.backend, fw.zone, old.refs);
-        await api.fwAdd(id, fw.backend, fw.zone, n);
-      } else {
-        await api.fwAdd(id, fw.backend, fw.zone, n);
-        await api.fwRemove(id, fw.backend, fw.zone, old.refs);
-      }
-    }, "Rule updated");
-  const doRemove = (r) => act(() => api.fwRemove(id, fw.backend, fw.zone, r.refs), "Rule removed");
-  const removeRule = (r) => (fw.active && touchesSsh(r, sshPorts) ? setConfirm({ kind: "ssh", rule: r }) : doRemove(r));
-  const toggle = (on) => (on ? act(() => api.fwEnable(id, fw.backend, fw.zone, true, sshPort), "Firewall is on") : setConfirm({ kind: "off" }));
-  const setDefault = (direction, policy) => {
-    if (direction === "incoming" && policy === "allow") return setConfirm({ kind: "open-all" });
-    act(() => api.fwDefault(id, direction, policy, sshPort), "Default updated");
-  };
-
-  const pkg = fw && ["dnf", "yum", "zypper"].includes(fw.pm) ? "firewalld" : "ufw";
-  const install = () => start(`Installing ${pkg}`, (jid) => api.appInstall(id, jid, fw.pm, [pkg]));
 
   if (!fw) {
     return (
@@ -233,6 +250,29 @@ export default function Firewall({ session, active }) {
       </div>
     );
   }
+
+  const addRule = (rule: NewRule) => act(() => api.fwAdd(id, fw.backend, fw.zone, rule), "Rule added");
+  /** There is no in-place edit in UFW/firewalld: apply the new rule, then drop the old one (never a gap). */
+  const editRule = (old: FwRule, n: NewRule) =>
+    act(async () => {
+      if (sameApartFromNote(old, n)) {
+        await api.fwRemove(id, fw.backend, fw.zone, old.refs);
+        await api.fwAdd(id, fw.backend, fw.zone, n);
+      } else {
+        await api.fwAdd(id, fw.backend, fw.zone, n);
+        await api.fwRemove(id, fw.backend, fw.zone, old.refs);
+      }
+    }, "Rule updated");
+  const doRemove = (r: FwRule) => act(() => api.fwRemove(id, fw.backend, fw.zone, r.refs), "Rule removed");
+  const removeRule = (r: FwRule) => (fw.active && touchesSsh(r, sshPorts) ? setConfirm({ kind: "ssh", rule: r }) : doRemove(r));
+  const toggle = (on: boolean) => (on ? act(() => api.fwEnable(id, fw.backend, fw.zone, true, sshPort), "Firewall is on") : setConfirm({ kind: "off" }));
+  const setDefault = (direction: FwDefaultDirection, policy: FwPolicy) => {
+    if (direction === "incoming" && policy === "allow") return setConfirm({ kind: "open-all" });
+    act(() => api.fwDefault(id, direction, policy, sshPort), "Default updated");
+  };
+
+  const pkg = fw && ["dnf", "yum", "zypper"].includes(fw.pm) ? "firewalld" : "ufw";
+  const install = () => start(`Installing ${pkg}`, (jid) => api.appInstall(id, jid, fw.pm, [pkg]));
 
   const none = fw.backend === "none";
   const open = fw.defaultIn === "allow";
@@ -250,8 +290,8 @@ export default function Firewall({ session, active }) {
   const ports = fw.listening.filter((l) => !q || `${l.port} ${l.process} ${serviceName(l.port, l.proto)}`.toLowerCase().includes(q.toLowerCase()));
   const banned = fw.jails.reduce((n, j) => n + j.banned.length, 0);
 
-  const blockPort = (l) => addRule({ action: "deny", direction: "in", proto: l.proto, port: String(l.port), from: "", comment: "" });
-  const allowPort = (l) => addRule({ action: "allow", direction: "in", proto: l.proto, port: String(l.port), from: "", comment: serviceName(l.port, l.proto) || l.process });
+  const blockPort = (l: Listening) => addRule({ action: "deny", direction: "in", proto: l.proto, port: String(l.port), from: "", comment: "" });
+  const allowPort = (l: Listening) => addRule({ action: "allow", direction: "in", proto: l.proto, port: String(l.port), from: "", comment: serviceName(l.port, l.proto) || l.process });
 
   return (
     <div className="page fw">
@@ -321,7 +361,7 @@ export default function Firewall({ session, active }) {
                 <div className="fw-defaults">
                   <label>
                     <span className="muted">Incoming by default</span>
-                    <select value={fw.defaultIn} disabled={busy} onChange={(e) => setDefault("incoming", e.target.value)}>
+                    <select value={fw.defaultIn} disabled={busy} onChange={(e) => isPolicy(e.target.value) && setDefault("incoming", e.target.value)}>
                       <option value="deny">Deny (recommended)</option>
                       <option value="reject">Reject</option>
                       <option value="allow">Allow everything</option>
@@ -329,7 +369,7 @@ export default function Firewall({ session, active }) {
                   </label>
                   <label>
                     <span className="muted">Outgoing by default</span>
-                    <select value={fw.defaultOut} disabled={busy} onChange={(e) => setDefault("outgoing", e.target.value)}>
+                    <select value={fw.defaultOut} disabled={busy} onChange={(e) => isPolicy(e.target.value) && setDefault("outgoing", e.target.value)}>
                       <option value="allow">Allow (recommended)</option>
                       <option value="deny">Deny</option>
                       <option value="reject">Reject</option>
@@ -396,6 +436,7 @@ export default function Firewall({ session, active }) {
                 <tbody>
                   {ports.map((l) => {
                     const ex = exposure(l, fw);
+                    const rule = ex.rule;
                     return (
                       <tr key={`${l.proto}${l.port}`}>
                         <td className="mono">
@@ -410,7 +451,7 @@ export default function Firewall({ session, active }) {
                           {ex.state === "local" && <span className="pill">Not reachable</span>}
                           {ex.state === "off" && <span className="pill bad">Exposed (firewall off)</span>}
                           {ex.state === "open" && <span className="pill warn">Open</span>}
-                          {ex.state === "limited" && <span className="pill ok">Limited to {ex.rule.from}</span>}
+                          {ex.state === "limited" && <span className="pill ok">Limited to {ex.rule?.from}</span>}
                           {ex.state === "blocked" && <span className="pill ok">Blocked</span>}
                         </td>
                         <td className="actions">
@@ -419,8 +460,8 @@ export default function Firewall({ session, active }) {
                               Allow
                             </button>
                           )}
-                          {(ex.state === "open" || ex.state === "limited") && (ex.rule ? (
-                            <button className="btn sm danger" disabled={busy} onClick={() => removeRule(ex.rule)} title="Removes the rule that allows it">
+                          {(ex.state === "open" || ex.state === "limited") && (rule ? (
+                            <button className="btn sm danger" disabled={busy} onClick={() => removeRule(rule)} title="Removes the rule that allows it">
                               Close
                             </button>
                           ) : (
@@ -487,7 +528,7 @@ export default function Firewall({ session, active }) {
             setAdding(null);
             if (!old) return addRule(r);
             // Changing an SSH rule so it no longer allows SSH would cut this connection.
-            const keeps = touchesSsh({ ...r, port: r.port }, sshPorts) || (r.port === "" && r.from === "" && r.action === "allow");
+            const keeps = touchesSsh({ ...r, label: "" }, sshPorts) || (r.port === "" && r.from === "" && r.action === "allow");
             if (fw.active && touchesSsh(old, sshPorts) && !keeps) return setConfirm({ kind: "ssh-edit", old, next: r });
             editRule(old, r);
           }}

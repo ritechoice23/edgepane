@@ -1,3 +1,5 @@
+import type { ReactNode } from "react";
+import type { SimpleIcon } from "simple-icons";
 import {
   siNginx, siApache, siCaddy, siHaproxy, siLetsencrypt, siPhp, siComposer, siNodedotjs, siPython, siPypi, siGo, siRust, siOpenjdk,
   siRuby, siMariadb, siPostgresql, siRedis, siSqlite, siDocker, siGit, siAnsible, siCurl, siGnubash, siVim, siNeovim, siTmux,
@@ -5,7 +7,7 @@ import {
 } from "simple-icons";
 
 // Official brand marks (bundled from simple-icons, so they work offline on the desktop).
-const BRAND = {
+const BRAND: Record<string, SimpleIcon> = {
   nginx: siNginx, apache: siApache, caddy: siCaddy, haproxy: siHaproxy, certbot: siLetsencrypt, php: siPhp, composer: siComposer,
   nodejs: siNodedotjs, python3: siPython, pip: siPypi, golang: siGo, rust: siRust, java: siOpenjdk, ruby: siRuby, mariadb: siMariadb,
   postgresql: siPostgresql, redis: siRedis, sqlite: siSqlite, docker: siDocker, git: siGit, ansible: siAnsible, curl: siCurl,
@@ -13,9 +15,12 @@ const BRAND = {
   ubuntu: siUbuntu, linux: siLinux, bash: siGnubash, ffmpeg: siFfmpeg, wireguard: siWireguard, zsh: siZsh, npm: siNpm,
   "mariadb-client": siMariadb, "mysql-client": siMysql, "postgresql-client": siPostgresql, "certbot-nginx": siLetsencrypt, "certbot-apache": siLetsencrypt,
 };
-const brandOf = (id) => BRAND[id] || (id.startsWith("php-") ? siPhp : null);
+const brandOf = (id: string): SimpleIcon | null => BRAND[id] || (id.startsWith("php-") ? siPhp : null);
 
-const CAT = {
+/** [stroke path, [light hue, dark hue]] */
+type Glyph = [string, [string, string]];
+
+const CAT: Record<string, Glyph> = {
   Tools: ["M14.7 6.3a4 4 0 0 0-5 5L3 18l3 3 6.7-6.7a4 4 0 0 0 5-5l-2.5 2.5-2-.5-.5-2z", ["#94a3b8", "#475569"]],
   Security: ["M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z", ["#f472b6", "#be185d"]],
   DevOps: ["M4 7h16M4 12h16M4 17h16M8 5v4M16 10v4M10 15v4", ["#818cf8", "#4f46e5"]],
@@ -24,13 +29,13 @@ const CAT = {
   Web: ["M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c2.5 2.6 3.7 5.6 3.7 9s-1.2 6.4-3.7 9c-2.5-2.6-3.7-5.6-3.7-9S9.5 5.6 12 3z", ["#2dd4bf", "#0e8f87"]],
 };
 
-const lum = (hex) => {
+const lum = (hex: string) => {
   const [r, g, b] = [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 };
 
 // Tinted tile + glyph for things without a brand mark: [stroke path(s), hue pair]
-const PLAIN = {
+const PLAIN: Record<string, Glyph> & { _: Glyph } = {
   supervisor: ["M4 7h16M4 12h16M4 17h16M8 5v4M16 10v4M10 15v4", ["#818cf8", "#4f46e5"]],
   btop: ["M3 18l5-6 4 3 5-8 4 5", ["#34d399", "#0d9488"]],
   htop: ["M3 18l5-6 4 3 5-8 4 5", ["#34d399", "#0d9488"]],
@@ -46,7 +51,14 @@ const PLAIN = {
   _: ["M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5L12 12l8-4.5M12 12v9", ["#94a3b8", "#475569"]],
 };
 
-function Tile({ size, bg, children, round = 0.23 }) {
+interface TileProps {
+  size: number;
+  bg: string;
+  children?: ReactNode;
+  round?: number;
+}
+
+function Tile({ size, bg, children, round = 0.23 }: TileProps) {
   return (
     <div className="brand-tile" style={{ width: size, height: size, borderRadius: size * round, background: bg }}>
       {children}
@@ -55,7 +67,15 @@ function Tile({ size, bg, children, round = 0.23 }) {
 }
 
 /** App-store style icon: official brand mark when one exists, otherwise a drawn glyph. */
-export function BrandIcon({ id, size = 48, cat }) {
+export interface BrandIconProps {
+  /** app id from the catalog (nginx, php-8.3, ...); unknown ids get a generic glyph */
+  id: string;
+  size?: number;
+  /** catalog category, used for the glyph when there is no brand mark */
+  cat?: string;
+}
+
+export function BrandIcon({ id, size = 48, cat }: BrandIconProps) {
   const b = brandOf(id);
   if (b) {
     const light = lum(b.hex) > 0.72;
@@ -67,7 +87,7 @@ export function BrandIcon({ id, size = 48, cat }) {
       </Tile>
     );
   }
-  const [d, [c1, c2]] = PLAIN[id] || CAT[cat] || PLAIN._;
+  const [d, [c1, c2]] = PLAIN[id] || CAT[cat ?? ""] || PLAIN._;
   return (
     <Tile size={size} bg={`linear-gradient(150deg, ${c1}, ${c2})`}>
       <svg viewBox="0 0 24 24" width={size * 0.55} height={size * 0.55} fill="none" stroke="#fff" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
@@ -139,7 +159,16 @@ const UI = {
   sort: "M7 10l5-5 5 5M7 14l5 5 5-5",
 };
 
-export function UiIcon({ name, size = 16, stroke = 1.7, className = "" }) {
+export type UiIconName = keyof typeof UI;
+
+export interface UiIconProps {
+  name: UiIconName;
+  size?: number;
+  stroke?: number;
+  className?: string;
+}
+
+export function UiIcon({ name, size = 16, stroke = 1.7, className = "" }: UiIconProps) {
   return (
     <svg className={className} width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={stroke} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <path d={UI[name] || UI.doc} />
@@ -148,7 +177,7 @@ export function UiIcon({ name, size = 16, stroke = 1.7, className = "" }) {
 }
 
 // ---- Files app: sidebar places and file-type icons (colored line icons) ----
-const FS = {
+const FS: Record<string, [string, string]> & { file: [string, string] } = {
   home: ["M4 11l8-7 8 7M6 10v10h4v-6h4v6h4V10", "#3b9cff"],
   computer: ["M4 5h16v10H4zM9 19h6M12 15v4", "#8b95a7"],
   etc: ["M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM19.4 13a7.6 7.6 0 0 0 0-2l2-1.5-2-3.4-2.3.9a7.6 7.6 0 0 0-1.7-1L15 3.5h-4l-.4 2.5a7.6 7.6 0 0 0-1.7 1L6.6 6.1l-2 3.4 2 1.5a7.6 7.6 0 0 0 0 2l-2 1.5 2 3.4 2.3-.9a7.6 7.6 0 0 0 1.7 1l.4 2.5h4l.4-2.5a7.6 7.6 0 0 0 1.7-1l2.3.9 2-3.4z", "#8b95a7"],
@@ -168,7 +197,14 @@ const FS = {
   link: ["M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1", "#38bdf8"],
 };
 
-export function FsIcon({ kind, size = 16 }) {
+export type FsIconKind = keyof typeof FS;
+
+export interface FsIconProps {
+  kind: FsIconKind;
+  size?: number;
+}
+
+export function FsIcon({ kind, size = 16 }: FsIconProps) {
   const [d, color] = FS[kind] || FS.file;
   return (
     <svg className="fs-ico" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">

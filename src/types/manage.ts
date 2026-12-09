@@ -1,0 +1,188 @@
+export type SiteKind = "static" | "php" | "proxy";
+
+export interface Site {
+  id: string;
+  server: string;
+  name: string;
+  file: string;
+  enabled: boolean;
+  canToggle: boolean;
+  domains: string[];
+  root: string | null;
+  ports: string[];
+  ssl: boolean;
+  kind: string;
+  upstream: string | null;
+  /** First certificate file the site's config points at. */
+  cert: string | null;
+}
+
+export interface WebServer {
+  name: string;
+  state: string;
+}
+
+export interface Sites {
+  servers: WebServer[];
+  tools: string[];
+  sites: Site[];
+}
+
+export interface NewSite {
+  server: "nginx" | "apache";
+  name: string;
+  domain: string;
+  kind: SiteKind;
+  repo?: string | null;
+  branch?: string | null;
+  subdir?: string | null;
+  port?: number | null;
+}
+
+/** ini: `key = value` with [sections]; eq: same, `#` comments; space: `key value`; directive: `key value;` */
+export type ConfStyle = "ini" | "eq" | "space" | "directive";
+
+export interface KeyRef {
+  key: string;
+  section?: string | null;
+}
+
+export interface ConfValue {
+  key: string;
+  value: string | null;
+}
+
+export interface ConfChange {
+  key: string;
+  value: string;
+  section?: string | null;
+}
+
+export interface ApplyResult {
+  message: string;
+}
+
+export type UnitMode = "reload" | "restart" | "none";
+
+export type PowerAction = "reboot" | "poweroff";
+export type CronScope = "user" | "root";
+
+export interface CronTimer {
+  unit: string;
+  state: string;
+  next: string;
+  last: string;
+  runs: string;
+  desc: string;
+}
+
+/** Note: the Rust side serializes these two fields in snake_case. */
+export interface CronInfo {
+  service: string | null;
+  service_state: string;
+  service_enabled: string;
+  timers: CronTimer[];
+  system: string[];
+}
+
+export interface Upgradable {
+  name: string;
+  from: string;
+  to: string;
+  security: boolean;
+}
+
+export interface UpdateInfo {
+  pm: string;
+  upgradable: Upgradable[];
+  rebootRequired: boolean;
+  /** Unix seconds of the last package index refresh. */
+  checkedAt: number | null;
+}
+
+export type UpdateAction = "refresh" | "upgrade" | "full" | "autoremove" | "clean";
+
+export interface Repo {
+  id: string;
+  file: string;
+  /** list | sources | ... */
+  kind: string;
+  /** Line number (list) or stanza / section index. */
+  index: number;
+  name: string;
+  uri: string;
+  suite: string;
+  components: string;
+  enabled: boolean;
+  removable: boolean;
+  section: string | null;
+}
+
+export interface Repos {
+  pm: string;
+  repos: Repo[];
+}
+
+export interface Cert {
+  /** Primary certificate file (the full chain when there is one). */
+  path: string;
+  /** Other files that hold the same certificate. */
+  paths: string[];
+  /** Let's Encrypt certificate name, when managed by certbot. */
+  name: string | null;
+  /** letsencrypt | caddy | acme.sh | self-signed | custom */
+  kind: string;
+  /** How certbot renews it: nginx, apache, webroot, standalone, manual... */
+  auth: string | null;
+  subject: string;
+  issuer: string;
+  domains: string[];
+  notBefore: string;
+  notAfter: string;
+  expires: number;
+  daysLeft: number;
+  selfSigned: boolean;
+  fingerprint: string;
+  /** A website's config points at this certificate (so its expiry matters). */
+  used: boolean;
+}
+
+export interface CertScan {
+  tools: string[];
+  /** timer | cron | none: whether something renews certificates automatically. */
+  renewal: string;
+  certs: Cert[];
+  /** Certificate files that website configs point at, readable or not. */
+  usedFiles: number;
+}
+
+export interface DnsCheck {
+  domain: string;
+  ips: string[];
+}
+
+export interface Preflight {
+  dns: DnsCheck[];
+  local: string[];
+  port80: boolean;
+  port443: boolean;
+  certbot: boolean;
+}
+
+export type HttpsMethod = "letsencrypt" | "custom" | "selfsigned" | "existing";
+
+export interface HttpsReq {
+  server: string;
+  name: string;
+  file: string;
+  domains: string[];
+  method: HttpsMethod;
+  email?: string | null;
+  agree?: boolean;
+  redirect?: boolean;
+  cert?: string | null;
+  key?: string | null;
+  chain?: string | null;
+  /** Let's Encrypt certificate name already on the server (method "existing"). */
+  existing?: string | null;
+}

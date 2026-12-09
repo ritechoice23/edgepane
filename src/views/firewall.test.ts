@@ -1,4 +1,5 @@
 import assert from "node:assert";
+import type { FwRule, FwStatus, Listening, NewRule } from "../types/security.ts";
 import { editable, exposure, ruleToForm, sameApartFromNote, labelPorts, portCovers, ruleTitle, touchesSsh, validAddr, validPorts } from "./firewall.ts";
 
 assert.ok(portCovers("80", 80) && portCovers("8000-8100", 8050) && portCovers("80,443", 443));
@@ -13,9 +14,9 @@ assert.ok(!validAddr("300.1.1.1") && !validAddr("10.0.0.0/33") && !validAddr("ho
 assert.equal(labelPorts("Nginx Full"), "80,443");
 assert.equal(labelPorts("ssh"), "22");
 
-const rule = (o) => ({ action: "allow", direction: "in", port: "", proto: "", from: "Anywhere", label: "", ...o });
-const fw = (rules, extra = {}) => ({ active: true, defaultIn: "deny", rules, ...extra });
-const l = (port, o = {}) => ({ proto: "tcp", port, local: false, ...o });
+const rule = (o: Partial<FwRule>): FwRule => ({ action: "allow", direction: "in", port: "", proto: "", from: "Anywhere", label: "", comment: "", family: "both", refs: [], ...o });
+const fw = (rules: FwRule[], extra: Partial<FwStatus> = {}): Pick<FwStatus, "active" | "defaultIn" | "rules"> => ({ active: true, defaultIn: "deny", rules, ...extra });
+const l = (port: number, o: Partial<Listening> = {}): Listening => ({ proto: "tcp", port, addr: "", process: "", local: false, ...o });
 
 assert.equal(exposure(l(3306, { local: true }), fw([])).state, "local");
 assert.equal(exposure(l(80), fw([], { active: false })).state, "off");
@@ -42,7 +43,7 @@ assert.ok(editable(rule({ port: "80" })) && editable(rule({ label: "ssh" })) && 
 const f = ruleToForm(rule({ port: "3306", proto: "tcp", from: "10.0.0.0/24", comment: "db" }));
 assert.deepEqual([f.preset, f.scope, f.from, f.comment, f.direction], ["mysql", "ip", "10.0.0.0/24", "db", "in"]);
 assert.equal(ruleToForm(rule({ port: "80", proto: "tcp" })).scope, "any");
-const n = (o) => ({ action: "allow", direction: "in", proto: "tcp", port: "80", from: "", comment: "", ...o });
+const n = (o: Partial<NewRule>): NewRule => ({ action: "allow", direction: "in", proto: "tcp", port: "80", from: "", comment: "", ...o });
 assert.ok(sameApartFromNote(rule({ port: "80", proto: "tcp", comment: "a" }), n({ comment: "b" })));
 assert.ok(!sameApartFromNote(rule({ port: "80", proto: "tcp" }), n({ port: "8080" })));
 assert.ok(!sameApartFromNote(rule({ port: "80", proto: "tcp" }), n({ from: "1.2.3.4" })));

@@ -6,9 +6,56 @@
 //          fields are listed and the rest live behind "Add setting".
 // add:     child blocks the user can create here: [name, label, argsPlaceholder, starter directives]
 
-const T = (on, off, def) => ({ type: "toggle", on, off, def });
+import type { BlockNode, TreeSyntax } from "./confmodel.ts";
 
-export const NGINX = {
+interface WebFieldBase {
+  key: string;
+  label: string;
+  help?: string;
+  placeholder?: string;
+  unit?: string;
+}
+export interface WebToggle extends WebFieldBase {
+  type: "toggle";
+  on: string;
+  off: string;
+  def: boolean;
+}
+export interface WebSelect extends WebFieldBase {
+  type: "select";
+  /** [value, label] */
+  options: [value: string, label: string][];
+  def?: string;
+}
+/** text | number are single values; tags is a space-separated list; multi is a repeatable line. */
+export interface WebPlain extends WebFieldBase {
+  type: "text" | "number" | "tags" | "multi";
+}
+export type WebField = WebToggle | WebSelect | WebPlain;
+
+export interface WebGroup {
+  group: string;
+  fields: WebField[];
+}
+
+/** A child block the user can create: [name, label, argsPlaceholder, starter directives] */
+export type AddSpec = [name: string, label: string, argsPlaceholder: string, starter: [name: string, raw: string][]];
+
+export interface BlockSchema {
+  title: string;
+  showAll?: boolean;
+  argsLabel?: string;
+  argsHelp?: string;
+  groups: WebGroup[];
+  add?: AddSpec[];
+}
+
+/** What `schemaFor` returns: unknown blocks get an empty schema, and `add` is always present. */
+export type ResolvedSchema = Omit<BlockSchema, "add"> & { add: AddSpec[] };
+
+const T = (on: string, off: string, def: boolean): { type: "toggle"; on: string; off: string; def: boolean } => ({ type: "toggle", on, off, def });
+
+export const NGINX: Record<string, BlockSchema> = {
   main: {
     title: "Server-wide",
     showAll: true,
@@ -32,7 +79,7 @@ export const NGINX = {
     showAll: true,
     groups: [
       { group: "Performance", fields: [
-        { key: "sendfile", label: "Fast file sending", type: "toggle", ...T("on", "off", false) },
+        { key: "sendfile", label: "Fast file sending", ...T("on", "off", false) },
         { key: "keepalive_timeout", label: "Keep-alive timeout", help: "e.g. 65s", type: "text", placeholder: "65" },
         { key: "gzip", label: "Compress responses (gzip)", help: "Smaller pages, slightly more CPU.", ...T("on", "off", false) },
       ] },
@@ -80,7 +127,7 @@ export const NGINX = {
         { key: "alias", label: "Alias folder", help: "Maps this path to a different folder.", type: "text" },
         { key: "index", label: "Index files", type: "text", placeholder: "index.html" },
         { key: "try_files", label: "Try files in order", type: "text", placeholder: "$uri $uri/ =404" },
-        { key: "autoindex", label: "List folder contents", type: "toggle", ...T("on", "off", false) },
+        { key: "autoindex", label: "List folder contents", ...T("on", "off", false) },
       ] },
       { group: "Forward", fields: [
         { key: "proxy_pass", label: "Proxy to app", help: "Send requests to another server, e.g. http://127.0.0.1:3000", type: "text", placeholder: "http://127.0.0.1:3000" },
@@ -114,7 +161,7 @@ export const NGINX = {
   },
 };
 
-export const APACHE = {
+export const APACHE: Record<string, BlockSchema> = {
   main: {
     title: "Server-wide",
     showAll: true,
@@ -177,7 +224,7 @@ export const APACHE = {
   FilesMatch: dirRules("File rules"),
 };
 
-function dirRules(title) {
+function dirRules(title: string): BlockSchema {
   return {
     title,
     showAll: true,
@@ -201,9 +248,9 @@ function dirRules(title) {
   };
 }
 
-const EMPTY = { title: "", groups: [], add: [] };
+const EMPTY: ResolvedSchema = { title: "", groups: [], add: [] };
 /** Schema for a block; `block.root` is the file itself. Block names match case-insensitively. */
-export function schemaFor(syntax, block) {
+export function schemaFor(syntax: TreeSyntax, block: Pick<BlockNode, "root" | "name">): ResolvedSchema {
   const set = syntax === "apache" ? APACHE : NGINX;
   const want = block.root ? "main" : block.name.toLowerCase();
   const key = Object.keys(set).find((k) => k.toLowerCase() === want);

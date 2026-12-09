@@ -1,11 +1,30 @@
 // Pure helpers for the Users app.
+import type { UserRow } from "../types/security.ts";
 
-export const validUsername = (s) => /^[a-z_][a-z0-9_-]{0,31}$/.test(s);
+/** A key line from authorized_keys, with the index of its line. */
+export interface ParsedKey {
+  line: number;
+  type: string;
+  key: string;
+  comment: string;
+  options: string;
+}
 
-export const initials = (name) => (name.replace(/[^a-z0-9]/gi, "").slice(0, 2) || "?").toUpperCase();
+export interface UserStatus {
+  tone: "" | "ok" | "bad";
+  label: string;
+  disabled: boolean;
+  /** plain-language password state */
+  password: string;
+  warn?: string;
+}
+
+export const validUsername = (s: string) => /^[a-z_][a-z0-9_-]{0,31}$/.test(s);
+
+export const initials = (name: string) => (name.replace(/[^a-z0-9]/gi, "").slice(0, 2) || "?").toUpperCase();
 
 /** Stable hue (0-359) from a name, so each user keeps their colour. */
-export function hue(name) {
+export function hue(name: string) {
   let h = 0;
   for (const c of name) h = (h * 31 + c.charCodeAt(0)) % 360;
   return h;
@@ -14,7 +33,7 @@ export function hue(name) {
 const KEY_RE = /^(ssh-(ed25519|rsa|dss)|ecdsa-sha2-nistp(256|384|521)|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com)$/;
 
 /** authorized_keys lines that hold a key (options before the key type are allowed). */
-export function keyLines(text) {
+export function keyLines(text: string) {
   return text
     .split("\n")
     .map((l) => l.trim())
@@ -23,8 +42,8 @@ export function keyLines(text) {
 }
 
 /** Parsed keys with the index of their line, so one can be removed without touching the rest. */
-export function parseKeys(text) {
-  const out = [];
+export function parseKeys(text: string): ParsedKey[] {
+  const out: ParsedKey[] = [];
   text.split("\n").forEach((raw, line) => {
     const l = raw.trim();
     if (!l || l.startsWith("#")) return;
@@ -44,7 +63,7 @@ export function generatePassword(len = 18) {
 }
 
 /** One plain-language summary of an account's sign-in state. */
-export function userStatus(u) {
+export function userStatus(u: Pick<UserRow, "expired" | "state" | "canLogin" | "admin">): UserStatus {
   const disabled = u.expired || u.state === "locked";
   const password =
     u.state === "empty" ? "No password set (anyone can sign in)" : u.state === "pass" || u.state === "locked" ? "Has a password" : u.state === "none" ? "No password (keys only)" : "Password state unknown";

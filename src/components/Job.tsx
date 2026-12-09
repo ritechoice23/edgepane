@@ -1,19 +1,54 @@
 import { useEffect, useRef, useState } from "react";
 import { errText, listen, uid } from "../api.ts";
 
+/** `job-output` event payload. */
+interface JobOutputPayload {
+  job: string;
+  data: string;
+}
+
+/** `job-done` event payload. */
+interface JobDonePayload {
+  job: string;
+  code: number;
+  error?: string | null;
+}
+
+export interface JobState<M = unknown> {
+  title: string;
+  text: string;
+  done: boolean;
+  /** exit code; -1 when the command could not even be started */
+  code?: number;
+  meta?: M;
+}
+
+export interface UseJob<M = unknown> {
+  job: JobState<M> | null;
+  running: boolean;
+  /** `begin(jobId)` must kick off the backend command. */
+  start: (title: string, begin: (jobId: string) => Promise<unknown>, meta?: M) => Promise<void>;
+  dismiss: () => void;
+}
+
+export interface JobPanelProps {
+  job: JobState | null;
+  onDismiss: () => void;
+}
+
 /** Streams a long-running remote job (job-output / job-done events) into component state. */
-export function useJob(onDone) {
-  const [job, setJob] = useState(null); // {title, text, done, code, meta}
-  const idRef = useRef(null);
+export function useJob<M = unknown>(onDone?: (ok: boolean) => void): UseJob<M> {
+  const [job, setJob] = useState<JobState<M> | null>(null);
+  const idRef = useRef<string | null>(null);
   const doneRef = useRef(onDone);
   doneRef.current = onDone;
 
   useEffect(() => {
     const subs = [
-      listen("job-output", (e) => {
+      listen<JobOutputPayload>("job-output", (e) => {
         if (e.payload.job === idRef.current) setJob((j) => j && { ...j, text: j.text + e.payload.data });
       }),
-      listen("job-done", (e) => {
+      listen<JobDonePayload>("job-done", (e) => {
         const p = e.payload;
         if (p.job !== idRef.current) return;
         setJob((j) => j && { ...j, done: true, code: p.code, text: j.text + (p.error ? `\n${p.error}\n` : "") });
@@ -24,14 +59,14 @@ export function useJob(onDone) {
   }, []);
 
   /** `begin(jobId)` must kick off the backend command. */
-  const start = async (title, begin, meta) => {
+  const start: UseJob<M>["start"] = async (title, begin, meta) => {
     const id = uid();
     idRef.current = id;
     setJob({ title, text: "", done: false, meta });
     try {
       await begin(id);
     } catch (e) {
-      setJob((j) => ({ ...j, done: true, code: -1, text: errText(e) }));
+      setJob((j) => ({ title: "", ...j, done: true, code: -1, text: errText(e) }));
       doneRef.current?.(false);
     }
   };
@@ -39,8 +74,8 @@ export function useJob(onDone) {
   return { job, running: !!job && !job.done, start, dismiss: () => setJob(null) };
 }
 
-export function JobPanel({ job, onDismiss }) {
-  const ref = useRef(null);
+export function JobPanel({ job, onDismiss }: JobPanelProps) {
+  const ref = useRef<HTMLPreElement>(null);
   useEffect(() => {
     if (ref.current) ref.current.scrollTop = ref.current.scrollHeight;
   }, [job?.text]);

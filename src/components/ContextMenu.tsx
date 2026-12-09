@@ -1,4 +1,28 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from "react";
+
+export interface ContextMenuAction {
+  label: string;
+  run?: () => void;
+  hint?: string;
+  danger?: boolean;
+  disabled?: boolean;
+  sep?: undefined;
+}
+
+export interface ContextMenuSeparator {
+  sep: true;
+}
+
+/** A menu entry; falsy values (e.g. `cond && {...}`) are skipped. */
+export type ContextMenuItem = ContextMenuAction | ContextMenuSeparator | false | null | undefined;
+
+export interface ContextMenuProps {
+  x: number;
+  y: number;
+  items: ContextMenuItem[];
+  onClose: () => void;
+}
 
 /**
  * A right-click / ⋯ menu positioned at viewport coordinates.
@@ -7,8 +31,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
  * pointer events), on right-click elsewhere, on scroll/resize and when the app loses focus.
  * `items`: [{ label, run, hint, danger, disabled }] or { sep: true }; falsy entries are skipped.
  */
-export default function ContextMenu({ x, y, items, onClose }) {
-  const ref = useRef(null);
+export default function ContextMenu({ x, y, items, onClose }: ContextMenuProps) {
+  const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ left: x, top: y });
 
   // Keep the menu fully on screen.
@@ -25,16 +49,17 @@ export default function ContextMenu({ x, y, items, onClose }) {
 
   useEffect(() => {
     ref.current?.focus({ preventScroll: true });
+    const inside = (e: Event) => e.target instanceof Node && !!ref.current?.contains(e.target);
     // Capture phase: windows and other widgets must not be able to swallow the event first.
-    const away = (e) => !ref.current?.contains(e.target) && onClose();
-    const key = (e) => {
+    const away = (e: Event) => !inside(e) && onClose();
+    const key = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
         onClose();
       }
     };
-    const scroll = (e) => !ref.current?.contains(e.target) && onClose();
+    const scroll = (e: Event) => !inside(e) && onClose();
     window.addEventListener("pointerdown", away, true);
     window.addEventListener("contextmenu", away, true);
     window.addEventListener("keydown", key, true);
@@ -52,19 +77,19 @@ export default function ContextMenu({ x, y, items, onClose }) {
   }, [onClose]);
 
   // Arrow keys move between items.
-  const onKeyDown = (e) => {
+  const onKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
     e.preventDefault();
-    const btns = [...ref.current.querySelectorAll("button:not(:disabled)")];
+    const btns = [...(ref.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? [])];
     if (!btns.length) return;
-    const i = btns.indexOf(document.activeElement);
+    const i = btns.findIndex((b) => b === document.activeElement);
     btns[(i + (e.key === "ArrowDown" ? 1 : -1) + btns.length) % btns.length].focus();
   };
 
   return (
-    <div ref={ref} className="ctx ctx-fixed" role="menu" tabIndex={-1} style={{ left: pos.left, top: pos.top, outline: "none" }} onKeyDown={onKeyDown} onContextMenu={(e) => e.preventDefault()}>
-      {items.filter(Boolean).map((m, i) =>
-        m.sep ? (
+    <div ref={ref} className="ctx ctx-fixed" role="menu" tabIndex={-1} style={{ left: pos.left, top: pos.top, outline: "none" }} onKeyDown={onKeyDown} onContextMenu={(e: ReactMouseEvent) => e.preventDefault()}>
+      {items.filter((m): m is ContextMenuAction | ContextMenuSeparator => !!m).map((m, i) =>
+        "sep" in m && m.sep ? (
           <div key={i} className="ctx-sep" role="separator" />
         ) : (
           <button

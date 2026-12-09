@@ -1,11 +1,17 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, errText } from "../api.ts";
 import { useToast } from "../components/Toast.tsx";
+import type { AgentInfo, AgentOutcome, AgentTarget } from "../types/core.ts";
+
+export interface AgentSetupProps {
+  info: AgentInfo;
+  onChanged?: () => void;
+}
 
 /** Installed AI agents on this computer, with one-click setup of the EdgePane tool server in each. */
-export default function AgentSetup({ info, onChanged }) {
+export default function AgentSetup({ info, onChanged }: AgentSetupProps) {
   const toast = useToast();
-  const [list, setList] = useState(null);
+  const [list, setList] = useState<AgentTarget[] | null>(null);
   const [busy, setBusy] = useState("");
 
   const load = useCallback(() => api.agentsDetect().then(setList).catch((e) => toast(errText(e), "error")), [toast]);
@@ -17,7 +23,7 @@ export default function AgentSetup({ info, onChanged }) {
   const installed = list.filter((a) => a.found);
   const todo = installed.filter((a) => !a.configured);
 
-  const run = async (key, fn) => {
+  const run = async (key: string, fn: () => Promise<AgentOutcome[]>) => {
     setBusy(key);
     try {
       const res = await fn();

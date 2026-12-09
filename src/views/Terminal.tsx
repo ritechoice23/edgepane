@@ -3,17 +3,31 @@ import { Terminal as XTerm } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { api, listen } from "../api.ts";
 import { termTheme } from "../theme.ts";
+import type { AppViewProps } from "../os/registry.tsx";
 
-const quote = (s) => `'${s.replace(/'/g, "'\\''")}'`;
+/** Payload of the shell-data / shell-closed events (`data` is base64, only present on shell-data). */
+interface ShellEvent {
+  term: string;
+  data: string;
+}
+
+export interface TerminalProps extends AppViewProps {
+  /** start the shell in this folder */
+  cwd?: string;
+}
+
+const quote = (s: string) => `'${s.replace(/'/g, "'\\''")}'`;
 
 /** One shell per window. `cwd` starts the shell in a folder (e.g. "Terminal here"). */
-export default function Terminal({ session, winId, cwd, active, focused, setTitle }) {
-  const host = useRef(null);
-  const fitRef = useRef(null);
-  const xtermRef = useRef(null);
+export default function Terminal({ session, winId, cwd, active, focused, setTitle }: TerminalProps) {
+  const host = useRef<HTMLDivElement>(null);
+  const fitRef = useRef<FitAddon | null>(null);
+  const xtermRef = useRef<XTerm | null>(null);
 
   useEffect(() => {
     const term = winId;
+    const el = host.current;
+    if (!el) return;
     const xterm = new XTerm({
       fontFamily: "Cascadia Mono, Consolas, monospace",
       fontSize: 14,
@@ -22,7 +36,7 @@ export default function Terminal({ session, winId, cwd, active, focused, setTitl
     });
     const fit = new FitAddon();
     xterm.loadAddon(fit);
-    xterm.open(host.current);
+    xterm.open(el);
     fit.fit();
     fitRef.current = fit;
     xtermRef.current = xterm;
@@ -30,18 +44,18 @@ export default function Terminal({ session, winId, cwd, active, focused, setTitl
     const onTheme = () => (xterm.options.theme = termTheme());
     window.addEventListener("themechange", onTheme);
 
-    const unsubs = [];
+    const unsubs: (() => void)[] = [];
     let closed = false;
 
     (async () => {
       unsubs.push(
-        await listen("shell-data", (e) => {
+        await listen<ShellEvent>("shell-data", (e) => {
           if (e.payload.term !== term) return;
           xterm.write(Uint8Array.from(atob(e.payload.data), (c) => c.charCodeAt(0)));
         })
       );
       unsubs.push(
-        await listen("shell-closed", (e) => {
+        await listen<ShellEvent>("shell-closed", (e) => {
           if (e.payload.term !== term) return;
           closed = true;
           xterm.write("\r\n\x1b[90m[session closed]\x1b[0m\r\n");
@@ -59,7 +73,7 @@ export default function Terminal({ session, winId, cwd, active, focused, setTitl
     const data = xterm.onData((d) => api.shellInput(session.id, term, d).catch(() => {}));
     const resize = xterm.onResize(({ cols, rows }) => api.shellResize(session.id, term, cols, rows).catch(() => {}));
     const ro = new ResizeObserver(() => host.current?.offsetParent && fit.fit());
-    ro.observe(host.current);
+    ro.observe(el);
 
     return () => {
       ro.disconnect();

@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { api, errText, open } from "../api.ts";
 import { useToast } from "../components/Toast.tsx";
 import Modal from "../components/Modal.tsx";
 import { bytes } from "../lib/format.ts";
+import type { DataInfo, DataProbe, Prefs } from "../types/core.ts";
 
-const Row = ({ name, help, children }) => (
+const Row = ({ name, help, children }: { name: string; help?: string; children?: ReactNode }) => (
   <div className="set-row">
     <div className="set-label">
       <div className="set-name">{name}</div>
@@ -14,13 +15,13 @@ const Row = ({ name, help, children }) => (
   </div>
 );
 
-const Toggle = ({ on, set }) => (
+const Toggle = ({ on, set }: { on: boolean; set: (v: boolean) => void }) => (
   <button className={`switch ${on ? "on" : ""}`} aria-pressed={on} onClick={() => set(!on)}>
     <i />
   </button>
 );
 
-const Pick = ({ value, options, set }) => (
+const Pick = ({ value, options, set }: { value: number; options: [number, string][]; set: (v: number) => void }) => (
   <select value={value} onChange={(e) => set(Number(e.target.value))}>
     {!options.some(([v]) => v === value) && <option value={value}>{value}</option>}
     {options.map(([v, l]) => (
@@ -32,15 +33,19 @@ const Pick = ({ value, options, set }) => (
 );
 
 /** section: "data" (where things are kept) or "monitoring" (background checks and alert limits). */
-export default function Preferences({ section = "data" }) {
+export interface PreferencesProps {
+  section?: "data" | "monitoring";
+}
+
+export default function Preferences({ section = "data" }: PreferencesProps) {
   const toast = useToast();
-  const [data, setData] = useState(null);
-  const [prefs, setPrefs] = useState(null);
-  const [pending, setPending] = useState(null); // folder waiting for the "move existing data?" answer
+  const [data, setData] = useState<DataInfo | null>(null);
+  const [prefs, setPrefs] = useState<Prefs | null>(null);
+  const [pending, setPending] = useState<string | null>(null); // folder waiting for the "move existing data?" answer
   const [move, setMove] = useState(true);
-  const [probe, setProbe] = useState(null); // what is in the folder waiting to be used
+  const [probe, setProbe] = useState<DataProbe | null>(null); // what is in the folder waiting to be used
   const [busy, setBusy] = useState(false);
-  const timer = useRef(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   const load = useCallback(async () => {
     try {
@@ -57,8 +62,8 @@ export default function Preferences({ section = "data" }) {
   }, [load]);
 
   // Preferences save as you change them (debounced) so there is no Save button to forget.
-  const change = (patch) => {
-    const next = { ...prefs, ...patch };
+  const change = (patch: Partial<Prefs>) => {
+    const next: Prefs = { ...prefs!, ...patch };
     setPrefs(next);
     clearTimeout(timer.current);
     timer.current = setTimeout(() => api.prefsSet(next).then(setPrefs).catch((e) => toast(errText(e), "error")), 400);
@@ -75,7 +80,7 @@ export default function Preferences({ section = "data" }) {
     setProbe(probe);
   };
 
-  const apply = async (path, moveExisting) => {
+  const apply = async (path: string, moveExisting: boolean) => {
     setBusy(true);
     try {
       const d = await api.dataDirSet(path, moveExisting);

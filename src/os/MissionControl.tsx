@@ -1,21 +1,22 @@
 import { useEffect, useRef } from "react";
 import { APPS, AppIcon } from "./registry.tsx";
+import type { OpenApp, WinState } from "./registry.tsx";
 import { UiIcon } from "../components/Icons.tsx";
 
 const TW = 190;
 const TH = 120;
 
 /** A scaled, non-interactive snapshot of a window's current DOM (canvas-drawn content stays blank). */
-function Thumb({ w }) {
-  const host = useRef(null);
+function Thumb({ w }: { w: WinState }) {
+  const host = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    const src = document.querySelector(`[data-winid="${w.id}"]`);
+    const src = document.querySelector<HTMLElement>(`[data-winid="${w.id}"]`);
     const el = host.current;
     if (!src || !el) return;
-    const clone = src.cloneNode(true);
+    const clone = src.cloneNode(true) as HTMLElement;
     clone.querySelectorAll(".rz").forEach((n) => n.remove());
-    const W = w.max ? src.parentElement.clientWidth : w.w;
-    const H = w.max ? src.parentElement.clientHeight : w.h;
+    const W = w.max ? src.parentElement!.clientWidth : w.w;
+    const H = w.max ? src.parentElement!.clientHeight : w.h;
     const k = Math.min(TW / W, TH / H);
     Object.assign(clone.style, { display: "flex", position: "absolute", left: "0", top: "0", width: `${W}px`, height: `${H}px`, transform: `scale(${k})`, transformOrigin: "0 0", pointerEvents: "none", animation: "none", inset: "auto", borderRadius: "10px" });
     clone.classList.remove("closing", "minimizing", "max");
@@ -27,9 +28,18 @@ function Thumb({ w }) {
 }
 
 /** Overview of every open window (minimized ones included). */
-export default function MissionControl({ wins, focusId, focus, close, openApp, onClose }) {
+export interface MissionControlProps {
+  wins: WinState[];
+  focusId: string | null;
+  focus: (id: string) => void;
+  close: (id: string) => void;
+  openApp: OpenApp;
+  onClose: () => void;
+}
+
+export default function MissionControl({ wins, focusId, focus, close, openApp, onClose }: MissionControlProps) {
   useEffect(() => {
-    const onKey = (e) => e.key === "Escape" && onClose();
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);

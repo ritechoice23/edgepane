@@ -1,13 +1,23 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import type { ReactNode } from "react";
+import type { DbDatabase, DbEngine, DbObjectKind, DbSavedQuery, DbTableKind, DbTree, DbTreeSchema } from "../../types/db.ts";
 import { api } from "../../api.ts";
 import { fmtBytes, fmtNum } from "../../lib/dbutil.ts";
 import { UiIcon } from "../../components/Icons.tsx";
 import { MenuRow, MenuButton, errMsg } from "./ui.tsx";
+import type { DbCtx, MenuEntry } from "./ui.tsx";
 
-const Chev = ({ open }) => <span className={`tr-chev ${open ? "open" : ""}`}>›</span>;
+export type SideTab = "databases" | "tables" | "queries";
+/** Actions offered from a table's menu in the tree. */
+export type TableActionKind = "rename" | "truncate" | "drop" | "dropview";
 
-const quote = (e, n) => (e === "postgres" ? `"${n.replace(/"/g, '""')}"` : `\`${n.replace(/`/g, "``")}\``);
-const qn = (e, db, schema, table) => (e === "postgres" ? `${quote(e, schema || "public")}.${quote(e, table)}` : `${quote(e, db)}.${quote(e, table)}`);
+type OpenTableFn = (db: string, schema: string, table: string, kind: DbTableKind, sub?: string) => void;
+type OpenQueryFn = (db: string | undefined, schema: string, sql: string) => void;
+
+const Chev = ({ open }: { open: boolean }) => <span className={`tr-chev ${open ? "open" : ""}`}>›</span>;
+
+const quote = (e: DbEngine, n: string) => (e === "postgres" ? `"${n.replace(/"/g, '""')}"` : `\`${n.replace(/`/g, "``")}\``);
+const qn = (e: DbEngine, db: string, schema: string, table: string) => (e === "postgres" ? `${quote(e, schema || "public")}.${quote(e, table)}` : `${quote(e, db)}.${quote(e, table)}`);
 
 /**
  * The left column: three tabs.
@@ -15,14 +25,38 @@ const qn = (e, db, schema, table) => (e === "postgres" ? `${quote(e, schema || "
  *  Tables    – what is inside the chosen database.
  *  Queries   – the queries saved for this server.
  */
+export interface SidebarProps {
+  ctx: DbCtx;
+  dbs: DbDatabase[];
+  /** bumped when the tree should reload */
+  rev: number;
+  side: SideTab;
+  setSide: (side: SideTab) => void;
+  curDb: string;
+  onPickDb: (db: string) => void;
+  onOpenTable: OpenTableFn;
+  onOpenQuery: OpenQueryFn;
+  onNewDb: () => void;
+  onNewTable: (db: string, schema: string) => void;
+  onDropDb: (db: string) => void;
+  onObject: (db: string, schema: string, kind: DbObjectKind, name: string) => void;
+  onTableAction: (kind: TableActionKind, db: string, schema: string, table: string) => void;
+  onBackup: (db: string) => void;
+  onRestore: (db: string) => void;
+  queries: DbSavedQuery[];
+  activeQuery?: string | null;
+  onOpenSaved: (q: DbSavedQuery) => void;
+  onDeleteSaved: (q: DbSavedQuery) => void;
+}
+
 export default function Sidebar({
   ctx, dbs, rev, side, setSide, curDb, onPickDb,
   onOpenTable, onOpenQuery, onNewDb, onNewTable, onDropDb, onObject, onTableAction, onBackup, onRestore,
   queries, activeQuery, onOpenSaved, onDeleteSaved,
-}) {
+}: SidebarProps) {
   const { engine } = ctx;
   const pg = engine === "postgres";
-  const tabs = [
+  const tabs: [SideTab, string, number | null][] = [
     ["databases", "Databases", dbs.length],
     ["tables", "Tables", null],
     ["queries", "Queries", queries.length],
@@ -60,7 +94,21 @@ export default function Sidebar({
 
 // ------------------------------------------------------------------ databases
 
-function Databases({ ctx, dbs, curDb, pg, onPickDb, onOpenQuery, onNewDb, onNewTable, onDropDb, onBackup, onRestore }) {
+interface DatabasesProps {
+  ctx: DbCtx;
+  dbs: DbDatabase[];
+  curDb: string;
+  pg: boolean;
+  onPickDb: (db: string) => void;
+  onOpenQuery: OpenQueryFn;
+  onNewDb: () => void;
+  onNewTable: (db: string, schema: string) => void;
+  onDropDb: (db: string) => void;
+  onBackup: (db: string) => void;
+  onRestore: (db: string) => void;
+}
+
+function Databases({ ctx, dbs, curDb, pg, onPickDb, onOpenQuery, onNewDb, onNewTable, onDropDb, onBackup, onRestore }: DatabasesProps) {
   const [q, setQ] = useState("");
   const list = dbs.filter((d) => !q || d.name.toLowerCase().includes(q.toLowerCase()));
   return (
@@ -105,11 +153,28 @@ function Databases({ ctx, dbs, curDb, pg, onPickDb, onOpenQuery, onNewDb, onNewT
 
 // --------------------------------------------------------------------- tables
 
-function Tables({ ctx, rev, pg, curDb, setSide, onOpenTable, onOpenQuery, onNewTable, onObject, onTableAction, onBackup }) {
+interface TablesProps {
+  ctx: DbCtx;
+  rev: number;
+  pg: boolean;
+  curDb: string;
+  setSide: (side: SideTab) => void;
+  onOpenTable: OpenTableFn;
+  onOpenQuery: OpenQueryFn;
+  onNewTable: (db: string, schema: string) => void;
+  onObject: (db: string, schema: string, kind: DbObjectKind, name: string) => void;
+  onTableAction: (kind: TableActionKind, db: string, schema: string, table: string) => void;
+  onBackup: (db: string) => void;
+}
+
+/** The tree while loading, after an error, or once loaded (the unused fields are `undefined`). */
+type TreeState = (DbTree & { loading?: undefined; error?: undefined }) | { loading: true; error?: undefined; schemas?: undefined } | { error: string; loading?: undefined; schemas?: undefined };
+
+function Tables({ ctx, rev, pg, curDb, setSide, onOpenTable, onOpenQuery, onNewTable, onObject, onTableAction, onBackup }: TablesProps) {
   const { id, engine } = ctx;
-  const [tree, setTree] = useState(null); // { loading } | { error } | { schemas }
+  const [tree, setTree] = useState<TreeState | null>(null);
   const [schema, setSchema] = useState("public");
-  const [open, setOpen] = useState(() => new Set(["t", "v"]));
+  const [open, setOpen] = useState<Set<string>>(() => new Set(["t", "v"]));
   const [q, setQ] = useState("");
 
   const load = useCallback(async () => {
@@ -134,8 +199,8 @@ function Tables({ ctx, rev, pg, curDb, setSide, onOpenTable, onOpenQuery, onNewT
   }, [rev]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const s = useMemo(() => (tree?.schemas ? (pg ? tree.schemas.find((x) => x.name === schema) : tree.schemas[0]) : null), [tree, schema, pg]);
-  const hit = (name) => !q || name.toLowerCase().includes(q.toLowerCase());
-  const toggle = (k) =>
+  const hit = (name: string) => !q || name.toLowerCase().includes(q.toLowerCase());
+  const toggle = (k: string) =>
     setOpen((o) => {
       const n = new Set(o);
       n.has(k) ? n.delete(k) : n.add(k);
@@ -153,7 +218,7 @@ function Tables({ ctx, rev, pg, curDb, setSide, onOpenTable, onOpenQuery, onNewT
       </div>
     );
 
-  const group = (key, label, items, render, menu) => {
+  const group = <T extends { name: string }>(key: string, label: string, items: T[], render: (item: T) => ReactNode, menu?: MenuEntry[]) => {
     if (!items.length) return null;
     const shown = items.filter((i) => hit(i.name));
     if (q && !shown.length) return null;
@@ -175,7 +240,7 @@ function Tables({ ctx, rev, pg, curDb, setSide, onOpenTable, onOpenQuery, onNewT
     );
   };
 
-  const body = (sc) => (
+  const body = (sc: DbTreeSchema) => (
     <>
       {group("t", "Tables", sc.tables.filter((t) => t.kind === "table" || t.kind === "foreign"), (t) => (
         <MenuRow key={t.name} className="tr-row leaf" onClick={() => onOpenTable(curDb, sc.name, t.name, t.kind)} title={`${fmtNum(t.rows)} rows · ${fmtBytes(t.size)}${t.comment ? "\n" + t.comment : ""}`} items={[
@@ -204,7 +269,7 @@ function Tables({ ctx, rev, pg, curDb, setSide, onOpenTable, onOpenQuery, onNewT
                   </MenuRow>
       ))}
       {group("r", "Routines", sc.routines, (r) => (
-        <MenuRow key={r.name} className="tr-row leaf" onClick={() => onObject(curDb, sc.name, r.kind, r.name)} items={[{ label: "Show definition", run: () => onObject(curDb, sc.name, r.kind, r.name) }]}>
+        <MenuRow key={r.name} className="tr-row leaf" onClick={() => onObject(curDb, sc.name, r.kind as DbObjectKind, r.name)} items={[{ label: "Show definition", run: () => onObject(curDb, sc.name, r.kind as DbObjectKind, r.name) }]}>
           <UiIcon name="config" size={13} />
           <span className="grow">{r.name}</span>
           <em>{r.kind.toLowerCase()}</em>
@@ -271,13 +336,23 @@ function Tables({ ctx, rev, pg, curDb, setSide, onOpenTable, onOpenQuery, onNewT
 
 // -------------------------------------------------------------------- queries
 
-function Queries({ queries, dbs, curDb, activeQuery, onNew, onOpenSaved, onDeleteSaved }) {
+interface QueriesProps {
+  queries: DbSavedQuery[];
+  dbs: DbDatabase[];
+  curDb: string;
+  activeQuery?: string | null;
+  onNew: () => void;
+  onOpenSaved: (q: DbSavedQuery) => void;
+  onDeleteSaved: (q: DbSavedQuery) => void;
+}
+
+function Queries({ queries, dbs, curDb, activeQuery, onNew, onOpenSaved, onDeleteSaved }: QueriesProps) {
   const [q, setQ] = useState("");
-  const [shut, setShut] = useState(() => new Set());
+  const [shut, setShut] = useState<Set<string>>(() => new Set());
   const list = queries.filter((x) => !q || x.name.toLowerCase().includes(q.toLowerCase()) || x.sql.toLowerCase().includes(q.toLowerCase()));
   // Group by database, the current one first, then the rest alphabetically; queries with no database last.
   const groups = useMemo(() => {
-    const m = new Map();
+    const m = new Map<string, DbSavedQuery[]>();
     for (const x of list) m.set(x.db || "", [...(m.get(x.db || "") || []), x]);
     return [...m.entries()].sort(([a], [b]) => (a === curDb ? -1 : b === curDb ? 1 : !a ? 1 : !b ? -1 : a.localeCompare(b)));
   }, [list, curDb]);

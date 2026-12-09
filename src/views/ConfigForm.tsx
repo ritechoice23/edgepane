@@ -1,14 +1,43 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type InputHTMLAttributes, type ReactNode } from "react";
 import { UiIcon } from "../components/Icons.tsx";
 import { addBlock, addDirective, blocks, dirs, getKv, joinArgs, listKv, parseTree, removeKv, removeNode, removeNodes, setBlockArgs, setDirective, setKv } from "../lib/confmodel.ts";
+import type { BlockNode, DirNode, FormKind, KvEntry, TreeSyntax } from "../lib/confmodel.ts";
 import { APACHE, NGINX, schemaFor } from "../lib/webSchema.ts";
+import type { WebField, WebGroup } from "../lib/webSchema.ts";
 import { fieldsOf, isOn } from "./settingsSchema.ts";
+import type { Field, Preset, Target } from "./settingsSchema.ts";
+import type { ConfStyle } from "../types/manage.ts";
+
+type SetText = (text: string) => void;
+
+/** What every control of the web-server (tree) form shares. */
+interface WebCtx {
+  text: string;
+  setText: SetText;
+  syntax: TreeSyntax;
+  isMain: boolean;
+}
+
+/** What every control of the key/value form shares. */
+interface KvCtx {
+  text: string;
+  setText: SetText;
+  style: ConfStyle;
+}
+
+const webFields = (groups: WebGroup[]): WebField[] => groups.flatMap((g) => g.fields);
 
 // The Form view of a config file. It never holds its own copy of the data: every control reads from
 // the parsed text and writes by editing that text, so Form and Text always agree.
 
 /** Text input that commits on blur / Enter, so typing never reshuffles the file mid-word. */
-function CommitInput({ value, onCommit, filter, className, ...rest }) {
+type CommitInputProps = {
+  value: string;
+  onCommit: (value: string) => void;
+  filter?: (s: string) => string;
+} & Omit<InputHTMLAttributes<HTMLInputElement>, "value" | "onChange" | "onBlur" | "onKeyDown">;
+
+function CommitInput({ value, onCommit, filter, className, ...rest }: CommitInputProps) {
   const [v, setV] = useState(value);
   useEffect(() => setV(value), [value]);
   const done = () => v !== value && onCommit(v.trim());
@@ -28,7 +57,7 @@ function CommitInput({ value, onCommit, filter, className, ...rest }) {
   );
 }
 
-function Tags({ values, onChange, placeholder }) {
+function Tags({ values, onChange, placeholder }: { values: string[]; onChange: (values: string[]) => void; placeholder?: string }) {
   const [draft, setDraft] = useState("");
   const add = () => {
     const parts = draft.split(/[\s,]+/).filter(Boolean);
@@ -63,7 +92,7 @@ function Tags({ values, onChange, placeholder }) {
 }
 
 /** One labelled row: name + help on the left, the control on the right. */
-function Row({ f, edited, children, stack }) {
+function Row({ f, edited, children, stack }: { f: { label: string; help?: string }; edited?: boolean; children?: ReactNode; stack?: boolean }) {
   return (
     <div className={`set-row ${edited ? "edited" : ""} ${stack ? "stack" : ""}`}>
       <div className="set-label">
@@ -75,17 +104,17 @@ function Row({ f, edited, children, stack }) {
   );
 }
 
-const numeric = (s) => s.replace(/[^\d]/g, "");
+const numeric = (s: string) => s.replace(/[^\d]/g, "");
 
 // ───────────────────────── nginx / Apache ─────────────────────────
 
-function FieldControl({ f, ctx, block }) {
+function FieldControl({ f, ctx, block }: { f: WebField; ctx: WebCtx; block: BlockNode }) {
   const { text, setText, syntax } = ctx;
   const nodes = dirs(block, f.key, syntax);
   const node = nodes[0];
   const [adding, setAdding] = useState(false);
 
-  const setOne = (raw) => {
+  const setOne = (raw: string) => {
     if (raw === "") return setText(removeNodes(text, nodes));
     setText(node ? setDirective(text, node, syntax, raw) : addDirective(text, block, syntax, f.key, raw));
   };
@@ -102,7 +131,7 @@ function FieldControl({ f, ctx, block }) {
   }
   if (f.type === "select") {
     const cur = node?.raw || f.def || "";
-    const opts = f.options.some(([v]) => v === cur) || !cur ? f.options : [[cur, cur], ...f.options];
+    const opts: [string, string][] = f.options.some(([v]) => v === cur) || !cur ? f.options : [[cur, cur], ...f.options];
     return (
       <Row f={f}>
         <select value={cur} onChange={(e) => setOne(e.target.value)}>
@@ -177,23 +206,23 @@ function FieldControl({ f, ctx, block }) {
   );
 }
 
-function BlockForm({ block, ctx, depth }) {
+function BlockForm({ block, ctx, depth }: { block: BlockNode; ctx: WebCtx; depth: number }) {
   const { text, setText, syntax, isMain } = ctx;
   const sc = schemaFor(syntax, block);
   const fileRoot = !!block.root;
   const showAll = sc.showAll && (!fileRoot || isMain);
-  const [revealed, setRevealed] = useState([]);
+  const [revealed, setRevealed] = useState<string[]>([]);
   const [custom, setCustom] = useState({ name: "", value: "", open: false });
 
-  const norm = (k) => (syntax === "apache" ? k.toLowerCase() : k);
-  const known = new Set(fieldsOf({ groups: sc.groups }).map((f) => norm(f.key)));
-  const isSet = (f) => dirs(block, f.key, syntax).length > 0;
-  const visible = (f) => showAll || isSet(f) || revealed.includes(f.key);
-  const hidden = fieldsOf({ groups: sc.groups }).filter((f) => !visible(f));
-  const other = block.children.filter((c) => c.kind === "dir" && !known.has(norm(c.name)));
+  const norm = (k: string) => (syntax === "apache" ? k.toLowerCase() : k);
+  const known = new Set(webFields(sc.groups).map((f) => norm(f.key)));
+  const isSet = (f: WebField) => dirs(block, f.key, syntax).length > 0;
+  const visible = (f: WebField) => showAll || isSet(f) || revealed.includes(f.key);
+  const hidden = webFields(sc.groups).filter((f) => !visible(f));
+  const other = block.children.filter((c): c is DirNode => c.kind === "dir" && !known.has(norm(c.name)));
   const kids = blocks(block);
   const canAdd = !fileRoot || isMain;
-  const addable = fileRoot && !isMain ? [syntax === "apache" ? APACHE.main.add[0] : NGINX.http.add[0]] : sc.add;
+  const addable: NonNullable<typeof sc.add> = fileRoot && !isMain ? [syntax === "apache" ? APACHE.main.add![0] : NGINX.http.add![0]] : sc.add;
 
   const nameOk = /^[A-Za-z_][\w.-]*$/.test(custom.name.trim());
 
@@ -287,11 +316,11 @@ function BlockForm({ block, ctx, depth }) {
   );
 }
 
-function BlockCard({ node, ctx, depth }) {
+function BlockCard({ node, ctx, depth }: { node: BlockNode; ctx: WebCtx; depth: number }) {
   const { text, setText, syntax } = ctx;
   const sc = schemaFor(syntax, node);
   const [open, setOpen] = useState(depth <= 2);
-  const first = (key) => dirs(node, key, syntax)[0]?.args.join(" ");
+  const first = (key: string) => dirs(node, key, syntax)[0]?.args.join(" ");
   const summary = syntax === "apache" ? first("ServerName") : node.name === "server" ? first("server_name") : "";
   const showArgs = node.raw !== "" || sc.argsLabel || ["location", "upstream", "if"].includes(node.name);
 
@@ -328,12 +357,12 @@ function BlockCard({ node, ctx, depth }) {
   );
 }
 
-function WebForm({ text, setText, syntax, path }) {
+function WebForm({ text, setText, syntax, path }: { text: string; setText: SetText; syntax: TreeSyntax; path: string }) {
   const parsed = useMemo(() => parseTree(text, syntax), [text, syntax]);
-  if (parsed.error) return <Unreadable why={parsed.error} />;
-  const base = path.split("/").pop();
+  if (!parsed.root) return <Unreadable why={parsed.error} />;
+  const base = path.split("/").pop() ?? "";
   const isMain = /^(nginx|apache2|httpd)\.conf$/.test(base) || blocks(parsed.root).some((b) => ["http", "events"].includes(b.name));
-  const ctx = { text, setText, syntax, isMain };
+  const ctx: WebCtx = { text, setText, syntax, isMain };
   return (
     <div className="cf-body">
       <BlockForm block={parsed.root} ctx={ctx} depth={0} />
@@ -341,7 +370,7 @@ function WebForm({ text, setText, syntax, path }) {
   );
 }
 
-function Unreadable({ why }) {
+function Unreadable({ why }: { why: string }) {
   return (
     <div className="cf-body">
       <div className="warn-box">
@@ -353,11 +382,11 @@ function Unreadable({ why }) {
 
 // ───────────────────────── ini / key=value ─────────────────────────
 
-function KvField({ f, ctx }) {
+function KvField({ f, ctx }: { f: Field; ctx: KvCtx }) {
   const { text, setText, style } = ctx;
   const sec = f.section;
   const raw = getKv(text, style, sec, f.key);
-  const set = (v) => setText(v === "" ? removeKv(text, style, sec, f.key) : setKv(text, style, sec, f.key, v));
+  const set = (v: string) => setText(v === "" ? removeKv(text, style, sec, f.key) : setKv(text, style, sec, f.key, v));
   const shown = raw;
   if (f.type === "toggle") {
     const on = isOn(f, shown);
@@ -389,25 +418,25 @@ function KvField({ f, ctx }) {
       <div className="set-input">
         <CommitInput
           value={shown ?? ""}
-          placeholder={f.placeholder || f.def || ""}
+          placeholder={(f.type === "text" && f.placeholder) || f.def || ""}
           inputMode={f.type === "number" ? "numeric" : undefined}
           filter={f.type === "number" ? numeric : undefined}
           onCommit={set}
         />
-        {f.unit && <span className="muted small">{f.unit}</span>}
+        {f.type === "number" && f.unit && <span className="muted small">{f.unit}</span>}
       </div>
     </Row>
   );
 }
 
-function KvForm({ text, setText, style, target, path }) {
-  const ctx = { text, setText, style };
+function KvForm({ text, setText, style, target, path }: { text: string; setText: SetText; style: ConfStyle; target?: Target; path: string }) {
+  const ctx: KvCtx = { text, setText, style };
   const fields = target ? fieldsOf(target) : [];
-  const get = (k) => {
+  const get = (k: string): string | boolean | undefined => {
     const f = fields.find((x) => x.key === k);
     return f ? getKv(text, style, f.section, f.key) ?? f.def : undefined;
   };
-  const applyPreset = (p) => {
+  const applyPreset = (p: Preset) => {
     let t = text;
     for (const f of fields) if (p.values[f.key] !== undefined) t = setKv(t, style, f.section, f.key, p.values[f.key]);
     setText(t);
@@ -419,19 +448,19 @@ function KvForm({ text, setText, style, target, path }) {
     const k = style === "space" ? e.key.toLowerCase() : e.key;
     return !covered.has(`${e.section ?? ""}\u0000${k}`) && !covered.has(`\u0000${k}`);
   });
-  const bySection = [];
+  const bySection: { name: string | null; items: KvEntry[] }[] = [];
   rest.forEach((e) => {
     let g = bySection.find((x) => x.name === e.section);
     if (!g) bySection.push((g = { name: e.section, items: [] }));
     g.items.push(e);
   });
   const [nk, setNk] = useState({ section: "", key: "", value: "" });
-  const sections = useMemo(() => [...new Set(listKv(text, style).map((e) => e.section).filter((s) => s !== null))], [text, style]);
+  const sections = useMemo(() => [...new Set(listKv(text, style).map((e) => e.section).filter((s): s is string => s !== null))], [text, style]);
 
   return (
     <div className="cf-body">
       {target?.danger && <div className="warn-box">{target.danger}</div>}
-      {target?.presets?.length > 0 && (
+      {target && target.presets.length > 0 && (
         <div className="preset-row">
           <span className="muted small">Presets</span>
           <div className="seg">
@@ -444,7 +473,10 @@ function KvForm({ text, setText, style, target, path }) {
         </div>
       )}
       {target?.groups.map((g) => {
-        const fs = g.fields.filter((f) => !f.when || Object.entries(f.when).every(([k, list]) => list.includes(get(k))));
+        const fs = g.fields.filter((f) => !f.when || Object.entries(f.when).every(([k, list]) => {
+          const cur = get(k);
+          return typeof cur === "string" && list.includes(cur);
+        }));
         return (
           <section key={g.group} className="set-group">
             <h4>{g.group}</h4>
@@ -493,7 +525,7 @@ function KvForm({ text, setText, style, target, path }) {
           <input placeholder="Value" value={nk.value} onChange={(e) => setNk({ ...nk, value: e.target.value })} spellCheck={false} />
           <button
             className="btn sm primary"
-            disabled={!/^[A-Za-z_][\w.-]*$/.test(nk.key.trim()) || (nk.section.trim() && !/^[\w. -]+$/.test(nk.section.trim()))}
+            disabled={!/^[A-Za-z_][\w.-]*$/.test(nk.key.trim()) || !!(nk.section.trim() && !/^[\w. -]+$/.test(nk.section.trim()))}
             onClick={() => {
               setText(setKv(text, style, nk.section.trim() || (style === "space" ? undefined : null), nk.key.trim(), nk.value.trim()));
               setNk({ section: "", key: "", value: "" });
@@ -508,7 +540,14 @@ function KvForm({ text, setText, style, target, path }) {
 }
 
 /** `form` comes from detectForm(). */
-export default function ConfigForm({ form, text, setText, path }) {
+export interface ConfigFormProps {
+  form: FormKind;
+  text: string;
+  setText: SetText;
+  path: string;
+}
+
+export default function ConfigForm({ form, text, setText, path }: ConfigFormProps) {
   if (form.kind === "tree") return <WebForm text={text} setText={setText} syntax={form.syntax} path={path} />;
   return <KvForm text={text} setText={setText} style={form.style} target={form.target} path={path} />;
 }

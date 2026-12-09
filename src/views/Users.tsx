@@ -1,18 +1,52 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import type { ReactNode } from "react";
 import { api, errText } from "../api.ts";
 import Modal from "../components/Modal.tsx";
 import { useToast } from "../components/Toast.tsx";
 import { UiIcon } from "../components/Icons.tsx";
 import { generatePassword, initials, keyLines, parseKeys, userStatus, validUsername, hue } from "./users.ts";
 import { validAddr } from "./firewall.ts";
+import type { AppViewProps } from "../os/registry.tsx";
+import type { Session } from "../types/core.ts";
+import type { Activity as ActivityData, GroupRow, NewUser as NewUserReq, UserRow, UsersInfo } from "../types/security.ts";
 
-const Avatar = ({ name, size = 38 }) => (
+/** One authorized_keys entry as parsed by parseKeys. */
+interface SshKey {
+  line: number;
+  type: string;
+  key: string;
+  comment: string;
+}
+
+type UserDialog = null | "password" | "key" | "delete" | { removeKey: SshKey };
+type UsersTab = "users" | "groups" | "activity";
+type UserFilter = "people" | "system" | "all";
+
+interface NewUserForm {
+  name: string;
+  fullName: string;
+  password: string;
+  force: boolean;
+  shell: string;
+  admin: boolean;
+  key: string;
+  show: boolean;
+}
+
+const Avatar = ({ name, size = 38 }: { name: string; size?: number }) => (
   <div className="usr-avatar" style={{ width: size, height: size, fontSize: size * 0.4, background: `linear-gradient(145deg, hsl(${hue(name)} 70% 58%), hsl(${hue(name) + 30} 65% 42%))` }}>
     {initials(name)}
   </div>
 );
 
-function Row({ title, help, children, danger }) {
+export interface RowProps {
+  title: string;
+  help?: string;
+  children: ReactNode;
+  danger?: boolean;
+}
+
+function Row({ title, help, children, danger }: RowProps) {
   return (
     <div className="set-row">
       <div>
@@ -24,7 +58,14 @@ function Row({ title, help, children, danger }) {
   );
 }
 
-const Switch = ({ on, onChange, disabled, label }) => (
+export interface SwitchProps {
+  on: boolean;
+  onChange: (on: boolean) => void;
+  disabled?: boolean;
+  label: string;
+}
+
+const Switch = ({ on, onChange, disabled, label }: SwitchProps) => (
   <button className={`switch ${on ? "on" : ""}`} disabled={disabled} onClick={() => onChange(!on)} aria-label={label} role="switch" aria-checked={on}>
     <i />
   </button>
@@ -32,7 +73,13 @@ const Switch = ({ on, onChange, disabled, label }) => (
 
 // ---------------------------------------------------------------- password
 
-function PasswordForm({ name, onClose, onSave }) {
+export interface PasswordFormProps {
+  name: string;
+  onClose: () => void;
+  onSave: (password: string, forceChange: boolean) => void;
+}
+
+function PasswordForm({ name, onClose, onSave }: PasswordFormProps) {
   const [pw, setPw] = useState("");
   const [again, setAgain] = useState("");
   const [force, setForce] = useState(false);
@@ -91,10 +138,16 @@ function PasswordForm({ name, onClose, onSave }) {
 
 // ---------------------------------------------------------------- new user
 
-function NewUser({ info, onClose, onSave }) {
+export interface NewUserProps {
+  info: UsersInfo;
+  onClose: () => void;
+  onSave: (req: NewUserReq) => void;
+}
+
+function NewUser({ info, onClose, onSave }: NewUserProps) {
   const shells = info.shells.filter((s) => !/nologin|false/.test(s));
-  const [f, setF] = useState({ name: "", fullName: "", password: "", force: false, shell: shells.includes("/bin/bash") ? "/bin/bash" : shells[0] || "/bin/sh", admin: false, key: "", show: false });
-  const set = (k, v) => setF((p) => ({ ...p, [k]: v }));
+  const [f, setF] = useState<NewUserForm>({ name: "", fullName: "", password: "", force: false, shell: shells.includes("/bin/bash") ? "/bin/bash" : shells[0] || "/bin/sh", admin: false, key: "", show: false });
+  const set = <K extends keyof NewUserForm>(k: K, v: NewUserForm[K]) => setF((p) => ({ ...p, [k]: v }));
   const taken = info.users.some((u) => u.name === f.name);
   const keyOk = !f.key.trim() || keyLines(f.key).length > 0;
   const ok = validUsername(f.name) && !taken && keyOk && !/[,:]/.test(f.fullName);
@@ -171,7 +224,12 @@ function NewUser({ info, onClose, onSave }) {
 
 // ---------------------------------------------------------------- one user
 
-function KeyAdd({ onClose, onSave }) {
+export interface KeyAddProps {
+  onClose: () => void;
+  onSave: (lines: string[]) => void;
+}
+
+function KeyAdd({ onClose, onSave }: KeyAddProps) {
   const [text, setText] = useState("");
   const lines = keyLines(text);
   return (
@@ -196,16 +254,25 @@ function KeyAdd({ onClose, onSave }) {
   );
 }
 
-function UserPane({ u, info, session, readOnly, reload, onDeleted }) {
+export interface UserPaneProps {
+  u: UserRow;
+  info: UsersInfo;
+  session: Session;
+  readOnly: boolean;
+  reload: () => void;
+  onDeleted: () => void;
+}
+
+function UserPane({ u, info, session, readOnly, reload, onDeleted }: UserPaneProps) {
   const toast = useToast();
   const id = session.id;
   const me = u.name === session.user;
   const self = me && !session.isRoot;
   const [busy, setBusy] = useState(false);
-  const [dlg, setDlg] = useState(null);
+  const [dlg, setDlg] = useState<UserDialog>(null);
   const [full, setFull] = useState(u.fullName);
   const [shell, setShell] = useState(u.shell);
-  const [keys, setKeys] = useState(null); // raw authorized_keys text
+  const [keys, setKeys] = useState<string | null>(null); // raw authorized_keys text
   const [groups, setGroups] = useState(u.groups.filter((g) => g !== info.adminGroup));
   const [showSys, setShowSys] = useState(false);
   const st = userStatus(u);
@@ -218,7 +285,7 @@ function UserPane({ u, info, session, readOnly, reload, onDeleted }) {
     };
   }, [id, u.name, u.keys]);
 
-  const act = async (fn, ok, after) => {
+  const act = async (fn: () => Promise<unknown>, ok?: string, after?: () => void) => {
     setBusy(true);
     try {
       await fn();
@@ -235,17 +302,18 @@ function UserPane({ u, info, session, readOnly, reload, onDeleted }) {
   const dirtyAccount = full !== u.fullName || shell !== u.shell;
   const baseGroups = u.groups.filter((g) => g !== info.adminGroup);
   const dirtyGroups = groups.slice().sort().join() !== baseGroups.slice().sort().join();
-  const full_groups = (g) => (u.admin && info.adminGroup && u.groups.includes(info.adminGroup) ? [...g, info.adminGroup] : g);
+  const full_groups = (g: string[]) => (u.admin && info.adminGroup && u.groups.includes(info.adminGroup) ? [...g, info.adminGroup] : g);
   const shells = [...new Set([u.shell, ...info.shells])].filter(Boolean);
 
-  const toggleAdmin = (on) => {
+  const toggleAdmin = (on: boolean) => {
     const next = on ? [...u.groups, info.adminGroup] : u.groups.filter((g) => g !== info.adminGroup);
     act(() => api.userSetGroups(id, u.name, next), on ? `${u.name} is now an administrator` : `${u.name} is now a standard user`);
   };
 
   const keyList = keys == null ? [] : parseKeys(keys);
-  const writeKeys = (text, ok) => act(async () => { await api.sshKeysWrite(id, u.name, text); setKeys(text); }, ok);
-  const removeKey = (k) => {
+  const writeKeys = (text: string, ok: string) => act(async () => { await api.sshKeysWrite(id, u.name, text); setKeys(text); }, ok);
+  const removeKey = (k: SshKey) => {
+    if (keys === null) return;
     const lines = keys.split("\n");
     lines.splice(k.line, 1);
     writeKeys(lines.join("\n"), "Key removed");
@@ -418,7 +486,7 @@ function UserPane({ u, info, session, readOnly, reload, onDeleted }) {
           }}
         />
       )}
-      {dlg?.removeKey && (
+      {typeof dlg === "object" && dlg !== null && (
         <Modal
           title="Remove this SSH key?"
           onClose={() => setDlg(null)}
@@ -451,7 +519,14 @@ function UserPane({ u, info, session, readOnly, reload, onDeleted }) {
   );
 }
 
-function DeleteUser({ u, onClose, onDelete }) {
+export interface DeleteUserProps {
+  u: UserRow;
+  busy?: boolean;
+  onClose: () => void;
+  onDelete: (removeHome: boolean) => void;
+}
+
+function DeleteUser({ u, onClose, onDelete }: DeleteUserProps) {
   const [home, setHome] = useState(false);
   const [typed, setTyped] = useState("");
   return (
@@ -483,7 +558,14 @@ function DeleteUser({ u, onClose, onDelete }) {
 
 // ------------------------------------------------------------------ groups
 
-function GroupMembers({ g, info, onClose, onSave }) {
+export interface GroupMembersProps {
+  g: GroupRow;
+  info: UsersInfo;
+  onClose: () => void;
+  onSave: (members: string[]) => void;
+}
+
+function GroupMembers({ g, info, onClose, onSave }: GroupMembersProps) {
   const candidates = info.users.filter((u) => !u.system || g.members.includes(u.name) || u.uid === 0);
   const [sel, setSel] = useState(g.members);
   return (
@@ -514,15 +596,22 @@ function GroupMembers({ g, info, onClose, onSave }) {
   );
 }
 
-function Groups({ info, session, readOnly, reload }) {
+export interface GroupsProps {
+  info: UsersInfo;
+  session: Session;
+  readOnly: boolean;
+  reload: () => void;
+}
+
+function Groups({ info, session, readOnly, reload }: GroupsProps) {
   const toast = useToast();
   const id = session.id;
   const [showSys, setShowSys] = useState(false);
-  const [edit, setEdit] = useState(null);
+  const [edit, setEdit] = useState<GroupRow | null>(null);
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
-  const [del, setDel] = useState(null);
-  const run = async (fn, ok) => {
+  const [del, setDel] = useState<GroupRow | null>(null);
+  const run = async (fn: () => Promise<unknown>, ok: string) => {
     try {
       await fn();
       toast(ok);
@@ -639,18 +728,23 @@ function Groups({ info, session, readOnly, reload }) {
 
 // ---------------------------------------------------------------- activity
 
-async function blockAddress(id, ip) {
+async function blockAddress(id: string, ip: string) {
   const fw = await api.fwStatus(id);
   if (fw.backend === "none") throw new Error("No firewall is installed. Open the Firewall app to install one.");
   await api.fwAdd(id, fw.backend, fw.zone, { action: "deny", direction: "in", proto: "", port: "", from: ip, comment: "Blocked after failed logins" });
 }
 
-function Activity({ session, active }) {
+export interface ActivityProps {
+  session: Session;
+  active: boolean;
+}
+
+function Activity({ session, active }: ActivityProps) {
   const toast = useToast();
   const id = session.id;
-  const [data, setData] = useState(null);
+  const [data, setData] = useState<ActivityData | null>(null);
   const [error, setError] = useState("");
-  const [block, setBlock] = useState(null);
+  const [block, setBlock] = useState<string | null>(null);
   const load = useCallback(async () => {
     try {
       setData(await api.loginActivity(id));
@@ -664,9 +758,9 @@ function Activity({ session, active }) {
   }, [active, load]);
 
   const attackers = useMemo(() => {
-    const m = new Map();
+    const m = new Map<string, { host: string; count: number; users: Set<string>; last: string }>();
     for (const f of data?.failed || []) {
-      const e = m.get(f.host) || { host: f.host, count: 0, users: new Set(), last: f.when };
+      const e = m.get(f.host) || { host: f.host, count: 0, users: new Set<string>(), last: f.when };
       e.count++;
       e.users.add(f.user);
       m.set(f.host, e);
@@ -793,15 +887,28 @@ function Activity({ session, active }) {
 
 // -------------------------------------------------------------------- app
 
-export default function Users({ session, active }) {
+export interface UsersProps extends Pick<AppViewProps, "session" | "active"> {}
+
+const USER_TABS: ReadonlyArray<readonly [UsersTab, string]> = [
+  ["users", "Users"],
+  ["groups", "Groups"],
+  ["activity", "Activity"],
+];
+const USER_FILTERS: ReadonlyArray<readonly [UserFilter, string]> = [
+  ["people", "People"],
+  ["system", "System"],
+  ["all", "All"],
+];
+
+export default function Users({ session, active }: UsersProps) {
   const toast = useToast();
   const id = session.id;
-  const [info, setInfo] = useState(null);
+  const [info, setInfo] = useState<UsersInfo | null>(null);
   const [error, setError] = useState("");
-  const [tab, setTab] = useState("users");
-  const [filter, setFilter] = useState("people");
+  const [tab, setTab] = useState<UsersTab>("users");
+  const [filter, setFilter] = useState<UserFilter>("people");
   const [q, setQ] = useState("");
-  const [sel, setSel] = useState(null);
+  const [sel, setSel] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
 
   const load = useCallback(async () => {
@@ -839,7 +946,7 @@ export default function Users({ session, active }) {
     );
   }
 
-  const create = async (req) => {
+  const create = async (req: NewUserReq) => {
     setCreating(false);
     try {
       await api.userCreate(id, req);
@@ -859,11 +966,7 @@ export default function Users({ session, active }) {
     <div className="usr">
       <div className="usr-top">
         <div className="seg">
-          {[
-            ["users", "Users"],
-            ["groups", "Groups"],
-            ["activity", "Activity"],
-          ].map(([k, t]) => (
+          {USER_TABS.map(([k, t]) => (
             <button key={k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>
               {t}
             </button>
@@ -891,11 +994,7 @@ export default function Users({ session, active }) {
           <aside className="usr-side">
             <input className="search full-input" placeholder="Search users…" value={q} onChange={(e) => setQ(e.target.value)} />
             <div className="seg usr-seg">
-              {[
-                ["people", "People"],
-                ["system", "System"],
-                ["all", "All"],
-              ].map(([k, t]) => (
+              {USER_FILTERS.map(([k, t]) => (
                 <button key={k} className={filter === k ? "on" : ""} onClick={() => setFilter(k)}>
                   {t}
                 </button>

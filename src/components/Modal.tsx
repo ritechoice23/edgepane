@@ -1,9 +1,19 @@
 import { useEffect } from "react";
+import type { ReactNode } from "react";
 import { UiIcon } from "./Icons.tsx";
 
-export default function Modal({ title, onClose, children, footer, wide, form }) {
+export interface ModalProps {
+  title: ReactNode;
+  onClose?: () => void;
+  children?: ReactNode;
+  footer?: ReactNode;
+  wide?: boolean;
+  form?: boolean;
+}
+
+export default function Modal({ title, onClose, children, footer, wide, form }: ModalProps) {
   useEffect(() => {
-    const onKey = (e) => e.key === "Escape" && onClose?.();
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose?.();
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);

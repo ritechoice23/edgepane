@@ -4,7 +4,12 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import Modal from "./Modal.tsx";
 import { getConnected } from "../appState.ts";
 
-const inTauri = () => typeof window !== "undefined" && !!window.__TAURI_INTERNALS__?.metadata;
+// Tauri injects this global into its webview; it is not part of the DOM typings.
+interface TauriWindow extends Window {
+  __TAURI_INTERNALS__?: { metadata?: unknown };
+}
+
+const inTauri = () => typeof window !== "undefined" && !!(window as TauriWindow).__TAURI_INTERNALS__?.metadata;
 
 /** Minimize / maximize / close for the frameless app window (drag the bar to move it). */
 export default function SysButtons() {
@@ -15,7 +20,7 @@ export default function SysButtons() {
     const w = getCurrentWindow();
     const sync = () => w.isMaximized().then(setMax).catch(() => {});
     sync();
-    let off;
+    let off: (() => void) | undefined;
     w.onResized(sync).then((f) => (off = f)).catch(() => {});
     return () => off?.();
   }, []);

@@ -1,6 +1,9 @@
 import { setConnected } from "./appState.ts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, errText, listen } from "./api.ts";
+import type { Alert } from "./types/security.ts";
+import type { ConnectReq, Connected, PendingInfo, Profile, Session } from "./types/core.ts";
+import type { NotificationAction } from "./components/Notifications.tsx";
 import { ToastProvider, useToast } from "./components/Toast.tsx";
 import { useVault, VaultProvider } from "./components/Vault.tsx";
 import Home from "./views/Home.tsx";
@@ -9,7 +12,25 @@ import Desktop from "./os/Desktop.tsx";
 import { actionForEvent, recorder } from "./shortcuts.ts";
 import { getPref, resolve, setPref } from "./theme.ts";
 
-const toSession = (c, req, profile) => ({
+/** What a connect attempt used: the full request, or just where a saved server lives (its secrets came from the vault). */
+export type ConnectedReq = ConnectReq | Pick<ConnectReq, "host" | "port" | "user">;
+
+/** The Home page's "connect to a server" state. */
+export interface ConnectingState {
+  profile?: Profile;
+  /** host key fingerprint the person is being asked to trust */
+  trust?: string | null;
+  error?: string;
+}
+
+/** An app a notification wants opened inside a server. */
+export interface LaunchRequest {
+  conn: string;
+  app: string;
+  n: number;
+}
+
+const toSession = (c: Connected, req: ConnectedReq, profile: Profile): Session => ({
   id: c.id,
   user: c.user,
   isRoot: c.is_root,
@@ -24,50 +45,52 @@ const toSession = (c, req, profile) => ({
 function Shell() {
   const toast = useToast();
   const vault = useVault();
-  const [sessions, setSessions] = useState([]);
-  const [activeId, setActiveId] = useState(null);
+  const [sessions, setSessions] = useState<Session[]>([]);
+  const [activeId, setActiveId] = useState<string | null>(null);
   // activeId === null means the Home page (your servers).
-  const [settings, setSettings] = useState(null); // null | section id of the open Settings dialog
-  const [connecting, setConnecting] = useState(null); // null | { profile?, error? }
-  const [launch, setLaunch] = useState(null); // an app a notification wants opened inside a server
+  const [settings, setSettings] = useState<string | null>(null); // null | section id of the open Settings dialog
+  const [connecting, setConnecting] = useState<ConnectingState | null>(null);
+  const [launch, setLaunch] = useState<LaunchRequest | null>(null);
   const sref = useRef({ sessions, activeId });
   sref.current = { sessions, activeId };
   useEffect(() => setConnected(sessions.length), [sessions]);
   // Connection details live in memory only for this run, so switching back to a server is instant
   // without ever writing a password to disk.
-  const creds = useRef({});
+  const creds = useRef<Record<string, ConnectReq>>({});
 
   // Alerts raised by the background monitor surface as a message, whichever server they belong to.
   useEffect(() => {
-    let off;
-    listen("alert", (e) => toast(`${e.payload.label}: ${e.payload.message}`, "error")).then((f) => (off = f)).catch(() => {});
+    let off: (() => void) | undefined;
+    listen<Alert>("alert", (e) => toast(`${e.payload.label}: ${e.payload.message}`, "error")).then((f) => (off = f)).catch(() => {});
     return () => off?.();
   }, [toast]);
 
   // An agent asking permission needs a human, whichever window is in front.
   useEffect(() => {
-    let off, seen = new Set();
-    listen("agent-approval", (e) => {
+    let off: (() => void) | undefined;
+    const seen = new Set<string>();
+    listen<PendingInfo[]>("agent-approval", (e) => {
       for (const p of e.payload) if (!seen.has(p.id)) (seen.add(p.id), toast(`An AI agent wants to ${p.summary}. Open the bell to answer.`, "error"));
     }).then((f) => (off = f)).catch(() => {});
     return () => off?.();
   }, [toast]);
 
-  const switchTo = useCallback((id) => setActiveId(id), []);
+  const switchTo = useCallback((id: string) => setActiveId(id), []);
   const goHome = useCallback(() => setActiveId(null), []);
   const openSettings = useCallback((section = "appearance") => setSettings(section), []);
-  const startConnect = useCallback((c = {}) => {
+  const startConnect = useCallback((c: ConnectingState = {}) => {
     setActiveId(null);
     setConnecting(c);
   }, []);
 
   /** A notification's button: open the app on its server, or Home / Settings. */
   const runAction = useCallback(
-    (a) => {
+    (a?: NotificationAction) => {
       if (a?.app) {
-        if (sref.current.sessions.some((s) => s.id === a.conn)) {
-          setActiveId(a.conn);
-          setLaunch({ conn: a.conn, app: a.app, n: Date.now() });
+        const conn = a.conn;
+        if (conn !== undefined && sref.current.sessions.some((s) => s.id === conn)) {
+          setActiveId(conn);
+          setLaunch({ conn, app: a.app, n: Date.now() });
           return;
         }
         toast("That server is not open any more.", "info");
@@ -79,8 +102,8 @@ function Shell() {
     [goHome, openSettings, toast]
   );
 
-  const onConnected = (c, req, profile) => {
-    if (req.auth) creds.current[profile.id] = req;
+  const onConnected = (c: Connected, req: ConnectedReq, profile: Profile) => {
+    if ("auth" in req && req.auth) creds.current[profile.id] = req;
     const dup = sref.current.sessions.find((x) => x.profileId === profile.id);
     if (dup) {
       // Already open: keep that desktop (and its windows) and drop the extra connection.
@@ -96,7 +119,7 @@ function Shell() {
     setConnecting(null);
   };
 
-  const closeSession = useCallback(async (id) => {
+  const closeSession = useCallback(async (id: string) => {
     await api.disconnect(id).catch(() => {});
     const left = sref.current.sessions.filter((s) => s.id !== id);
     setSessions(left);
@@ -104,12 +127,12 @@ function Shell() {
   }, []);
 
   /** Reconnect a saved server straight away when its credentials are still in memory. */
-  const quickConnect = async (p) => {
+  const quickConnect = async (p: Profile) => {
     const req = creds.current[p.id];
     try {
       if (req) return onConnected(await api.connect({ ...req, acceptFingerprint: null }), req, p);
       // Not typed this run: use what the vault has saved for this server.
-      let c;
+      let c: Connected;
       try {
         c = await api.connectSaved(p.id);
       } catch (e) {
@@ -127,7 +150,7 @@ function Shell() {
 
   // Global shortcuts. Server actions are handled here; everything else goes to the active desktop.
   useEffect(() => {
-    const onKey = (e) => {
+    const onKey = (e: KeyboardEvent) => {
       if (recorder.active) return;
       const id = actionForEvent(e);
       if (!id) return;

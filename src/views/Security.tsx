@@ -1,19 +1,25 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, errText } from "../api.ts";
 import { exposure, isDbPort, serviceName } from "./firewall.ts";
+import type { AppViewProps } from "../os/registry.tsx";
+import type { Session } from "../types/core.ts";
+import type { FwStatus, Listening, LoginReview } from "../types/security.ts";
+
+type ExposureState = "open" | "limited" | "blocked" | "local" | "off";
+type SecurityTab = "exposure" | "logins";
 
 const RISKY = new Set(["21", "23", "111", "139", "445", "2049", "2375", "3389", "5900", "6379", "9200", "11211", "27017"]);
 
-const STATE = {
+const STATE: Record<ExposureState, [string, string]> = {
   open: ["Reachable from anywhere", "open"],
   limited: ["Limited to some addresses", "limited"],
   blocked: ["Blocked by the firewall", "blocked"],
   local: ["This server only", "local"],
   off: ["No firewall: reachable", "off"],
 };
-const ORDER = { open: 0, off: 0, limited: 1, blocked: 2, local: 3 };
+const ORDER: Record<ExposureState, number> = { open: 0, off: 0, limited: 1, blocked: 2, local: 3 };
 
-function note(l, ex) {
+function note(l: Listening, ex: { state: ExposureState }) {
   const reachable = ex.state === "open" || ex.state === "off";
   if (!reachable) return "";
   if (isDbPort(l.port)) return "A database should rarely be reachable from the internet.";
@@ -21,8 +27,14 @@ function note(l, ex) {
   return "";
 }
 
-function Exposure({ session, active, openApp }) {
-  const [fw, setFw] = useState(null);
+export interface ExposureProps {
+  session: Session;
+  active: boolean;
+  openApp: AppViewProps["openApp"];
+}
+
+function Exposure({ session, active, openApp }: ExposureProps) {
+  const [fw, setFw] = useState<FwStatus | null>(null);
   const [err, setErr] = useState("");
   const load = useCallback(() => api.fwStatus(session.id).then((f) => (setFw(f), setErr(""))).catch((e) => setErr(errText(e))), [session.id]);
   useEffect(() => {
@@ -31,7 +43,7 @@ function Exposure({ session, active, openApp }) {
 
   const rows = useMemo(() => {
     if (!fw) return [];
-    const seen = new Set();
+    const seen = new Set<string>();
     return fw.listening
       .map((l) => ({ l, ex: exposure(l, fw) }))
       .filter(({ l }) => {
@@ -41,7 +53,7 @@ function Exposure({ session, active, openApp }) {
       .sort((a, b) => ORDER[a.ex.state] - ORDER[b.ex.state] || a.l.port - b.l.port);
   }, [fw]);
 
-  const count = (s) => rows.filter((r) => r.ex.state === s).length;
+  const count = (s: ExposureState) => rows.filter((r) => r.ex.state === s).length;
   const reachable = count("open") + count("off");
 
   return (
@@ -102,7 +114,7 @@ function Exposure({ session, active, openApp }) {
             })}
             {fw && rows.length === 0 && (
               <tr>
-                <td colSpan="5" className="muted">
+                <td colSpan={5} className="muted">
                   Nothing is listening on the network.
                 </td>
               </tr>
@@ -114,8 +126,13 @@ function Exposure({ session, active, openApp }) {
   );
 }
 
-function Logins({ session, active }) {
-  const [r, setR] = useState(null);
+export interface LoginsProps {
+  session: Session;
+  active: boolean;
+}
+
+function Logins({ session, active }: LoginsProps) {
+  const [r, setR] = useState<LoginReview | null>(null);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const load = useCallback(async () => {
@@ -182,7 +199,7 @@ function Logins({ session, active }) {
                 ))}
                 {r.accepted.length === 0 && (
                   <tr>
-                    <td colSpan="5" className="muted">
+                    <td colSpan={5} className="muted">
                       No sign-ins in the logs we can read. If this looks wrong, enable Sudo so the logs can be read.
                     </td>
                   </tr>
@@ -215,7 +232,7 @@ function Logins({ session, active }) {
                 ))}
                 {r.failed.length === 0 && (
                   <tr>
-                    <td colSpan="4" className="muted">
+                    <td colSpan={4} className="muted">
                       No failed attempts.
                     </td>
                   </tr>
@@ -229,13 +246,17 @@ function Logins({ session, active }) {
   );
 }
 
-export default function Security({ session, active, openApp }) {
-  const [tab, setTab] = useState("exposure");
+export interface SecurityProps extends Pick<AppViewProps, "session" | "active" | "openApp"> {}
+
+const TABS: ReadonlyArray<readonly [SecurityTab, string]> = [["exposure", "Exposure"], ["logins", "Sign-ins"]];
+
+export default function Security({ session, active, openApp }: SecurityProps) {
+  const [tab, setTab] = useState<SecurityTab>("exposure");
   return (
     <div className="obs">
       <div className="tabs-bar" style={{ paddingBlock: 8 }}>
         <div className="seg">
-          {[["exposure", "Exposure"], ["logins", "Sign-ins"]].map(([k, l]) => (
+          {TABS.map(([k, l]) => (
             <button key={k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>
               {l}
             </button>

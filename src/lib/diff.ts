@@ -3,15 +3,27 @@
 
 const LIMIT = 4_000_000;
 
-/** @returns {{t: " " | "+" | "-", s: string}[]} */
-export function diffLines(a, b) {
+/** One output line: unchanged (" "), added ("+") or removed ("-"). */
+export interface DiffLine {
+  t: " " | "+" | "-";
+  s: string;
+}
+
+/** A run of unchanged lines hidden by `withContext`; `n` is how many. */
+export interface DiffGap {
+  t: "…";
+  s: string;
+  n: number;
+}
+
+export function diffLines(a: string, b: string): DiffLine[] {
   const x = a.split("\n"), y = b.split("\n");
   let head = 0;
   while (head < x.length && head < y.length && x[head] === y[head]) head++;
   let tail = 0;
   while (tail < x.length - head && tail < y.length - head && x[x.length - 1 - tail] === y[y.length - 1 - tail]) tail++;
   const mx = x.slice(head, x.length - tail), my = y.slice(head, y.length - tail);
-  const out = x.slice(0, head).map((s) => ({ t: " ", s }));
+  const out: DiffLine[] = x.slice(0, head).map((s) => ({ t: " ", s }));
 
   if (mx.length * my.length > LIMIT) {
     mx.forEach((s) => out.push({ t: "-", s }));
@@ -35,15 +47,15 @@ export function diffLines(a, b) {
   return out;
 }
 
-export const diffStats = (d) => ({ added: d.filter((l) => l.t === "+").length, removed: d.filter((l) => l.t === "-").length });
+export const diffStats = (d: DiffLine[]) => ({ added: d.filter((l) => l.t === "+").length, removed: d.filter((l) => l.t === "-").length });
 
 /** Hide long unchanged runs, keeping `ctx` lines around each change. Hidden runs become {t:"…", n}. */
-export function withContext(d, ctx = 3) {
-  const keep = new Array(d.length).fill(false);
+export function withContext(d: DiffLine[], ctx = 3): (DiffLine | DiffGap)[] {
+  const keep: boolean[] = new Array(d.length).fill(false);
   d.forEach((l, i) => {
     if (l.t !== " ") for (let k = Math.max(0, i - ctx); k <= Math.min(d.length - 1, i + ctx); k++) keep[k] = true;
   });
-  const out = [];
+  const out: (DiffLine | DiffGap)[] = [];
   for (let i = 0; i < d.length; ) {
     if (keep[i]) out.push(d[i++]);
     else {

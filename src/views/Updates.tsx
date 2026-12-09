@@ -4,8 +4,19 @@ import { useToast } from "../components/Toast.tsx";
 import Modal from "../components/Modal.tsx";
 import { UiIcon } from "../components/Icons.tsx";
 import { JobPanel, useJob } from "../components/Job.tsx";
+import type { AppViewProps } from "../os/registry.tsx";
+import type { Repo, Repos, UpdateAction, UpdateInfo } from "../types/manage.ts";
 
-const ago = (secs) => {
+type Tab = "updates" | "repos" | "clean";
+
+/** [title, help, button label, job title, action] */
+const CLEAN_ACTIONS: [string, string, string, string, UpdateAction][] = [
+  ["Upgrade with new dependencies", "Also installs or removes packages when an update needs it (dist-upgrade / full upgrade).", "Full upgrade", "Full upgrade", "full"],
+  ["Remove unused packages", "Frees disk space taken by packages nothing depends on any more.", "Remove", "Removing unused packages", "autoremove"],
+  ["Clear the download cache", "Deletes downloaded package files that are no longer needed.", "Clean", "Cleaning the package cache", "clean"],
+];
+
+const ago = (secs: number | null) => {
   if (!secs) return "never checked";
   const d = Math.max(0, Date.now() / 1000 - secs);
   if (d < 90) return "just now";
@@ -14,7 +25,13 @@ const ago = (secs) => {
   return `${Math.round(d / 86400)} days ago`;
 };
 
-function AddRepo({ onClose, onAdd, pm }) {
+interface AddRepoProps {
+  onClose: () => void;
+  onAdd: (spec: string) => void;
+  pm?: string;
+}
+
+function AddRepo({ onClose, onAdd, pm }: AddRepoProps) {
   const [spec, setSpec] = useState("");
   const apt = pm === "apt-get";
   return (
@@ -48,16 +65,16 @@ function AddRepo({ onClose, onAdd, pm }) {
   );
 }
 
-export default function Updates({ session }) {
+export default function Updates({ session }: AppViewProps) {
   const toast = useToast();
   const id = session.id;
-  const [tab, setTab] = useState("updates");
-  const [info, setInfo] = useState(null);
-  const [repos, setRepos] = useState(null);
+  const [tab, setTab] = useState<Tab>("updates");
+  const [info, setInfo] = useState<UpdateInfo | null>(null);
+  const [repos, setRepos] = useState<Repos | null>(null);
   const [error, setError] = useState("");
-  const [sel, setSel] = useState(new Set());
+  const [sel, setSel] = useState<Set<string>>(new Set());
   const [adding, setAdding] = useState(false);
-  const [removing, setRemoving] = useState(null);
+  const [removing, setRemoving] = useState<Repo | null>(null);
   const [dirty, setDirty] = useState(false); // repos changed, lists need a refresh
   const [reboot, setReboot] = useState(false);
 
@@ -82,26 +99,26 @@ export default function Updates({ session }) {
     loadRepos();
   }, [loadInfo, loadRepos]);
 
-  const { job, running, start, dismiss } = useJob((ok) => {
+  const { job, running, start, dismiss } = useJob((ok: boolean) => {
     toast(ok ? "Finished" : "That did not finish — see the log", ok ? "info" : "error");
     setSel(new Set());
     loadInfo();
     loadRepos();
   });
 
-  const run = (title, action, packages) => start(title, (jid) => api.updatesRun(id, jid, action, packages));
+  const run = (title: string, action: UpdateAction, packages?: string[]) => start(title, (jid: string) => api.updatesRun(id, jid, action, packages));
 
   const list = info?.upgradable || [];
   const security = list.filter((u) => u.security).length;
   const allOn = list.length > 0 && sel.size === list.length;
-  const toggleSel = (n) =>
+  const toggleSel = (n: string) =>
     setSel((s) => {
       const x = new Set(s);
       x.has(n) ? x.delete(n) : x.add(n);
       return x;
     });
 
-  const toggleRepo = async (r) => {
+  const toggleRepo = async (r: Repo) => {
     try {
       await api.repoToggle(id, r.file, r.kind, r.index, r.section, !r.enabled);
       setDirty(true);
@@ -114,6 +131,7 @@ export default function Updates({ session }) {
   const doRemove = async () => {
     const r = removing;
     setRemoving(null);
+    if (!r) return;
     try {
       await api.repoRemove(id, r.file);
       setDirty(true);
@@ -285,11 +303,7 @@ export default function Updates({ session }) {
 
       {tab === "clean" && (
         <div className="set-card">
-          {[
-            ["Upgrade with new dependencies", "Also installs or removes packages when an update needs it (dist-upgrade / full upgrade).", "Full upgrade", "Full upgrade", "full"],
-            ["Remove unused packages", "Frees disk space taken by packages nothing depends on any more.", "Remove", "Removing unused packages", "autoremove"],
-            ["Clear the download cache", "Deletes downloaded package files that are no longer needed.", "Clean", "Cleaning the package cache", "clean"],
-          ].map(([t, d, b, title, action]) => (
+          {CLEAN_ACTIONS.map(([t, d, b, title, action]) => (
             <div key={action} className="set-row">
               <div className="set-label">
                 <div className="set-name">{t}</div>
@@ -311,7 +325,7 @@ export default function Updates({ session }) {
           onClose={() => setAdding(false)}
           onAdd={(spec) => {
             setAdding(false);
-            start("Adding repository", (jid) => api.repoAdd(id, jid, spec));
+            start("Adding repository", (jid: string) => api.repoAdd(id, jid, spec));
           }}
         />
       )}

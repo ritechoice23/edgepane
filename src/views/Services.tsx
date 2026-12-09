@@ -3,12 +3,20 @@ import { api, errText } from "../api.ts";
 import Modal from "../components/Modal.tsx";
 import { useToast } from "../components/Toast.tsx";
 import { UiIcon } from "../components/Icons.tsx";
+import type { Service, ServiceAction } from "../types/core.ts";
+import type { AppViewProps } from "../os/registry.tsx";
 
-const level = (line) => (/\b(error|fail(ed|ure)?|fatal|panic|denied|critical)\b/i.test(line) ? "err" : /\bwarn(ing)?\b/i.test(line) ? "warn" : "");
+const level = (line: string) => (/\b(error|fail(ed|ure)?|fatal|panic|denied|critical)\b/i.test(line) ? "err" : /\bwarn(ing)?\b/i.test(line) ? "warn" : "");
 
-function LogView({ id, unit, onClose }) {
+interface LogViewProps {
+  id: string;
+  unit: string;
+  onClose: () => void;
+}
+
+function LogView({ id, unit, onClose }: LogViewProps) {
   const [text, setText] = useState("Loading…");
-  const box = useRef(null);
+  const box = useRef<HTMLDivElement>(null);
 
   const load = useCallback(async () => {
     try {
@@ -50,16 +58,16 @@ function LogView({ id, unit, onClose }) {
   );
 }
 
-export default function Services({ session, active }) {
+export default function Services({ session, active }: AppViewProps) {
   const toast = useToast();
   const id = session.id;
-  const [list, setList] = useState([]);
+  const [list, setList] = useState<Service[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [q, setQ] = useState("");
   const [only, setOnly] = useState("all");
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
-  const [logs, setLogs] = useState(null);
+  const [logs, setLogs] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -76,7 +84,7 @@ export default function Services({ session, active }) {
     if (active) load();
   }, [active, load]);
 
-  const act = async (unit, action) => {
+  const act = async (unit: string, action: ServiceAction) => {
     setBusy(unit);
     try {
       await api.serviceAction(id, unit, action);

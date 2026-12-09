@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect } from "react";
 import ErrorBoundary from "../components/ErrorBoundary.tsx";
-import { UiIcon } from "../components/Icons.tsx";
+import { UiIcon, type UiIconName } from "../components/Icons.tsx";
 import { useThemePref } from "../theme.ts";
 
 const Agents = lazy(() => import("./Agents.tsx"));
@@ -8,9 +8,11 @@ const Preferences = lazy(() => import("./Preferences.tsx"));
 const Shortcuts = lazy(() => import("./Shortcuts.tsx"));
 const VaultSettings = lazy(() => import("./VaultSettings.tsx"));
 
+type ThemeChoice = "system" | "light" | "dark";
+
 function Appearance() {
   const [pref, setPref] = useThemePref();
-  const opts = [
+  const opts: [ThemeChoice, string, string][] = [
     ["system", "Match system", "Follows your computer's light or dark setting."],
     ["light", "Light", "Bright windows."],
     ["dark", "Dark", "Easy on the eyes at night."],
@@ -33,7 +35,7 @@ function Appearance() {
   );
 }
 
-export const SECTIONS = [
+export const SECTIONS: [id: string, label: string, icon: UiIconName, help: string][] = [
   ["appearance", "Appearance", "palette", "Light, dark, or follow your system."],
   ["agents", "AI agents", "agent", "Let tools such as Claude Code, Codex and OpenCode work with your servers."],
   ["vault", "Saved logins", "lock", "Passwords and SSH keys, encrypted with one master password."],
@@ -43,9 +45,15 @@ export const SECTIONS = [
 ];
 
 /** Everything about the app itself (not about one server), in a dialog with a sidebar. */
-export default function SettingsDialog({ section, onSection, onClose }) {
+export interface SettingsDialogProps {
+  section: string | null;
+  onSection: (id: string) => void;
+  onClose: () => void;
+}
+
+export default function SettingsDialog({ section, onSection, onClose }: SettingsDialogProps) {
   useEffect(() => {
-    const onKey = (e) => e.key === "Escape" && !e.defaultPrevented && !document.querySelector(".modal") && onClose();
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && !e.defaultPrevented && !document.querySelector(".modal") && onClose();
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);

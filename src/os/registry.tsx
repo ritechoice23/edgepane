@@ -1,8 +1,85 @@
 import { lazy } from "react";
+import type { ComponentType, LazyExoticComponent } from "react";
+import type { Session } from "../types/core.ts";
+import type { LogQuery } from "../types/security.ts";
+import type { UiIconName } from "../components/Icons.tsx";
+
+/** Every app the desktop can launch. */
+export type AppId =
+  | "files" | "terminal" | "websites" | "settings" | "cron" | "updates" | "services" | "firewall"
+  | "certificates" | "users" | "software" | "monitor" | "overview" | "activity" | "logs" | "security"
+  | "database" | "editor";
+
+/** Extra props an app is opened with (a start folder, a log search...). `n` changes on every re-open so a running window notices. */
+export interface AppLaunchProps {
+  startPath?: string;
+  /** a file to open in the editor */
+  path?: string;
+  /** the folder a terminal starts in */
+  cwd?: string;
+  query?: Partial<LogQuery>;
+  n?: number;
+}
+
+/** A close guard: return false to veto closing the window. */
+export type CloseGuard = () => boolean | void;
+
+export type OpenApp = (app: AppId, props?: AppLaunchProps) => void;
+
+/** The props every view component (src/views/*.tsx) receives from its window. */
+export interface AppViewProps extends AppLaunchProps {
+  winId: string;
+  session: Session;
+  elevated: boolean;
+  active: boolean;
+  focused: boolean;
+  openApp: OpenApp;
+  setTitle: (title: string) => void;
+  guard: (fn: CloseGuard) => void;
+}
+
+export interface AppDef {
+  title: string;
+  icon: UiIconName;
+  color: [string, string];
+  w: number;
+  h: number;
+  Component: LazyExoticComponent<ComponentType<AppViewProps>>;
+  desktop?: boolean;
+  /** Reuse the one window instead of opening another. */
+  single?: boolean;
+}
+
+/** One open window on the desktop. */
+export interface WinState {
+  id: string;
+  app: AppId;
+  props: AppLaunchProps;
+  title: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  z: number;
+  min: boolean;
+  max: boolean;
+  closing?: boolean;
+  minimizing?: boolean;
+}
+
+/** What a notification's button asks the app shell to do. */
+export interface NotifAction {
+  label?: string;
+  page?: string;
+  conn?: string;
+  app?: string;
+}
+
+type ViewModule = { default: ComponentType<AppViewProps> };
 
 // Every view is its own chunk. Keep the loaders so they can be warmed in the
 // background right after the desktop appears, making windows open instantly.
-const loaders = {
+const loaders: Record<string, () => Promise<ViewModule>> = {
   Files: () => import("../views/Files.tsx"),
   Terminal: () => import("../views/Terminal.tsx"),
   Services: () => import("../views/Services.tsx"),
@@ -22,7 +99,7 @@ const loaders = {
   Security: () => import("../views/Security.tsx"),
   Database: () => import("../views/Database.tsx"),
 };
-const L = (k) => lazy(loaders[k]);
+const L = (k: string) => lazy<ComponentType<AppViewProps>>(loaders[k]);
 const Files = L("Files");
 const Terminal = L("Terminal");
 const Services = L("Services");
@@ -42,9 +119,9 @@ const Logs = L("Logs");
 const Security = L("Security");
 const Database = L("Database");
 
-export function preloadApps() {
+export function preloadApps(): void {
   const queue = Object.values(loaders);
-  const idle = window.requestIdleCallback || ((f) => setTimeout(f, 50));
+  const idle: (f: () => void) => void = window.requestIdleCallback || ((f) => setTimeout(f, 50));
   const next = () => {
     const load = queue.shift();
     if (!load) return;
@@ -55,7 +132,7 @@ export function preloadApps() {
 import { UiIcon } from "../components/Icons.tsx";
 
 // Every app the "OS" can launch. `single` apps reuse their one window.
-export const APPS = {
+export const APPS: Record<AppId, AppDef> = {
   files: { title: "Files", icon: "files", color: ["#4aa3ff", "#2f6df0"], w: 860, h: 540, Component: Files, desktop: true },
   terminal: { title: "Terminal", icon: "terminal", color: ["#3b4252", "#12151c"], w: 780, h: 480, Component: Terminal, desktop: true },
   websites: { title: "Websites", icon: "websites", color: ["#2dd4bf", "#0e8f87"], w: 900, h: 580, Component: Sites, desktop: true, single: true },
@@ -76,9 +153,19 @@ export const APPS = {
   editor: { title: "Text Editor", icon: "editor", color: ["#84cc16", "#4d7c0f"], w: 760, h: 520, Component: Editor },
 };
 
-export const PINNED = ["files", "terminal", "overview", "websites", "services", "firewall", "certificates", "users", "software", "database", "updates", "cron", "monitor", "activity", "logs", "security", "settings"];
+export const APP_LIST = Object.entries(APPS) as [AppId, AppDef][];
 
-export function AppIcon({ app, size = 52, glyph }) {
+export const isAppId = (s: string): s is AppId => !!(APPS as Record<string, AppDef | undefined>)[s];
+
+export const PINNED: AppId[] = ["files", "terminal", "overview", "websites", "services", "firewall", "certificates", "users", "software", "database", "updates", "cron", "monitor", "activity", "logs", "security", "settings"];
+
+export interface AppIconProps {
+  app: AppId;
+  size?: number;
+  glyph?: UiIconName;
+}
+
+export function AppIcon({ app, size = 52, glyph }: AppIconProps) {
   const a = APPS[app];
   return (
     <div className="app-icon" style={{ width: size, height: size, background: `linear-gradient(145deg, ${a.color[0]}, ${a.color[1]})` }}>

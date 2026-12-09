@@ -20,7 +20,7 @@ server {
 // ---- nginx parse
 let p = parseTree(NGX, "nginx");
 assert.ok(!p.error, p.error);
-let server = blocks(p.root)[0];
+let server = blocks(p.root!)[0];
 assert.equal(server.name, "server");
 assert.deepEqual(dirs(server, "server_name", "nginx")[0].args, ["example.com", "www.example.com"]);
 assert.equal(dirs(server, "listen", "nginx").length, 2);
@@ -49,21 +49,21 @@ assert.ok(!t.includes("fastcgi_pass") && !parseTree(t, "nginx").error);
 t = addBlock(NGX, server, "nginx", "location", "/api", [["proxy_pass", "http://127.0.0.1:3000"]]);
 assert.ok(t.includes("    location /api {\n        proxy_pass http://127.0.0.1:3000;\n    }\n}"), t);
 const re = parseTree(t, "nginx");
-assert.equal(blocks(blocks(re.root)[0]).length, 3);
+assert.equal(blocks(blocks(re.root!)[0]).length, 3);
 
 // inline block, empty block, empty file
-t = addDirective("server { listen 80; }\n", blocks(parseTree("server { listen 80; }\n", "nginx").root)[0], "nginx", "root", "/x");
+t = addDirective("server { listen 80; }\n", blocks(parseTree("server { listen 80; }\n", "nginx").root!)[0], "nginx", "root", "/x");
 assert.equal(t, "server { listen 80; root /x; }\n");
 const empty = "server {\n}\n";
-t = addDirective(empty, blocks(parseTree(empty, "nginx").root)[0], "nginx", "listen", "80");
+t = addDirective(empty, blocks(parseTree(empty, "nginx").root!)[0], "nginx", "listen", "80");
 assert.equal(t, "server {\n    listen 80;\n}\n");
-t = addBlock("", parseTree("", "nginx").root, "nginx", "server", "", [["listen", "80"]]);
+t = addBlock("", parseTree("", "nginx").root!, "nginx", "server", "", [["listen", "80"]]);
 assert.ok(t.startsWith("server {\n    listen 80;\n}"), t);
 
 // quoting, ${vars}, errors
 p = parseTree('add_header X-Name "hello world";\nset $a ${b}c;\n', "nginx");
-assert.deepEqual(p.root.children[0].args, ["X-Name", "hello world"]);
-assert.ok(p.root.children[1].args.includes("${b}c"));
+assert.deepEqual(p.root!.children[0].args, ["X-Name", "hello world"]);
+assert.ok(p.root!.children[1].args.includes("${b}c"));
 assert.ok(parseTree("server {\n listen 80;\n", "nginx").error, "unclosed block");
 assert.ok(parseTree("listen 80\n}", "nginx").error, "stray brace");
 assert.equal(joinArgs(["a b", "c"]), '"a b" c');
@@ -82,7 +82,7 @@ const APA = `<VirtualHost *:80>
 `;
 p = parseTree(APA, "apache");
 assert.ok(!p.error, p.error);
-const vh = blocks(p.root)[0];
+const vh = blocks(p.root!)[0];
 assert.equal(vh.raw, "*:80");
 assert.deepEqual(dirs(vh, "documentroot", "apache")[0].args, ["/var/www/my site"], "case-insensitive names, quoted value");
 const dir = blocks(vh)[0];
@@ -101,7 +101,7 @@ assert.ok(t.includes("    <Location /admin>\n        Require ip 10.0.0.0/8\n    
 assert.ok(parseTree("<VirtualHost *:80>\nServerName a\n", "apache").error);
 assert.ok(parseTree("<A>\n</B>\n", "apache").error);
 p = parseTree("Header set X-A \\\n  b\nListen 80\n", "apache");
-assert.equal(p.root.children.length, 2, "continuation lines join");
+assert.equal(p.root!.children.length, 2, "continuation lines join");
 
 // ---- key/value
 const INI = "[PHP]\nmemory_limit = 128M\n;max_input_vars = 1000\nexpose_php = On\n\n[Date]\n;date.timezone =\n";
@@ -141,15 +141,25 @@ assert.ok(o.indexOf("display_errors = Off") > o.indexOf("expose_php") && o.index
 assert.equal(setKv("a = 1\n", "eq", undefined, "b", "2"), "a = 1\nb = 2\n");
 
 // ---- detection
+const kvForm = (path: string, text: string) => {
+  const f = detectForm(path, text);
+  if (f?.kind !== "kv") throw new Error(`expected a key/value form for ${path}`);
+  return f;
+};
+const treeForm = (path: string, text: string) => {
+  const f = detectForm(path, text);
+  if (f?.kind !== "tree") throw new Error(`expected a tree form for ${path}`);
+  return f;
+};
 assert.deepEqual(detectForm("/etc/nginx/sites-available/x", "server {}"), { kind: "tree", syntax: "nginx" });
 assert.deepEqual(detectForm("/etc/apache2/sites-available/x.conf", ""), { kind: "tree", syntax: "apache" });
-assert.equal(detectForm("/etc/php/8.3/fpm/php.ini", "").target.id, "php-fpm");
-assert.equal(detectForm("/etc/redis/redis.conf", "").style, "space");
-assert.equal(detectForm("/etc/ssh/sshd_config", "").target.id, "sshd");
-assert.equal(detectForm("/etc/systemd/system/app.service", "").style, "ini");
-assert.equal(detectForm("/var/www/app/.env", "").style, "eq");
+assert.equal(kvForm("/etc/php/8.3/fpm/php.ini", "").target!.id, "php-fpm");
+assert.equal(kvForm("/etc/redis/redis.conf", "").style, "space");
+assert.equal(kvForm("/etc/ssh/sshd_config", "").target!.id, "sshd");
+assert.equal(kvForm("/etc/systemd/system/app.service", "").style, "ini");
+assert.equal(kvForm("/var/www/app/.env", "").style, "eq");
 assert.equal(detectForm("/etc/hosts", ""), null);
-assert.equal(detectForm("/srv/vhost.conf", "<VirtualHost *:80>\n</VirtualHost>").syntax, "apache");
-assert.equal(detectForm("/srv/site.conf", "server {\n listen 80;\n}\n").syntax, "nginx");
+assert.equal(treeForm("/srv/vhost.conf", "<VirtualHost *:80>\n</VirtualHost>").syntax, "apache");
+assert.equal(treeForm("/srv/site.conf", "server {\n listen 80;\n}\n").syntax, "nginx");
 
 console.log("confmodel tests passed");
