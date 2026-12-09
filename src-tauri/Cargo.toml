@@ -2,6 +2,7 @@
 name = "edgepane"
 version = "0.1.1"
 license = "MIT"
+homepage = "https://x.com/riteChoice23"
 authors = ["RTI Ritechoice Technology and Innovation <daramolatunde23@gmail.com>"]
 edition = "2024"
 

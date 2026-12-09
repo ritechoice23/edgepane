@@ -41,5 +41,6 @@
   "engines": {
     "node": "^20.19.0 || >=22.12.0"
   },
-  "author": "RTI Ritechoice Technology and Innovation <daramolatunde23@gmail.com>"
+  "author": "RTI Ritechoice Technology and Innovation <daramolatunde23@gmail.com>",
+  "homepage": "https://x.com/riteChoice23"
 }

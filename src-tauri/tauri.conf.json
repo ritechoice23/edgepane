@@ -53,7 +53,8 @@
         ]
       }
     },
-    "createUpdaterArtifacts": true
+    "createUpdaterArtifacts": true,
+    "homepage": "https://x.com/riteChoice23"
   },
   "plugins": {
     "updater": {
