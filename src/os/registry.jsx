@@ -1,22 +1,57 @@
 import { lazy } from "react";
-const Files = lazy(() => import("../views/Files.jsx"));
-const Terminal = lazy(() => import("../views/Terminal.jsx"));
-const Services = lazy(() => import("../views/Services.jsx"));
-const Apps = lazy(() => import("../views/Apps.jsx"));
-const Monitor = lazy(() => import("../views/Monitor.jsx"));
-const Editor = lazy(() => import("../views/Editor.jsx"));
-const Sites = lazy(() => import("../views/Sites.jsx"));
-const Settings = lazy(() => import("../views/Settings.jsx"));
-const Cron = lazy(() => import("../views/Cron.jsx"));
-const Updates = lazy(() => import("../views/Updates.jsx"));
-const Firewall = lazy(() => import("../views/Firewall.jsx"));
-const Certificates = lazy(() => import("../views/Certificates.jsx"));
-const Users = lazy(() => import("../views/Users.jsx"));
-const Overview = lazy(() => import("../views/Overview.jsx"));
-const Activity = lazy(() => import("../views/Activity.jsx"));
-const Logs = lazy(() => import("../views/Logs.jsx"));
-const Security = lazy(() => import("../views/Security.jsx"));
-const Database = lazy(() => import("../views/Database.jsx"));
+
+// Every view is its own chunk. Keep the loaders so they can be warmed in the
+// background right after the desktop appears, making windows open instantly.
+const loaders = {
+  Files: () => import("../views/Files.jsx"),
+  Terminal: () => import("../views/Terminal.jsx"),
+  Services: () => import("../views/Services.jsx"),
+  Apps: () => import("../views/Apps.jsx"),
+  Monitor: () => import("../views/Monitor.jsx"),
+  Editor: () => import("../views/Editor.jsx"),
+  Sites: () => import("../views/Sites.jsx"),
+  Settings: () => import("../views/Settings.jsx"),
+  Cron: () => import("../views/Cron.jsx"),
+  Updates: () => import("../views/Updates.jsx"),
+  Firewall: () => import("../views/Firewall.jsx"),
+  Certificates: () => import("../views/Certificates.jsx"),
+  Users: () => import("../views/Users.jsx"),
+  Overview: () => import("../views/Overview.jsx"),
+  Activity: () => import("../views/Activity.jsx"),
+  Logs: () => import("../views/Logs.jsx"),
+  Security: () => import("../views/Security.jsx"),
+  Database: () => import("../views/Database.jsx"),
+};
+const L = (k) => lazy(loaders[k]);
+const Files = L("Files");
+const Terminal = L("Terminal");
+const Services = L("Services");
+const Apps = L("Apps");
+const Monitor = L("Monitor");
+const Editor = L("Editor");
+const Sites = L("Sites");
+const Settings = L("Settings");
+const Cron = L("Cron");
+const Updates = L("Updates");
+const Firewall = L("Firewall");
+const Certificates = L("Certificates");
+const Users = L("Users");
+const Overview = L("Overview");
+const Activity = L("Activity");
+const Logs = L("Logs");
+const Security = L("Security");
+const Database = L("Database");
+
+export function preloadApps() {
+  const queue = Object.values(loaders);
+  const idle = window.requestIdleCallback || ((f) => setTimeout(f, 50));
+  const next = () => {
+    const load = queue.shift();
+    if (!load) return;
+    load().catch(() => {}).finally(() => idle(next));
+  };
+  idle(next);
+}
 import { UiIcon } from "../components/Icons.jsx";
 
 // Every app the "OS" can launch. `single` apps reuse their one window.

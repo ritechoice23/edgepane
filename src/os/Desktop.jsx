@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, Suspense } from "react";
-import { APPS, AppIcon } from "./registry.jsx";
+import { APPS, AppIcon, preloadApps } from "./registry.jsx";
+import { prefetchServer } from "../api.js";
 import Window from "./Window.jsx";
 import TopBar from "./TopBar.jsx";
 import Spotlight from "./Spotlight.jsx";
@@ -102,6 +103,14 @@ export default function Desktop({ session, onDisconnect, active = true, servers 
       setFocusId(topVisible(winsRef.current.filter((w) => ids.includes(w.id)).map((w) => ({ ...w, min: false }))));
     }
   }, []);
+
+  // Warm every app's code in the background so windows open with no spinner.
+  useEffect(() => {
+    preloadApps();
+  }, []);
+
+  // ...and the data each app asks for when it first opens.
+  useEffect(() => prefetchServer(session), [session.id]);
 
   // A notification asked for an app on this server.
   useEffect(() => {

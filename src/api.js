@@ -170,7 +170,7 @@ const raw = {
 const auditAppend = (id, entry) => invoke("audit_append", { id, entry }).catch(() => {});
 
 // Every call that changes a server is recorded (what, where, ok or failed) without its secrets; see audit.js.
-export const api = Object.fromEntries(
+const audited = Object.fromEntries(
   Object.entries(raw).map(([name, fn]) => [
     name,
     !AUDITED[name]
@@ -189,6 +189,83 @@ export const api = Object.fromEntries(
         },
   ])
 );
+
+
+// ---- Prefetch cache -------------------------------------------------------
+// Right after a server connects we quietly run the read-only calls every app
+// makes when it opens. A prefetched answer is handed over exactly once to the
+// first matching call, so windows open with data already there; every later
+// call (refresh buttons, polling) still goes to the server live. Anything that
+// changes a server throws that server's prefetched answers away.
+const TTL = 90_000;
+const slots = new Map(); // `${id}|${name}|${args}` -> { p, at }
+const gens = new Map(); // server id -> bump counter, voids in-flight prefetches
+const PREFETCHED = new Set(["sitesList", "servicesList", "usersList", "namesList", "cronInfo", "fwStatus", "overview", "systemInfo", "appsCatalog", "certsScan", "listDir", "dbDetect", "reposList", "updatesCheck"]);
+const KEEPS = /^(readText|snapshot|serviceLogs|download|httpsPreflight|db|shell|logs|audit|history|snap|alerts|vault|prefs|data|agent|profile|fp|find|changes|login|path(Info|sExist)|conf(Read|Live)|cron(Read|Logs|Info)|ssh(KeysRead))/;
+const slotKey = (name, args) => `${args[0]}|${name}|${JSON.stringify(args)}`;
+
+function warm(name, args) {
+  const id = args[0];
+  const gen = gens.get(id) || 0;
+  const key = slotKey(name, args);
+  const p = audited[name](...args);
+  p.catch(() => slots.get(key)?.p === p && slots.delete(key));
+  slots.set(key, { p, at: Date.now(), gen });
+}
+
+function take(name, args) {
+  const key = slotKey(name, args);
+  const slot = slots.get(key);
+  if (!slot) return null;
+  slots.delete(key);
+  if (Date.now() - slot.at > TTL || slot.gen !== (gens.get(args[0]) || 0)) return null;
+  // Having served this open, line up the next one in the background.
+  setTimeout(() => warm(name, args), 0);
+  return slot.p;
+}
+
+function invalidate(id) {
+  gens.set(id, (gens.get(id) || 0) + 1);
+  for (const k of [...slots.keys()]) if (k.startsWith(`${id}|`)) slots.delete(k);
+}
+
+export const api = Object.fromEntries(
+  Object.entries(audited).map(([name, fn]) => [
+    name,
+    PREFETCHED.has(name)
+      ? (...args) => {
+          const hit = take(name, args);
+          // A failed prefetch falls back to a normal live call.
+          return hit ? hit.catch(() => fn(...args)) : fn(...args);
+        }
+      : (...args) => {
+          if (typeof args[0] === "string" && !KEEPS.test(name)) invalidate(args[0]);
+          return fn(...args);
+        },
+  ])
+);
+
+// Warm the first-open data for one server, one call at a time so it never
+// competes with what the user is doing.
+export function prefetchServer(session) {
+  const id = session.id;
+  const plan = [
+    ["overview", [id]], ["servicesList", [id]], ["sitesList", [id]], ["listDir", [id, session.home, !!session.isRoot]],
+    ["systemInfo", [id]], ["usersList", [id]], ["fwStatus", [id]], ["certsScan", [id]], ["cronInfo", [id]],
+    ["namesList", [id]], ["appsCatalog", [id]], ["dbDetect", [id]], ["reposList", [id]], ["updatesCheck", [id]],
+  ];
+  let stopped = false;
+  (async () => {
+    for (const [name, args] of plan) {
+      if (stopped) return;
+      warm(name, args);
+      await slots.get(slotKey(name, args))?.p.catch(() => {});
+    }
+  })();
+  return () => {
+    stopped = true;
+  };
+}
 
 export const errText = (e) => (typeof e === "string" ? e : e?.message || JSON.stringify(e));
 export const uid = () => crypto.randomUUID();
