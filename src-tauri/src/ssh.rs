@@ -154,6 +154,26 @@ pub struct ConnectReq {
     pub jump: Option<Box<ConnectReq>>,
 }
 
+impl ConnectReq {
+    /// Overwrite the secrets in this request (and its bastions') before it is dropped.
+    pub fn wipe(&mut self) {
+        use zeroize::Zeroize;
+        match &mut self.auth {
+            Auth::Password { password } => password.zeroize(),
+            Auth::KeyData { pem, passphrase } => {
+                pem.zeroize();
+                passphrase.iter_mut().for_each(|p| p.zeroize());
+            }
+            Auth::Key { passphrase, .. } => passphrase.iter_mut().for_each(|p| p.zeroize()),
+            Auth::Agent => {}
+        }
+        self.sudo_password.iter_mut().for_each(|p| p.zeroize());
+        if let Some(j) = self.jump.as_mut() {
+            j.wipe();
+        }
+    }
+}
+
 pub enum ShellCmd {
     Input(Vec<u8>),
     Resize(u32, u32),
@@ -235,12 +255,43 @@ pub fn expand_home(p: &str) -> PathBuf {
 /// How many bastions deep a connection may go.
 pub const MAX_JUMPS: usize = 3;
 
+/// Host keys that bastions actually offered and the person has not yet approved. `trust_jump_host` pins only a key
+/// found here, so the page can never make the app trust a key the server did not present.
+fn offered_jump_keys() -> &'static std::sync::Mutex<std::collections::HashMap<String, String>> {
+    static M: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, String>>> = std::sync::OnceLock::new();
+    M.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+fn jump_key_id(host: &str, port: u16) -> String {
+    format!("{}:{}", host.to_lowercase(), port)
+}
+
+/// Pin the key a bastion offered, once the person has approved it. Fails when the server never offered that key.
+pub fn approve_offered_jump_key(known: &KnownHosts, host: &str, port: u16, fp: &str) -> Result<(), String> {
+    let id = jump_key_id(host, port);
+    let offered = offered_jump_keys().lock().unwrap().get(&id).cloned();
+    if offered.as_deref() != Some(fp) {
+        return Err("That host key was not offered by this server. Connect again to see its key.".into());
+    }
+    known.pin_new(host, port, fp)?;
+    offered_jump_keys().lock().unwrap().remove(&id);
+    Ok(())
+}
+
+/// A key file must be on this computer. A path like \\server\share\key makes Windows contact that server and
+/// send it the user's sign-in hash, so network and device paths are never opened.
+pub fn is_network_path(p: &str) -> bool {
+    let p = p.trim();
+    p.starts_with("\\\\") || p.starts_with("//") || p.starts_with("\\/") || p.starts_with("/\\")
+}
+
 /// Tag a failure from a bastion hop so the UI can say which server it was about and the target is not blamed.
 fn jump_error(host: &str, port: u16, e: String) -> String {
     if e.starts_with("JUMP_") || e.starts_with("Jump server ") {
         return e;
     }
     if let Some(fp) = e.strip_prefix("HOSTKEY_UNKNOWN|") {
+        offered_jump_keys().lock().unwrap().insert(jump_key_id(host, port), fp.to_string());
         return format!("JUMP_HOSTKEY_UNKNOWN|{fp}|{host}:{port}");
     }
     if let Some(rest) = e.strip_prefix("HOSTKEY_MISMATCH|") {
@@ -350,6 +401,11 @@ impl Conn {
                 .success(),
             Auth::Agent => agent_auth(&mut handle, &req.user).await?,
             Auth::Key { .. } | Auth::KeyData { .. } => {
+                if let Auth::Key { path, .. } = &req.auth {
+                    if is_network_path(path) {
+                        return Err("Key files on network shares are not used. Copy the key to this computer and choose it there.".into());
+                    }
+                }
                 let key = match &req.auth {
                     Auth::Key { path, passphrase } => load_secret_key(expand_home(path), passphrase.as_deref()),
                     Auth::KeyData { pem, passphrase } => decode_secret_key(pem, passphrase.as_deref()),
@@ -725,6 +781,31 @@ mod tests {
         assert!(known.pin_new("GW.example.com", 22, "SHA256:one").is_ok());
         assert!(known.pin_new("gw.example.com", 22, "SHA256:one").is_ok());
         assert!(known.pin_new("gw.example.com", 22, "SHA256:two").is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn network_key_paths_are_refused() {
+        assert!(is_network_path(r"\\evil.example\share\id_rsa"));
+        assert!(is_network_path("//evil.example/share/id"));
+        assert!(is_network_path(r"  \\?\UNC\evil\x"));
+        assert!(!is_network_path(r"C:\Users\me\.ssh\id"));
+        assert!(!is_network_path("~/.ssh/id_ed25519"));
+        assert!(!is_network_path("/home/me/key"));
+    }
+
+    #[test]
+    fn only_a_key_the_bastion_offered_can_be_pinned() {
+        let dir = std::env::temp_dir().join(format!("edgepane-offered-{}", std::process::id()));
+        let store = std::sync::Arc::new(crate::store::Store::new(&dir, &dir));
+        let known = KnownHosts::load(store, dir.join("legacy.json"));
+        // nothing offered yet: refused
+        assert!(approve_offered_jump_key(&known, "gw-offered.example.com", 22, "SHA256:forged").is_err());
+        let _ = jump_error("gw-offered.example.com", 22, "HOSTKEY_UNKNOWN|SHA256:real".into());
+        assert!(approve_offered_jump_key(&known, "gw-offered.example.com", 22, "SHA256:forged").is_err());
+        assert!(approve_offered_jump_key(&known, "GW-offered.example.com", 22, "SHA256:real").is_ok());
+        // approval is single-use
+        assert!(approve_offered_jump_key(&known, "gw-offered.example.com", 22, "SHA256:real").is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

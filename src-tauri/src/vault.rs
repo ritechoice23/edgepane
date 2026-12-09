@@ -484,6 +484,9 @@ pub struct Saved {
 
 /// Read a private key file for storing in the vault.
 pub fn read_key_file(path: &str) -> Res<String> {
+    if crate::ssh::is_network_path(path) {
+        return Err("Key files on network shares are not used. Copy the key to this computer first.".into());
+    }
     let p = crate::ssh::expand_home(path);
     let meta = fs::metadata(&p).map_err(|e| format!("Cannot read the key file: {e}"))?;
     if meta.len() > 64 * 1024 {

@@ -25,6 +25,14 @@ struct Parsed {
     password: Option<String>,
 }
 
+// Saved passwords are wiped from memory as soon as the entry is dropped.
+impl Drop for Parsed {
+    fn drop(&mut self) {
+        use zeroize::Zeroize;
+        self.password.iter_mut().for_each(|p| p.zeroize());
+    }
+}
+
 // A password must not end up in a log or a panic message by way of {:?}.
 impl std::fmt::Debug for Parsed {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -44,24 +52,33 @@ struct Outcome {
 }
 
 const MAX_FILE: u64 = 2 * 1024 * 1024;
+/// More servers than this in one import is not a server list; the dialog would also be unusable.
+const MAX_SERVERS: usize = 2000;
 
 // ------------------------------------------------------------------ checks
 
-fn plain(s: &str) -> bool {
-    !s.is_empty() && !s.chars().any(|c| c.is_whitespace() || c.is_control())
-}
-
-/// A server needs a sane address, port and user name. Returns the reason when it does not.
+/// A server needs a sane address, port, user name and key path. Imported files are not trusted, so these are
+/// allow-lists of characters rather than lists of bad ones. Returns the reason when something does not pass.
 fn check(p: &Parsed) -> Result<(), String> {
-    if !plain(&p.host) || p.host.len() > 253 || p.host.starts_with('-') || p.host.contains(['\'', '"', ';', '|', '&', '`', '$', '<', '>', '\\']) {
-        return Err(format!("“{}” is not a usable address", p.host));
+    let host_ok = |c: char| c.is_ascii_alphanumeric() || ".-_:[]%".contains(c);
+    if p.host.is_empty() || p.host.len() > 253 || p.host.starts_with('-') || !p.host.chars().all(host_ok) {
+        return Err(format!("“{}” is not a usable address", p.host.chars().take(60).collect::<String>()));
     }
     if p.port == 0 {
         return Err("the port is not valid".into());
     }
     if let Some(u) = &p.user {
-        if !plain(u) || u.len() > 64 || u.starts_with('-') {
-            return Err(format!("“{u}” is not a usable user name"));
+        let user_ok = |c: char| c.is_ascii_alphanumeric() || "._-@\\+".contains(c);
+        if u.is_empty() || u.len() > 64 || u.starts_with('-') || !u.chars().all(user_ok) {
+            return Err(format!("“{}” is not a usable user name", u.chars().take(60).collect::<String>()));
+        }
+    }
+    if let Some(k) = &p.key_path {
+        if crate::ssh::is_network_path(k) {
+            return Err("its key file is on a network share, which is not used".into());
+        }
+        if k.len() > 500 || k.chars().any(char::is_control) {
+            return Err("its key file path is not valid".into());
         }
     }
     Ok(())
@@ -444,6 +461,9 @@ fn outcome(source: &str, path: Option<&str>) -> Res<Outcome> {
         "filezilla" => Ok(filezilla_path().and_then(|p| read_text(&p).ok()).map(|t| parse_filezilla(&t)).unwrap_or_default()),
         "file" => {
             let p = path.ok_or("Choose a file first")?;
+            if crate::ssh::is_network_path(p) {
+                return Err("Files on network shares are not opened. Copy the file to this computer first.".into());
+            }
             Ok(parse_file(&read_text(&crate::ssh::expand_home(p))?))
         }
         _ => Err("Unknown source".into()),
@@ -485,7 +505,8 @@ fn same(p: &Profile, c: &Parsed) -> bool {
 fn build_scan(o: Outcome, saved: &[Profile]) -> (Scan, Vec<Parsed>) {
     let mut scan = Scan { skipped: o.skipped, passwords_unreadable: o.unreadable, notes: o.notes, ..Default::default() };
     let mut kept: Vec<Parsed> = Vec::new();
-    for p in o.items {
+    let total = o.items.len();
+    for p in o.items.into_iter().take(MAX_SERVERS) {
         if let Err(why) = check(&p) {
             scan.skipped.push(format!("{}: {why}", p.name));
             continue;
@@ -493,6 +514,9 @@ fn build_scan(o: Outcome, saved: &[Profile]) -> (Scan, Vec<Parsed>) {
         let dup = saved.iter().any(|s| same(s, &p)) || kept.iter().any(|k| k.host.eq_ignore_ascii_case(&p.host) && k.port == p.port && k.user == p.user);
         scan.candidates.push(Candidate { index: kept.len(), name: p.name.clone(), host: p.host.clone(), port: p.port, user: p.user.clone(), key_path: p.key_path.clone(), has_password: p.password.is_some(), saved: dup });
         kept.push(p);
+    }
+    if total > MAX_SERVERS {
+        scan.notes.push(format!("Only the first {MAX_SERVERS} of {total} entries are shown."));
     }
     (scan, kept)
 }
@@ -587,10 +611,17 @@ pub fn import_commit(state: State<'_, AppState>, source: String, path: Option<St
     if added > 0 {
         // the vault first: if it is locked nothing is written and the page can ask for the master password
         let saved = secrets.len();
+        let ids: Vec<String> = secrets.iter().map(|(id, _)| id.clone()).collect();
         if saved > 0 {
             state.vault.put_many(secrets)?;
         }
-        write_profiles(&state, &profiles)?;
+        if let Err(e) = write_profiles(&state, &profiles) {
+            // do not leave passwords in the vault for servers that were never saved
+            ids.iter().for_each(|id| {
+                let _ = state.vault.remove(id);
+            });
+            return Err(e);
+        }
         if saved > 0 {
             notes.push(format!("{saved} {} saved in the encrypted vault.", if saved == 1 { "password was" } else { "passwords were" }));
         } else {
@@ -761,10 +792,21 @@ HKEY_CURRENT_USER\Software\SimonTatham\PuTTY\Sessions\empty
         assert!(bad("a b", None).is_err());
         assert!(bad("-oProxyCommand=x", None).is_err());
         assert!(bad("host;rm -rf /", None).is_err());
+        assert!(bad("h$(id)", None).is_err());
+        assert!(bad("h\nx", None).is_err());
+        assert!(bad("h", Some("a;b")).is_err());
+        assert!(bad("h", Some("$(id)")).is_err());
+        assert!(bad("h", Some("DOMAIN\\me")).is_ok());
+        assert!(bad("h", Some("me@example.com")).is_ok());
+        assert!(bad("fe80::1%eth0", None).is_ok());
+        let key = |k: &str| check(&Parsed { host: "h".into(), port: 22, name: String::new(), user: None, key_path: Some(k.into()), password: None });
+        assert!(key(r"C:\Users\me\id.ppk").is_ok());
+        assert!(key(r"\\evil.example\share\id").is_err());
+        assert!(key("//evil.example/share/id").is_err());
         assert!(bad("h", Some("-x")).is_err());
         assert!(bad("h", Some("a b")).is_err());
         assert!(bad("", None).is_err());
-        assert!(check(&Parsed { host: "h".into(), port: 0, ..Default::default() }).is_err());
+        assert!(check(&Parsed { host: "h".into(), port: 0, name: String::new(), user: None, key_path: None, password: None }).is_err());
     }
 
     #[test]

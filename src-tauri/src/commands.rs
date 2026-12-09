@@ -203,7 +203,7 @@ pub async fn connect_saved(app: AppHandle, state: State<'_, AppState>, id: Strin
 /// Pin the host key of a bastion the person just verified, so the connection can be retried.
 #[tauri::command]
 pub fn trust_jump_host(state: State<'_, AppState>, host: String, port: u16, fingerprint: String) -> Res<()> {
-    state.known.pin_new(&host, port, &fingerprint)
+    crate::ssh::approve_offered_jump_key(&state.known, &host, port, &fingerprint)
 }
 
 async fn open_session(app: &AppHandle, state: &AppState, req: ConnectReq) -> Res<Connected> {
@@ -248,7 +248,9 @@ pub async fn disconnect(app: AppHandle, state: State<'_, AppState>, id: String) 
     if let Some(t) = state.tasks.lock().unwrap().remove(&id) {
         t.abort();
     }
-    state.reqs.lock().unwrap().remove(&id);
+    if let Some(mut r) = state.reqs.lock().unwrap().remove(&id) {
+        r.wipe();
+    }
     if state.meta_of(&id).is_some() {
         store::audit_for(&state, &id, "system", "session", "Disconnected", "", true, "", None);
     }
