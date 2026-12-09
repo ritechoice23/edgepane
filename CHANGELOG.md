@@ -2,6 +2,18 @@
 
 The text under each version heading is what the in-app update card shows (up to eight lines), so keep the first lines short and plain.
 
+## 0.3.0
+
+Look after your databases, and several servers at once.
+
+- Databases: a Replication tab shows whether a server replicates, its role, health and settings
+- Activity view with live progress, a lag chart and a timeline of what changed, plus the server's own log lines
+- Start or stop a replica, pause replay, or drop an unused slot (each asks first)
+- Scheduled backups of sites and databases, kept on the server with a retention count
+- Run a command or package updates on several servers at once, with tags to tell servers apart
+
+Replication works with MySQL, MariaDB and PostgreSQL.
+
 ## 0.2.0
 
 Reach more servers, and keep an eye on them.
