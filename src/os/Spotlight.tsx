@@ -1,0 +1,200 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { APPS, AppIcon } from "./registry.tsx";
+import { api } from "../api.ts";
+
+/** Search everything: apps and settings instantly, then (as you type) services, websites, users, files and log lines on the server. */
+
+const MIN_REMOTE = 2; // characters before we ask the server anything
+const CACHE_MS = 60_000;
+const cache = new Map(); // server id -> { at, services, sites, users }
+
+async function loadLists(id) {
+  const hit = cache.get(id);
+  if (hit && Date.now() - hit.at < CACHE_MS) return hit;
+  const [services, sites, users] = await Promise.allSettled([api.servicesList(id), api.sitesList(id), api.usersList(id)]);
+  const v = {
+    at: Date.now(),
+    services: services.status === "fulfilled" ? services.value : [],
+    sites: sites.status === "fulfilled" ? sites.value : [],
+    users: users.status === "fulfilled" ? users.value.users || [] : [],
+  };
+  cache.set(id, v);
+  return v;
+}
+
+const has = (t, ...fields) => fields.some((f) => f && String(f).toLowerCase().includes(t));
+const dirname = (p) => p.replace(/\/[^/]*$/, "") || "/";
+const SRC = /^\[([^\]]{1,24})\] /;
+const TS = /^(\d{4}-\d\d-\d\dT[\d:]+)\S*\s+/;
+
+/** Wrap the matching part of `text` so the eye lands on why it matched. */
+function Hit({ text, q }) {
+  const i = q ? text.toLowerCase().indexOf(q.toLowerCase()) : -1;
+  if (i < 0) return text;
+  return (
+    <>
+      {text.slice(0, i)}
+      <mark>{text.slice(i, i + q.length)}</mark>
+      {text.slice(i + q.length)}
+    </>
+  );
+}
+
+export default function Spotlight({ session, elevated, openApp, onHome, onSettings, onDisconnect, onClose }) {
+  const [q, setQ] = useState("");
+  const [i, setI] = useState(0);
+  const [lists, setLists] = useState({ services: [], sites: [], users: [] });
+  const [files, setFiles] = useState([]);
+  const [logs, setLogs] = useState([]);
+  const [busy, setBusy] = useState(false);
+  const input = useRef(null);
+  const list = useRef(null);
+  const seq = useRef(0);
+  const t = q.trim().toLowerCase();
+
+  useEffect(() => input.current?.focus(), []);
+  useEffect(() => {
+    let live = true;
+    loadLists(session.id).then((v) => live && setLists(v));
+    return () => (live = false);
+  }, [session.id]);
+
+  // Files and log lines live on the server: ask only once typing pauses, and ignore answers that are already stale.
+  useEffect(() => {
+    if (t.length < MIN_REMOTE || t.startsWith("/")) {
+      setFiles([]);
+      setLogs([]);
+      setBusy(false);
+      return;
+    }
+    const n = ++seq.current;
+    setBusy(true);
+    const timer = setTimeout(async () => {
+      const [f, l] = await Promise.allSettled([
+        api.findPaths(session.id, q.trim(), elevated),
+        api.logsQuery(session.id, { unit: "", priority: null, since: "", text: q.trim(), lines: 50, file: "*", sudo: elevated }),
+      ]);
+      if (n !== seq.current) return;
+      setFiles(f.status === "fulfilled" ? f.value : []);
+      setLogs(l.status === "fulfilled" ? l.value.split("\n").filter((x) => x.trim() && !x.startsWith("-- ")) : []);
+      setBusy(false);
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [q, t, session.id, elevated]);
+
+  const base = useMemo(() => {
+    const apps = Object.entries(APPS)
+      .filter(([, a]) => a.desktop)
+      .map(([id, a]) => ({ key: id, group: "Apps", label: a.title, sub: "Application", app: id, run: () => openApp(id) }));
+    const places = [
+      ["Home", session.home],
+      ["Computer", "/"],
+      ["/etc", "/etc"],
+      ["/var/log", "/var/log"],
+      ["/var/www", "/var/www"],
+      ["/opt", "/opt"],
+    ].map(([label, p]) => ({ key: "p" + p, group: "Places", label, sub: `Open ${p} in Files`, app: "files", run: () => openApp("files", { startPath: p }) }));
+    const go = [
+      ["Home: all servers", "Back to your servers", () => onHome()],
+      ["Settings", "AI agents, alerts, data, appearance", () => onSettings()],
+      ["Keyboard Shortcuts", "See and change keys", () => onSettings("shortcuts")],
+      ["AI agents", "Set up Claude Code, Codex, OpenCode", () => onSettings("agents")],
+      ["Disconnect", "Sign out of this server", onDisconnect],
+    ].map(([label, sub, run]) => ({ key: "h" + label, group: "Actions", label, sub, app: "monitor", run }));
+    return [...apps, ...go, ...places];
+  }, [session.home, openApp, onHome, onSettings, onDisconnect]);
+
+  const results = useMemo(() => {
+    if (!t) return base.slice(0, 6).map((r) => ({ ...r, group: "Suggestions" }));
+    const out = base.filter((r) => has(t, r.label, r.sub));
+    if (q.trim().startsWith("/")) out.unshift({ key: "path", group: "Go to", label: q.trim(), sub: "Open folder in Files", app: "files", run: () => openApp("files", { startPath: q.trim() }) });
+
+    const word = (x) => x.toLowerCase().includes(t);
+    lists.services
+      .filter((s) => has(t, s.unit, s.description))
+      .slice(0, 5)
+      .forEach((s) => out.push({ key: "s" + s.unit, group: "Services", label: s.unit.replace(/\.service$/, ""), sub: `${s.active}${s.sub ? ` (${s.sub})` : ""}${s.description ? ` · ${s.description}` : ""}`, app: "services", run: () => openApp("services") }));
+    lists.sites
+      .filter((s) => has(t, s.name, s.root, s.upstream, ...(s.domains || [])))
+      .slice(0, 5)
+      .forEach((s) => out.push({ key: "w" + s.id, group: "Websites", label: s.domains?.[0] || s.name, sub: `${s.enabled ? "Enabled" : "Disabled"} · ${s.kind || s.server}${s.root ? ` · ${s.root}` : ""}`, app: "websites", run: () => openApp("websites") }));
+    lists.users
+      .filter((u) => word(u.name) || has(t, u.fullName, u.home))
+      .slice(0, 4)
+      .forEach((u) => out.push({ key: "u" + u.name, group: "Users", label: u.name, sub: u.system ? "System account" : "User account", app: "users", run: () => openApp("users") }));
+    files.slice(0, 12).forEach((p) =>
+      out.push({ key: "f" + p, group: "Files", label: p.split("/").pop() || p, sub: dirname(p), app: "files", run: () => openApp("files", { startPath: dirname(p) }) })
+    );
+    if (t.length >= MIN_REMOTE && !t.startsWith("/")) {
+      logs.slice(-6).reverse().forEach((l, n) => {
+        const sm = SRC.exec(l);
+        const rest = sm ? l.slice(sm[0].length) : l;
+        const m = TS.exec(rest);
+        out.push({
+          key: "l" + n + l,
+          group: "Logs",
+          label: (m ? rest.slice(m[0].length) : rest).trim(),
+          sub: [sm?.[1], m?.[1].replace("T", " ")].filter(Boolean).join(" · "),
+          app: "logs",
+          raw: true,
+          run: () => openApp("logs", { query: { file: "*", text: q.trim() } }),
+        });
+      });
+      out.push({ key: "all-logs", group: "Logs", label: `Search all logs for “${q.trim()}”`, sub: "Journal and every log file, in Logs", app: "logs", run: () => openApp("logs", { query: { file: "*", text: q.trim() } }) });
+    }
+    return out;
+  }, [t, q, base, lists, files, logs, openApp]);
+
+  // Keep the highlighted row in view while arrowing through a long list.
+  useEffect(() => {
+    list.current?.querySelector(".spot-row.on")?.scrollIntoView({ block: "nearest" });
+  }, [i, results]);
+
+  const cur = Math.min(i, Math.max(results.length - 1, 0));
+  const choose = (r) => {
+    onClose();
+    r?.run();
+  };
+  const onKey = (e) => {
+    if (e.key === "Escape") onClose();
+    else if (e.key === "ArrowDown") (e.preventDefault(), setI((cur + 1) % Math.max(results.length, 1)));
+    else if (e.key === "ArrowUp") (e.preventDefault(), setI((cur - 1 + results.length) % Math.max(results.length, 1)));
+    else if (e.key === "Enter") choose(results[cur]);
+  };
+
+  let last = "";
+  return (
+    <div className="spot-wrap" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="spot">
+        <div className="spot-input">
+          <span className="spot-glass">⌕</span>
+          <input ref={input} value={q} placeholder="Search apps, files, logs, services, websites…" onChange={(e) => (setQ(e.target.value), setI(0))} onKeyDown={onKey} />
+          {busy && <span className="spot-busy" title="Searching the server" />}
+        </div>
+        {results.length > 0 && (
+          <div className="spot-list" ref={list}>
+            {results.map((r, n) => {
+              const head = r.group !== last ? r.group : null;
+              last = r.group;
+              return (
+                <div key={r.key}>
+                  {head && <div className="spot-group">{head}</div>}
+                  <div className={`spot-row ${n === cur ? "on" : ""}`} onMouseEnter={() => setI(n)} onClick={() => choose(r)}>
+                    <AppIcon app={r.app} size={28} />
+                    <div className="spot-text">
+                      <div className={`spot-label ${r.raw ? "mono" : ""}`}>
+                        <Hit text={r.label} q={t.startsWith("/") ? "" : q.trim()} />
+                      </div>
+                      <div className="small spot-sub">{r.sub}</div>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+        {t && results.length === 0 && !busy && <div className="spot-empty">Nothing found for “{q.trim()}”</div>}
+      </div>
+    </div>
+  );
+}

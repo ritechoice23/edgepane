@@ -19,10 +19,10 @@ Requires Node 20+ and the Rust toolchain (plus WebView2 on Windows).
 ## Test
 
 ```powershell
-node src/views/cron.test.mjs      # crontab parsing and schedule descriptions
-node src/views/firewall.test.mjs  # port matching, rule exposure, validation
-node src/views/perms.test.mjs     # chmod bits and plain-language descriptions
-node src/lib/dbutil.test.mjs      # database explorer: quoting, exporters, error codes
+node src/views/cron.test.ts      # crontab parsing and schedule descriptions
+node src/views/firewall.test.ts  # port matching, rule exposure, validation
+node src/views/perms.test.ts     # chmod bits and plain-language descriptions
+node src/lib/dbutil.test.ts      # database explorer: quoting, exporters, error codes
 cd src-tauri; cargo test          # config, site, repository, firewall and user parsers
 ```
 

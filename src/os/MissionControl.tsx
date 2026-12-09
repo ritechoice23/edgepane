@@ -1,0 +1,72 @@
+import { useEffect, useRef } from "react";
+import { APPS, AppIcon } from "./registry.tsx";
+import { UiIcon } from "../components/Icons.tsx";
+
+const TW = 190;
+const TH = 120;
+
+/** A scaled, non-interactive snapshot of a window's current DOM (canvas-drawn content stays blank). */
+function Thumb({ w }) {
+  const host = useRef(null);
+  useEffect(() => {
+    const src = document.querySelector(`[data-winid="${w.id}"]`);
+    const el = host.current;
+    if (!src || !el) return;
+    const clone = src.cloneNode(true);
+    clone.querySelectorAll(".rz").forEach((n) => n.remove());
+    const W = w.max ? src.parentElement.clientWidth : w.w;
+    const H = w.max ? src.parentElement.clientHeight : w.h;
+    const k = Math.min(TW / W, TH / H);
+    Object.assign(clone.style, { display: "flex", position: "absolute", left: "0", top: "0", width: `${W}px`, height: `${H}px`, transform: `scale(${k})`, transformOrigin: "0 0", pointerEvents: "none", animation: "none", inset: "auto", borderRadius: "10px" });
+    clone.classList.remove("closing", "minimizing", "max");
+    el.style.width = `${W * k}px`;
+    el.style.height = `${H * k}px`;
+    el.replaceChildren(clone);
+  }, [w.id, w.w, w.h, w.max]);
+  return <div className="mc-thumb" ref={host} aria-hidden="true" />;
+}
+
+/** Overview of every open window (minimized ones included). */
+export default function MissionControl({ wins, focusId, focus, close, openApp, onClose }) {
+  useEffect(() => {
+    const onKey = (e) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  const ordered = [...wins].sort((a, b) => b.z - a.z);
+
+  return (
+    <div className="mc" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="mc-head">{wins.length ? `${wins.length} open window${wins.length > 1 ? "s" : ""}` : "No open windows"}</div>
+      <div className="mc-grid" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
+        {ordered.map((w) => (
+          <div
+            key={w.id}
+            className={`mc-card ${focusId === w.id && !w.min ? "on" : ""} ${w.min ? "min" : ""}`}
+            onClick={() => (onClose(), focus(w.id))}
+          >
+            <button
+              className="mc-x"
+              title="Close"
+              onClick={(e) => (e.stopPropagation(), close(w.id))}
+            >
+              <UiIcon name="close" size={11} />
+            </button>
+            <Thumb w={w} />
+            <div className="mc-title"><AppIcon app={w.app} size={18} /> <span>{w.title}</span></div>
+            <div className="mc-sub">
+              {APPS[w.app].title}
+              {w.min ? " · minimized" : ""}
+            </div>
+          </div>
+        ))}
+        {!wins.length && (
+          <button className="btn primary" onClick={() => (onClose(), openApp("terminal"))}>
+            Open a Terminal
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}

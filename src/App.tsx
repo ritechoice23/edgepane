@@ -1,0 +1,205 @@
+import { setConnected } from "./appState.ts";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { api, errText, listen } from "./api.ts";
+import { ToastProvider, useToast } from "./components/Toast.tsx";
+import { useVault, VaultProvider } from "./components/Vault.tsx";
+import Home from "./views/Home.tsx";
+import SettingsDialog from "./views/SettingsDialog.tsx";
+import Desktop from "./os/Desktop.tsx";
+import { actionForEvent, recorder } from "./shortcuts.ts";
+import { getPref, resolve, setPref } from "./theme.ts";
+
+const toSession = (c, req, profile) => ({
+  id: c.id,
+  user: c.user,
+  isRoot: c.is_root,
+  home: c.home,
+  key: c.key,
+  host: req.host,
+  port: req.port,
+  profileId: profile.id,
+  label: profile.name || req.host,
+});
+
+function Shell() {
+  const toast = useToast();
+  const vault = useVault();
+  const [sessions, setSessions] = useState([]);
+  const [activeId, setActiveId] = useState(null);
+  // activeId === null means the Home page (your servers).
+  const [settings, setSettings] = useState(null); // null | section id of the open Settings dialog
+  const [connecting, setConnecting] = useState(null); // null | { profile?, error? }
+  const [launch, setLaunch] = useState(null); // an app a notification wants opened inside a server
+  const sref = useRef({ sessions, activeId });
+  sref.current = { sessions, activeId };
+  useEffect(() => setConnected(sessions.length), [sessions]);
+  // Connection details live in memory only for this run, so switching back to a server is instant
+  // without ever writing a password to disk.
+  const creds = useRef({});
+
+  // Alerts raised by the background monitor surface as a message, whichever server they belong to.
+  useEffect(() => {
+    let off;
+    listen("alert", (e) => toast(`${e.payload.label}: ${e.payload.message}`, "error")).then((f) => (off = f)).catch(() => {});
+    return () => off?.();
+  }, [toast]);
+
+  // An agent asking permission needs a human, whichever window is in front.
+  useEffect(() => {
+    let off, seen = new Set();
+    listen("agent-approval", (e) => {
+      for (const p of e.payload) if (!seen.has(p.id)) (seen.add(p.id), toast(`An AI agent wants to ${p.summary}. Open the bell to answer.`, "error"));
+    }).then((f) => (off = f)).catch(() => {});
+    return () => off?.();
+  }, [toast]);
+
+  const switchTo = useCallback((id) => setActiveId(id), []);
+  const goHome = useCallback(() => setActiveId(null), []);
+  const openSettings = useCallback((section = "appearance") => setSettings(section), []);
+  const startConnect = useCallback((c = {}) => {
+    setActiveId(null);
+    setConnecting(c);
+  }, []);
+
+  /** A notification's button: open the app on its server, or Home / Settings. */
+  const runAction = useCallback(
+    (a) => {
+      if (a?.app) {
+        if (sref.current.sessions.some((s) => s.id === a.conn)) {
+          setActiveId(a.conn);
+          setLaunch({ conn: a.conn, app: a.app, n: Date.now() });
+          return;
+        }
+        toast("That server is not open any more.", "info");
+        return goHome();
+      }
+      if (a?.page === "servers") goHome();
+      else openSettings(a?.page || "agents");
+    },
+    [goHome, openSettings, toast]
+  );
+
+  const onConnected = (c, req, profile) => {
+    if (req.auth) creds.current[profile.id] = req;
+    const dup = sref.current.sessions.find((x) => x.profileId === profile.id);
+    if (dup) {
+      // Already open: keep that desktop (and its windows) and drop the extra connection.
+      api.disconnect(c.id).catch(() => {});
+      setActiveId(dup.id);
+      setConnecting(null);
+      toast(`Already connected to ${dup.label}. Switched to it.`, "info");
+      return;
+    }
+    const s = toSession(c, req, profile);
+    setSessions((l) => [...l, s]);
+    setActiveId(s.id);
+    setConnecting(null);
+  };
+
+  const closeSession = useCallback(async (id) => {
+    await api.disconnect(id).catch(() => {});
+    const left = sref.current.sessions.filter((s) => s.id !== id);
+    setSessions(left);
+    setActiveId((a) => (a === id ? left[left.length - 1]?.id ?? null : a));
+  }, []);
+
+  /** Reconnect a saved server straight away when its credentials are still in memory. */
+  const quickConnect = async (p) => {
+    const req = creds.current[p.id];
+    try {
+      if (req) return onConnected(await api.connect({ ...req, acceptFingerprint: null }), req, p);
+      // Not typed this run: use what the vault has saved for this server.
+      let c;
+      try {
+        c = await api.connectSaved(p.id);
+      } catch (e) {
+        if (errText(e) !== "VAULT_LOCKED") throw e;
+        if (!(await vault.require())) return;
+        c = await api.connectSaved(p.id);
+      }
+      onConnected(c, { host: p.host, port: p.port, user: p.user }, p);
+    } catch (e) {
+      const msg = errText(e);
+      const unknownHost = msg.startsWith("HOSTKEY_UNKNOWN|");
+      startConnect({ profile: p, trust: unknownHost ? msg.split("|")[1] : null, error: msg === "NO_SECRET" || unknownHost ? "" : msg });
+    }
+  };
+
+  // Global shortcuts. Server actions are handled here; everything else goes to the active desktop.
+  useEffect(() => {
+    const onKey = (e) => {
+      if (recorder.active) return;
+      const id = actionForEvent(e);
+      if (!id) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const { sessions: ss, activeId: cur } = sref.current;
+      const idx = ss.findIndex((s) => s.id === cur);
+      if (id.startsWith("server:")) {
+        const s = ss[Number(id.slice(7)) - 1];
+        if (s) setActiveId(s.id);
+        else toast(`No server in slot ${id.slice(7)}`, "info");
+      } else if ((id === "nextServer" || id === "prevServer") && ss.length > 1) {
+        setActiveId(ss[(idx + (id === "nextServer" ? 1 : ss.length - 1)) % ss.length].id);
+      } else if (id === "newServer") startConnect({});
+      else if (id === "home") goHome();
+      else if (id === "settings") openSettings();
+      else if (id.startsWith("go:")) openSettings(id.slice(3));
+      else if (id === "toggleTheme") setPref(resolve(getPref()) === "dark" ? "light" : "dark");
+      else window.dispatchEvent(new CustomEvent("edgepane:action", { detail: id }));
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [toast, goHome, openSettings, startConnect]);
+
+  return (
+    <>
+      {sessions.map((s) => (
+        <div key={s.id} className={`desk-layer ${s.id === activeId ? "active" : "hidden"}`}>
+          <Desktop
+            session={s}
+            active={s.id === activeId}
+            servers={sessions}
+            activeId={activeId}
+            onSwitch={switchTo}
+            onAddServer={(profile) => (profile ? quickConnect(profile) : startConnect({}))}
+            onDisconnect={() => closeSession(s.id)}
+            onCloseServer={closeSession}
+            onHome={goHome}
+            onSettings={openSettings}
+            onAction={runAction}
+            launch={launch?.conn === s.id ? launch : null}
+            onLaunched={() => setLaunch(null)}
+          />
+        </div>
+      ))}
+      {activeId === null && (
+        <div className="desk-layer active">
+          <Home
+            sessions={sessions}
+            connecting={connecting}
+            onEnter={switchTo}
+            onCloseServer={closeSession}
+            onConnectProfile={quickConnect}
+            onNewServer={() => setConnecting({})}
+            onCancelConnect={() => setConnecting(null)}
+            onConnected={onConnected}
+            onAction={runAction}
+            onSettings={openSettings}
+          />
+        </div>
+      )}
+      {settings && <SettingsDialog section={settings} onSection={setSettings} onClose={() => setSettings(null)} />}
+    </>
+  );
+}
+
+export default function App() {
+  return (
+    <ToastProvider>
+      <VaultProvider>
+        <Shell />
+      </VaultProvider>
+    </ToastProvider>
+  );
+}

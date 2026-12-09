@@ -140,3 +140,31 @@ button:focus-visible, a:focus-visible, summary:focus-visible, [role="button"]:fo
 .mc-title .app-icon { flex: none; border-radius: 22%; }
 .mc-title span { overflow: hidden; text-overflow: ellipsis; }
 .mc-card.min .mc-thumb { opacity: 0.6; }
+
+/* App-level controls (quit/minimise EdgePane) are visibly a different group from per-window controls. */
+.sys-btns { margin-left: 10px; border-left: 1px solid var(--hair); }
+.sys-btn { color: var(--text-3); }
+.sys-btn:hover { color: var(--bar-fg); }
+.sys-btn.close:hover { color: #fff; }
+
+/* ------------------------------------------------------------- menus: opaque */
+.menu-pop, .ctx { background: var(--surface-2); background-image: none; -webkit-backdrop-filter: none; backdrop-filter: none; border-color: var(--hair-strong); }
+
+/* ------------------------------------------------------ server cards (Home) */
+.srv-big-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 12px; }
+.srv-big { background: var(--glass); border: 1px solid var(--hair); border-radius: var(--r-lg); padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; box-shadow: var(--shadow-pop); color: var(--text); text-shadow: none; }
+.srv-big.bad { border-color: color-mix(in srgb, var(--bad) 55%, var(--hair)); }
+.srv-big.warn { border-color: color-mix(in srgb, var(--warn) 50%, var(--hair)); }
+.srv-big header { display: flex; align-items: center; gap: 10px; }
+.srv-big-id { flex: 1; min-width: 0; }
+.srv-big-id h2 { margin: 0; display: flex; align-items: center; gap: 7px; font-size: var(--fs-lg); font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.srv-big-id h2 .dot { width: 7px; height: 7px; box-shadow: none; flex: none; }
+.srv-big-id p { margin: 1px 0 0; color: var(--text-2); font-size: var(--fs-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.srv-facts { margin: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; padding-top: 10px; border-top: 1px solid var(--hair); }
+.srv-facts dt { font-size: var(--fs-xs); color: var(--text-3); }
+.srv-facts dd { margin: 1px 0 0; font-size: var(--fs-lg); font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.srv-facts dd.warn { color: var(--warn); }
+.srv-facts dd.bad { color: var(--bad); }
+.srv-alert { font-size: var(--fs-sm); padding: 5px 9px; border-radius: var(--r-sm); background: var(--warn-bg); color: var(--warn); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.srv-alert.bad { background: var(--bad-bg); color: var(--bad); }
+.srv-alert em { font-style: normal; opacity: 0.75; }

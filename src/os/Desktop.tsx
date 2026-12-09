@@ -1,0 +1,304 @@
+import { useCallback, useEffect, useRef, useState, Suspense } from "react";
+import { APPS, AppIcon, preloadApps } from "./registry.tsx";
+import { prefetchServer } from "../api.ts";
+import Window from "./Window.tsx";
+import TopBar from "./TopBar.tsx";
+import Spotlight from "./Spotlight.tsx";
+import MissionControl from "./MissionControl.tsx";
+import ErrorBoundary from "../components/ErrorBoundary.tsx";
+import ContextMenu from "../components/ContextMenu.tsx";
+
+export default function Desktop({ session, onDisconnect, active = true, servers = [], activeId, onSwitch, onAddServer, onCloseServer, onHome, onAction, onSettings, launch, onLaunched }) {
+  const [wins, setWins] = useState([]);
+  const [focusId, setFocusId] = useState(null);
+  const [elevated, setElevated] = useState(false);
+  const [menu, setMenu] = useState(null);
+  const [selIcon, setSelIcon] = useState(null);
+  const [spot, setSpot] = useState(false);
+  const [mc, setMc] = useState(false);
+  const zRef = useRef(10);
+  const seq = useRef(0);
+  const guards = useRef({});
+  const deskRef = useRef(null);
+  const winsRef = useRef(wins);
+  winsRef.current = wins;
+
+  const patch = useCallback((id, p) => setWins((l) => l.map((w) => (w.id === id ? { ...w, ...p } : w))), []);
+
+  const focus = useCallback((id) => {
+    setFocusId((cur) => {
+      if (cur === id) return cur;
+      zRef.current += 1;
+      const z = zRef.current;
+      setWins((l) => l.map((w) => (w.id === id ? { ...w, z, min: false } : w)));
+      return id;
+    });
+  }, []);
+
+  const topVisible = (list, except) =>
+    list.filter((w) => !w.min && w.id !== except).sort((a, b) => b.z - a.z)[0]?.id ?? null;
+
+  const openApp = useCallback((app, props = {}) => {
+    const a = APPS[app];
+    const existing = a.single && winsRef.current.find((w) => w.app === app);
+    zRef.current += 1;
+    if (existing) {
+      // Re-opening a single-window app with new props (a search hit) hands them to the running window.
+      const fresh = Object.keys(props).length ? { props: { ...props, n: Date.now() } } : {};
+      setWins((l) => l.map((w) => (w.id === existing.id ? { ...w, ...fresh, min: false, z: zRef.current } : w)));
+      setFocusId(existing.id);
+      return;
+    }
+    seq.current += 1;
+    const id = `w${seq.current}`;
+    const n = (seq.current - 1) % 8;
+    const r = deskRef.current.getBoundingClientRect();
+    const w = Math.min(a.w, r.width - 40);
+    const h = Math.min(a.h, r.height - 40);
+    const x = Math.max(10, Math.min(150 + n * 28, r.width - w - 10));
+    const y = Math.max(10, Math.min(24 + n * 28, r.height - h - 20));
+    setWins((l) => [...l, { id, app, props, title: a.title, x, y, w, h, z: zRef.current, min: false, max: false }]);
+    setFocusId(id);
+  }, []);
+
+  const close = useCallback((id) => {
+    const guard = guards.current[id];
+    if (guard && guard() === false) return;
+    delete guards.current[id];
+    patch(id, { closing: true });
+    setTimeout(() => {
+      setWins((l) => {
+        const next = l.filter((w) => w.id !== id);
+        setFocusId((cur) => (cur === id ? topVisible(next) : cur));
+        return next;
+      });
+    }, 160);
+  }, [patch]);
+
+  const minimize = useCallback((id) => {
+    patch(id, { minimizing: true });
+    setTimeout(() => {
+      setWins((l) => {
+        const next = l.map((w) => (w.id === id ? { ...w, min: true, minimizing: false } : w));
+        setFocusId((cur) => (cur === id ? topVisible(next, id) : cur));
+        return next;
+      });
+    }, 220);
+  }, [patch]);
+
+  const toggleMax = useCallback((id) => setWins((l) => l.map((w) => (w.id === id ? { ...w, max: !w.max } : w))), []);
+
+  // Show Desktop: hide every window, or bring back the ones it hid.
+  const hidden = useRef([]);
+  const showDesktop = useCallback(() => {
+    const visible = winsRef.current.filter((w) => !w.min);
+    if (visible.length) {
+      hidden.current = visible.map((w) => w.id);
+      setWins((l) => l.map((w) => (w.min ? w : { ...w, min: true })));
+      setFocusId(null);
+    } else if (hidden.current.length) {
+      const ids = hidden.current;
+      hidden.current = [];
+      setWins((l) => l.map((w) => (ids.includes(w.id) ? { ...w, min: false } : w)));
+      setFocusId(topVisible(winsRef.current.filter((w) => ids.includes(w.id)).map((w) => ({ ...w, min: false }))));
+    }
+  }, []);
+
+  // Warm every app's code in the background so windows open with no spinner.
+  useEffect(() => {
+    preloadApps();
+  }, []);
+
+  // ...and the data each app asks for when it first opens.
+  useEffect(() => prefetchServer(session), [session.id]);
+
+  // A notification asked for an app on this server.
+  useEffect(() => {
+    if (launch && APPS[launch.app]) {
+      openApp(launch.app);
+      onLaunched?.();
+    }
+  }, [launch, openApp, onLaunched]);
+
+  const toggleMc = useCallback(() => setMc((v) => !v), []);
+  const api = { openApp, focus, close, minimize, toggleMax, showDesktop, toggleMc };
+
+  // Shortcuts arrive from the app shell as "edgepane:action" events; only the visible desktop answers.
+  const focusRef = useRef(null);
+  focusRef.current = focusId;
+  const elevRef = useRef(elevated);
+  elevRef.current = elevated;
+  useEffect(() => {
+    if (!active) return;
+    const cycle = (dir) => {
+      const list = winsRef.current.filter((w) => !w.closing).sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true }));
+      if (!list.length) return;
+      const i = list.findIndex((w) => w.id === focusRef.current);
+      focus(list[(i + dir + list.length) % list.length].id);
+    };
+    const on = (e) => {
+      const id = e.detail;
+      const cur = focusRef.current;
+      if (id.startsWith("open:")) openApp(id.slice(5));
+      else if (id === "spotlight") setSpot((v) => !v);
+      else if (id === "missionControl") setMc((v) => !v);
+      else if (id === "showDesktop") showDesktop();
+      else if (id === "toggleSudo") !session.isRoot && setElevated((v) => !v);
+      else if (id === "closeWindow") cur && close(cur);
+      else if (id === "minimizeWindow") cur && minimize(cur);
+      else if (id === "maximizeWindow") cur && toggleMax(cur);
+      else if (id === "nextWindow") cycle(1);
+      else if (id === "prevWindow") cycle(-1);
+    };
+    window.addEventListener("edgepane:action", on);
+    return () => window.removeEventListener("edgepane:action", on);
+  }, [active, openApp, focus, close, minimize, toggleMax, showDesktop, session.isRoot]);
+
+  const desktopIcons = [
+    ...Object.entries(APPS).filter(([, a]) => a.desktop).map(([id, a]) => ({ key: id, app: id, label: a.title, props: {} })),
+  ];
+  desktopIcons.splice(1, 0, { key: "home", app: "files", label: "Home", props: { startPath: session.home }, glyph: "home" });
+
+  // Right-click: the menu depends on what was clicked. Windows own their own menus (a window that has none
+  // gets no menu at all); only the bare desktop and its icons answer here.
+  const closeMenu = useCallback(() => setMenu(null), []);
+
+  const ctx = (e) => {
+    const t = e.target;
+    if (t.closest?.(".win")) {
+      // Keep the native menu where it is useful (text fields, terminal, selected text); otherwise hide it.
+      const editable = t.closest("input, textarea, select, [contenteditable='true'], .xterm, .cm-editor");
+      if (!editable && !window.getSelection()?.toString()) e.preventDefault();
+      return;
+    }
+    e.preventDefault();
+    const icon = t.closest?.(".dicon");
+    if (icon) {
+      const i = desktopIcons.find((d) => d.key === icon.dataset.key);
+      if (i) {
+        setSelIcon(i.key);
+        setMenu({ x: e.clientX, y: e.clientY, items: [{ label: "Open", run: () => openApp(i.app, i.props) }] });
+        return;
+      }
+    }
+    setSelIcon(null);
+    setMenu({ x: e.clientX, y: e.clientY, items: menuItems });
+  };
+
+  const menuItems = [
+    { label: "New Terminal", run: () => openApp("terminal") },
+    { label: "Open Files", run: () => openApp("files") },
+    { label: "System Monitor", run: () => openApp("monitor") },
+    { sep: true },
+    { label: "All Windows", run: toggleMc },
+    { label: "Show Desktop", run: showDesktop },
+    { label: "Websites", run: () => openApp("websites") },
+    { label: "Packages", run: () => openApp("software") },
+    { label: "Server Settings", run: () => openApp("settings") },
+    { label: "Services", run: () => openApp("services") },
+    { label: "Settings…", run: () => onSettings() },
+    { label: "Home (all servers)", run: () => onHome() },
+    { sep: true },
+    { label: "Disconnect", run: onDisconnect },
+  ];
+
+  return (
+    <div className="os">
+      <TopBar
+        session={session}
+        wins={wins}
+        focusId={focusId}
+        elevated={elevated}
+        setElevated={setElevated}
+        onDisconnect={onDisconnect}
+        active={active}
+        servers={servers}
+        activeId={activeId}
+        onSwitch={onSwitch}
+        onAddServer={onAddServer}
+        onCloseServer={onCloseServer}
+        onHome={onHome}
+        onAction={onAction}
+        onSettings={onSettings}
+        {...api}
+      />
+      <div
+        className="desk"
+        ref={deskRef}
+        onPointerDown={(e) => {
+          if (e.target === e.currentTarget || e.target.classList.contains("icons")) {
+            setSelIcon(null);
+          }
+        }}
+        onContextMenu={ctx}
+      >
+        <div className="icons">
+          {desktopIcons.map((i) => (
+            <div
+              key={i.key}
+              className={`dicon ${selIcon === i.key ? "sel" : ""}`}
+              data-key={i.key}
+              onPointerDown={(e) => (e.stopPropagation(), setSelIcon(i.key))}
+              onDoubleClick={() => openApp(i.app, i.props)}
+            >
+              <AppIcon app={i.app} glyph={i.glyph} />
+              <span>{i.label}</span>
+            </div>
+          ))}
+        </div>
+
+        {wins.map((w) => {
+          const { Component } = APPS[w.app];
+          return (
+            <Window
+              key={w.id}
+              win={w}
+              focused={focusId === w.id}
+              onFocus={() => focus(w.id)}
+              onChange={(p) => patch(w.id, p)}
+              onClose={() => close(w.id)}
+              onMinimize={() => minimize(w.id)}
+              onMaximize={() => toggleMax(w.id)}
+            >
+              <ErrorBoundary>
+              <Suspense fallback={<div className="center muted">Loading…</div>}>
+              <Component
+                {...w.props}
+                winId={w.id}
+                session={session}
+                elevated={elevated || session.isRoot}
+                active={!w.min}
+                focused={focusId === w.id}
+                openApp={openApp}
+                setTitle={(t) => patch(w.id, { title: t })}
+                guard={(fn) => (guards.current[w.id] = fn)}
+              />
+              </Suspense>
+              </ErrorBoundary>
+            </Window>
+          );
+        })}
+
+        {wins.length > 0 && (
+          <div className={`dock ${wins.some((w) => w.max && !w.min) ? "auto" : ""}`} onContextMenu={(e) => e.stopPropagation()}>
+            {wins.filter((w) => !w.closing).map((w) => (
+              <button
+                key={w.id}
+                className={`dock-item ${w.min ? "min" : ""} ${focusId === w.id && !w.min ? "on" : ""}`}
+                title={`${w.title}${w.min ? " (minimized)" : ""}`}
+                onClick={() => (w.min || focusId !== w.id ? focus(w.id) : minimize(w.id))}
+              >
+                <AppIcon app={w.app} size={34} />
+              </button>
+            ))}
+          </div>
+        )}
+
+        {mc && <MissionControl wins={wins} focusId={focusId} focus={focus} close={close} openApp={openApp} onClose={() => setMc(false)} />}
+        {spot && <Spotlight session={session} elevated={elevated || session.isRoot} openApp={openApp} onHome={onHome} onSettings={onSettings} onDisconnect={onDisconnect} onClose={() => setSpot(false)} />}
+
+        {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={closeMenu} />}
+      </div>
+    </div>
+  );
+}
