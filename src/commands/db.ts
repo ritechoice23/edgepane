@@ -22,6 +22,9 @@ import type {
   DbTree,
   DbUser,
   DbValue,
+  DbReplication,
+  DbReplLog,
+  DbReplOp,
   DbVariables,
 } from "../types/db.ts";
 
@@ -54,6 +57,9 @@ export const dbCommands = {
   dbProcesses: (id: string, engine: DbEngine) => invoke<DbProcess[]>("db_processes", { id, engine }),
   dbKill: (id: string, engine: DbEngine, pid: number) => invoke<void>("db_kill", { id, engine, pid }),
   dbVariables: (id: string, engine: DbEngine) => invoke<DbVariables>("db_variables", { id, engine }),
+  dbReplication: (id: string, engine: DbEngine) => invoke<DbReplication>("db_replication", { id, engine }),
+  dbReplicationLog: (id: string, engine: DbEngine) => invoke<DbReplLog>("db_replication_log", { id, engine }),
+  dbReplicationOp: (id: string, engine: DbEngine, op: DbReplOp, arg = "") => invoke<void>("db_replication_op", { id, engine, op, arg }),
   dbExportTable: (id: string, engine: DbEngine, req: DbExportReq) => invoke<number>("db_export_table", { id, engine, req }),
   dbWriteFile: (path: string, content: string) => invoke<void>("db_write_file", { path, content }),
   dbWriteXlsx: (path: string, columns: string[], types: string[], rows: DbValue[][]) => invoke<void>("db_write_xlsx", { path, columns, types, rows }),
