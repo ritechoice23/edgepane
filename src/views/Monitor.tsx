@@ -87,6 +87,11 @@ function Meter({ label, segs, text, hot }: { label: string | number; segs: { pct
   );
 }
 
+/** Columns for the core meters: few cores stay in two columns, many cores spread across the width. */
+function coreColumns(n: number): number {
+  return n <= 2 ? 1 : n <= 8 ? 2 : n <= 18 ? 3 : n <= 32 ? 4 : 6;
+}
+
 function Spark({ data, color, max = 100 }: { data: number[]; color: string; max?: number }) {
   const W = 300, H = 56;
   const pts = data.map((v, i) => [(i / (HISTORY - 1)) * W, H - (Math.min(v, max) / max) * (H - 4) - 2]);
@@ -315,7 +320,8 @@ export default function Monitor({ session, elevated, active, focused }: AppViewP
 
       <section className="mon-top">
         <div className="mon-meters">
-          <div className="mon-cores">
+          <div className="mon-cpu">
+          <div className="mon-cores" style={{ "--cols": coreColumns(data?.cores.length ?? 0) } as CSSProperties}>
             {data?.cores.map((c, i) => (
               <Meter
                 key={i}
@@ -329,6 +335,10 @@ export default function Monitor({ session, elevated, active, focused }: AppViewP
                 ]}
               />
             ))}
+          </div>
+          <div className="legend">
+            <i style={{ background: "var(--m-user)" }} /> user <i style={{ background: "var(--m-nice)" }} /> nice <i style={{ background: "var(--m-sys)" }} /> system
+          </div>
           </div>
           {mem && (
             <div className="mon-mem">
