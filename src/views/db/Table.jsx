@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, save } from "../../api.js";
 import { useToast } from "../../components/Toast.jsx";
-import { cellOf, fmtNum, keyOf, pkCols } from "../../lib/dbutil.js";
+import { EXPORTERS, cellOf, fmtNum, keyOf, pkCols, writeRows } from "../../lib/dbutil.js";
 import { ImportDialog } from "./Forms.jsx";
 import Structure from "./Structure.jsx";
 import { Confirm, DataGrid, MenuButton, errMsg } from "./ui.jsx";
+import { UiIcon } from "../../components/Icons.jsx";
 
 const OPS = [
   ["contains", "contains"],
@@ -119,8 +120,12 @@ export default function TableView({ ctx, db, schema, table, kind, startTab = "da
   const commitEdit = () => {
     if (!edit) return;
     const { i, j, value } = edit;
-    const name = columns[j].name;
     setEdit(null);
+    setCell(i, j, value);
+  };
+
+  const setCell = (i, j, value) => {
+    const name = columns[j].name;
     const orig = data.rows[i][j];
     setPending((p) => {
       const row = { ...(p[i] || {}) };
@@ -131,6 +136,17 @@ export default function TableView({ ctx, db, schema, table, kind, startTab = "da
       else delete n[i];
       return n;
     });
+  };
+
+  const cellMenu = (i, j) => {
+    if (!canEdit) return [];
+    const gone = deletes.has(i);
+    return [
+      { sep: true },
+      !columns[j].binary && !gone && { label: "Edit cell", run: () => startEdit(i, j) },
+      !columns[j].binary && !gone && { label: "Set to NULL", run: () => setCell(i, j, null) },
+      { label: gone ? "Keep row" : "Delete row", danger: !gone, run: () => setDeletes((d) => { const n = new Set(d); gone ? n.delete(i) : n.add(i); return n; }) },
+    ];
   };
 
   const startEdit = (i, j) => {
@@ -167,10 +183,16 @@ export default function TableView({ ctx, db, schema, table, kind, startTab = "da
     }
   };
 
-  const exportTable = async (format) => {
-    const path = await save({ defaultPath: `${table}.${format}`, filters: [{ name: format.toUpperCase(), extensions: [format] }] });
+  const exportTable = async (format, scope = "all") => {
+    const x = EXPORTERS[format];
+    const path = await save({ defaultPath: `${table}${scope === "page" ? `-page-${page + 1}` : ""}.${x.ext}`, filters: [{ name: x.label, extensions: [x.ext] }] });
     if (!path) return;
     try {
+      if (scope === "page") {
+        await writeRows(api, path, format, engine, table, columns, data.rows);
+        toast(`Exported ${fmtNum(data.rows.length)} rows`);
+        return;
+      }
       const n = await api.dbExportTable(id, engine, { db, schema, table, format, path, filters: applied });
       toast(`Exported ${fmtNum(n)} rows`);
     } catch (e) {
@@ -212,24 +234,24 @@ export default function TableView({ ctx, db, schema, table, kind, startTab = "da
         <>
           <div className="toolbar db-toolbar">
             <button className="btn sm" onClick={load} title="Reload">
-              ⟳ Refresh
+              <UiIcon name="refresh" size={13} /> Refresh
             </button>
             <button className={`btn sm ${applied.length ? "on" : ""}`} onClick={() => (setShowFilters((v) => !v), !filters.length && setFilters([{ col: columns[0]?.name || "", op: "contains", value: "" }]))}>
-              ⚲ Filter{applied.length ? ` (${applied.length})` : ""}
+              <UiIcon name="filter" size={13} /> Filter{applied.length ? ` (${applied.length})` : ""}
             </button>
             <button className="btn sm" disabled={!canEdit} title={!isTable ? "Views cannot be edited" : ctx.readonly ? "Read-only mode is on" : !pk.length ? "This table has no primary key" : "Add a row"} onClick={() => setInserts((l) => [...l, {}])}>
-              ＋ Row
+              <UiIcon name="plus" size={12} /> Row
             </button>
             <button className="btn sm danger" disabled={!canEdit || !sel.size} onClick={() => setDlg({ kind: "delete" })}>
               Delete {sel.size ? `(${sel.size})` : ""}
             </button>
             <MenuButton
-              label="Export ▾"
-              title="Export the whole table (respects the filter)"
+              label={<>Export <UiIcon name="chevronDown" size={10} stroke={2.2} /></>}
+              title="Export this page or every row (both respect the filter)"
               items={[
-                { label: "CSV…", run: () => exportTable("csv") },
-                { label: "JSON…", run: () => exportTable("json") },
-                { label: "SQL INSERTs…", run: () => exportTable("sql") },
+                ...Object.entries(EXPORTERS).map(([k, x]) => ({ label: `${x.label} · current page (${fmtNum(data.rows.length)} rows)…`, run: () => exportTable(k, "page"), disabled: !data.rows.length })),
+                { sep: true },
+                ...Object.entries(EXPORTERS).map(([k, x]) => ({ label: `${x.label} · all rows${total != null ? ` (${fmtNum(total)})` : ""}…`, run: () => exportTable(k, "all") })),
               ]}
             />
             <button className="btn sm" disabled={!isTable || ctx.readonly} title={ctx.readonly ? "Read-only mode is on" : "Import rows from a CSV file"} onClick={() => setDlg({ kind: "import" })}>
@@ -279,13 +301,13 @@ export default function TableView({ ctx, db, schema, table, kind, startTab = "da
                   </select>
                   {f.op !== "null" && f.op !== "notnull" && <input placeholder="value" value={f.value} onChange={(e) => setFilters((l) => l.map((x, k) => (k === i ? { ...x, value: e.target.value } : x)))} onKeyDown={(e) => e.key === "Enter" && applyFilters()} />}
                   <button className="tbtn danger" onClick={() => setFilters((l) => l.filter((_, k) => k !== i))}>
-                    ✕
+                    <UiIcon name="close" size={11} />
                   </button>
                 </div>
               ))}
               <div className="db-filter-actions">
                 <button className="btn sm" onClick={() => setFilters((l) => [...l, { col: columns[0]?.name || "", op: "contains", value: "" }])}>
-                  ＋ Add
+                  <UiIcon name="plus" size={12} /> Add
                 </button>
                 <button className="btn sm primary" onClick={applyFilters}>
                   Apply
@@ -319,6 +341,7 @@ export default function TableView({ ctx, db, schema, table, kind, startTab = "da
               cellClass={(i, j) => `${pending[i] && columns[j].name in pending[i] ? "dirty" : ""} ${cellSel?.i === i && cellSel?.j === j ? "cur" : ""}`}
               onCellClick={(i, j) => setCellSel({ i, j })}
               onCellDoubleClick={startEdit}
+              cellMenu={cellMenu}
               cell={(v, i, j) => {
                 const val = shownValue(i, j);
                 if (edit && edit.i === i && edit.j === j)
@@ -349,7 +372,7 @@ export default function TableView({ ctx, db, schema, table, kind, startTab = "da
                         <div key={k} className="dg-row new" style={{ gridTemplateColumns: `54px ${tpl.split(" ").slice(1).join(" ")}`, position: "relative", height: 30 }}>
                           <div className="dg-num">
                             <button className="tbtn danger" title="Discard this row" onClick={() => setInserts((l) => l.filter((_, x) => x !== k))}>
-                              ✕
+                              <UiIcon name="close" size={11} />
                             </button>
                           </div>
                           {columns.map((c, j) => (

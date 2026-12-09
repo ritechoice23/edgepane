@@ -30,7 +30,7 @@ use tauri::{AppHandle, Manager, State};
 use crate::commands::{conn, AppState, Res};
 
 const MARKER: &str = ".edgepane";
-const SUBDIRS: [&str; 4] = ["audit", "snapshots", "state", "exports"];
+const SUBDIRS: [&str; 5] = ["audit", "snapshots", "state", "exports", "queries"];
 /// Files directly under the root that belong to the data folder (moved with it).
 const ROOT_FILES: [&str; 8] = ["settings.json", "README.txt", MARKER, "manifest.json", "servers.json", "known_hosts.json", "vault.edgevault", "vault.edgevault.bak"];
 const SNAP_MAX_BYTES: usize = 1_000_000;

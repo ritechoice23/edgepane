@@ -4248,6 +4248,8 @@ dependencies = [
  "generic-array",
  "log",
  "percent-encoding",
+ "rand",
+ "rsa",
  "serde",
  "sha1",
  "sha2",

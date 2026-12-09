@@ -6,6 +6,7 @@ mod agent;
 mod connectors;
 mod commands;
 mod db;
+mod dbqueries;
 mod dbsql;
 mod manage;
 mod observe;
@@ -13,6 +14,7 @@ mod security;
 mod ssh;
 mod store;
 mod vault;
+mod xlsx;
 
 use tauri::Manager;
 
@@ -178,6 +180,10 @@ fn main() {
             db::db_variables,
             db::db_export_table,
             db::db_write_file,
+            db::db_write_xlsx,
+            dbqueries::db_queries_list,
+            dbqueries::db_query_save,
+            dbqueries::db_query_delete,
             db::db_csv_head,
             db::db_import_csv,
             db::db_backup,

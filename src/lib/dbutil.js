@@ -63,7 +63,15 @@ export const EXPORTERS = {
   csv: { label: "CSV", ext: "csv", make: (e, t, c, r) => toCsv(c, r) },
   json: { label: "JSON", ext: "json", make: (e, t, c, r) => toJson(c, r) },
   sql: { label: "SQL INSERTs", ext: "sql", make: (e, t, c, r) => toSql(e, t, c, r) },
+  xlsx: { label: "Excel", ext: "xlsx", binary: true },
 };
+
+/** Save grid rows (a page or a query result) in any export format. */
+export async function writeRows(api, path, format, engine, table, columns, rows) {
+  const x = EXPORTERS[format];
+  if (x.binary) return api.dbWriteXlsx(path, columns.map((c) => c.name), columns.map((c) => c.ty || c.type || ""), rows);
+  return api.dbWriteFile(path, x.make(engine, table, columns, rows));
+}
 
 /** Types offered in the column designer. */
 export const TYPES = {

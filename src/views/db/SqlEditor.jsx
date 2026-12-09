@@ -6,10 +6,10 @@ import { defaultHighlightStyle, syntaxHighlighting } from "@codemirror/language"
 import { Compartment, EditorState } from "@codemirror/state";
 import { oneDark } from "@codemirror/theme-one-dark";
 import { EditorView, keymap, lineNumbers, highlightActiveLine, placeholder } from "@codemirror/view";
-import { api, save } from "../../api.js";
-import Modal from "../../components/Modal.jsx";
+import { api, save as saveFile } from "../../api.js";
+import { UiIcon } from "../../components/Icons.jsx";
 import { useToast } from "../../components/Toast.jsx";
-import { EXPORTERS, fmtNum, parseErr } from "../../lib/dbutil.js";
+import { EXPORTERS, fmtNum, parseErr, writeRows } from "../../lib/dbutil.js";
 import { Prompt } from "./Forms.jsx";
 import { Confirm, DataGrid, MenuButton } from "./ui.jsx";
 
@@ -37,7 +37,7 @@ function Result({ set, exporting }) {
   );
 }
 
-export default function SqlEditor({ ctx, tab, onTab, dbs, schemas, completion, onSchemaChanged, onAllowChanges }) {
+export default function SqlEditor({ ctx, tab, onTab, dbs, schemas, completion, onSchemaChanged, onAllowChanges, onSaved }) {
   const toast = useToast();
   const { id, engine } = ctx;
   const host = useRef(null);
@@ -48,16 +48,14 @@ export default function SqlEditor({ ctx, tab, onTab, dbs, schemas, completion, o
   const [running, setRunning] = useState(false);
   const [limit, setLimit] = useState(1000);
   const [confirm, setConfirm] = useState(null);
-  const [saving, setSaving] = useState(false);
-  const [manage, setManage] = useState(false);
+  const [naming, setNaming] = useState(null); // { copy } while the name prompt is open
   const hkey = `edgepane.db.history.${ctx.key}`;
-  const skey = `edgepane.db.saved.${ctx.key}`;
   const [hist, setHist] = useState(() => load(hkey));
-  const [saved, setSaved] = useState(() => load(skey));
 
   const tabRef = useRef(tab);
   tabRef.current = tab;
   const runRef = useRef(() => {});
+  const saveRef = useRef(() => {});
   const timer = useRef(null);
 
   // The editor is created once per tab; its text goes back to the shell (debounced) so switching tabs keeps it.
@@ -73,7 +71,7 @@ export default function SqlEditor({ ctx, tab, onTab, dbs, schemas, completion, o
           highlightActiveLine(),
           history(),
           placeholder("Write SQL here · Ctrl/⌘ + Enter runs it (or just the selected part)"),
-          keymap.of([{ key: "Mod-Enter", run: () => (runRef.current(), true) }, indentWithTab, ...defaultKeymap, ...historyKeymap]),
+          keymap.of([{ key: "Mod-Enter", run: () => (runRef.current(), true) }, { key: "Mod-s", preventDefault: true, run: () => (saveRef.current(), true) }, indentWithTab, ...defaultKeymap, ...historyKeymap]),
           langC.current.of(sql({ dialect: engine === "postgres" ? PostgreSQL : MySQL, upperCaseKeywords: true })),
           autocompletion(),
           dark ? oneDark : syntaxHighlighting(defaultHighlightStyle),
@@ -144,6 +142,33 @@ export default function SqlEditor({ ctx, tab, onTab, dbs, schemas, completion, o
   );
   runRef.current = () => run(false);
 
+  // Save keeps the query on this computer, under this server. A query that already has a name is updated in place.
+  const persist = async (name, copy) => {
+    const t = tabRef.current;
+    try {
+      const q = await api.dbQuerySave(id, engine, {
+        id: copy ? "" : t.qid || "",
+        name,
+        db: t.db || "",
+        schema: t.schema || "",
+        folder: "",
+        sql: view.current.state.doc.toString(),
+        created: 0,
+        updated: 0,
+      });
+      onSaved?.(q);
+      toast(`Saved \u201c${q.name}\u201d`);
+    } catch (e) {
+      toast(parseErr(e).msg, "error");
+    }
+  };
+  const save = () => {
+    if (!view.current.state.doc.toString().trim()) return toast("Write a query first", "error");
+    if (tabRef.current.qid) persist(tabRef.current.title, false);
+    else setNaming({ copy: false });
+  };
+  saveRef.current = save;
+
   const cancel = async () => {
     try {
       await api.dbCancel(id, engine, tab.id);
@@ -159,10 +184,10 @@ export default function SqlEditor({ ctx, tab, onTab, dbs, schemas, completion, o
     const set = sets.find((s, i) => i === active && s.columns.length);
     if (!set) return;
     const x = EXPORTERS[format];
-    const path = await save({ defaultPath: `result.${x.ext}`, filters: [{ name: x.label, extensions: [x.ext] }] });
+    const path = await saveFile({ defaultPath: `result.${x.ext}`, filters: [{ name: x.label, extensions: [x.ext] }] });
     if (!path) return;
     try {
-      await api.dbWriteFile(path, x.make(engine, "table_name", set.columns, set.rows));
+      await writeRows(api, path, format, engine, "table_name", set.columns, set.rows);
       toast(`Saved ${fmtNum(set.rows.length)} rows`);
     } catch (e) {
       toast(parseErr(e).msg, "error");
@@ -177,61 +202,58 @@ export default function SqlEditor({ ctx, tab, onTab, dbs, schemas, completion, o
       <div className="toolbar db-toolbar">
         {running ? (
           <button className="btn sm danger-fill" onClick={cancel}>
-            ■ Stop
+            <UiIcon name="stop" size={11} /> Stop
           </button>
         ) : (
-          <button className="btn sm primary" onClick={() => run(false)} title="Ctrl/⌘ + Enter">
-            ▶ Run
+          <button className="btn sm primary" onClick={() => run(false)} title="Run the selection, or everything (Ctrl/\u2318 + Enter)">
+            <UiIcon name="play" size={11} /> Run
           </button>
         )}
-        <label className="db-inline">
-          {pg ? "Database" : "Use"}
-          <select value={tab.db} onChange={(e) => onTab({ db: e.target.value, schema: pg ? "public" : "" })}>
-            {!pg && <option value="">(none)</option>}
+        <div className="db-ctx">
+          <UiIcon name="db" size={13} />
+          <select value={tab.db} onChange={(e) => onTab({ db: e.target.value, schema: pg ? "public" : "" })} title={pg ? "Database" : "Default database for this query"}>
+            {!pg && <option value="">(no database)</option>}
             {dbList.map((d) => (
               <option key={d}>{d}</option>
             ))}
           </select>
-        </label>
-        {pg && (
-          <label className="db-inline">
-            Schema
-            <select value={tab.schema || "public"} onChange={(e) => onTab({ schema: e.target.value })}>
-              {(schemas?.length ? schemas : ["public"]).map((s) => (
-                <option key={s}>{s}</option>
-              ))}
-            </select>
-          </label>
-        )}
-        <label className="db-inline">
-          Limit
-          <select value={limit} onChange={(e) => setLimit(Number(e.target.value))}>
-            {[100, 1000, 10000, 100000].map((n) => (
-              <option key={n} value={n}>
-                {fmtNum(n)} rows
-              </option>
-            ))}
-          </select>
-        </label>
+          {pg && (
+            <>
+              <span className="db-ctx-sep">/</span>
+              <select value={tab.schema || "public"} onChange={(e) => onTab({ schema: e.target.value })} title="Schema">
+                {(schemas?.length ? schemas : ["public"]).map((x) => (
+                  <option key={x}>{x}</option>
+                ))}
+              </select>
+            </>
+          )}
+        </div>
         <span className="grow" />
+        <select className="db-limit" value={limit} onChange={(e) => setLimit(Number(e.target.value))} title="Most rows to fetch">
+          {[100, 1000, 10000, 100000].map((n) => (
+            <option key={n} value={n}>
+              Limit {fmtNum(n)}
+            </option>
+          ))}
+        </select>
         <MenuButton
-          label="History ▾"
+          label="History"
           title="Recent statements"
           items={hist.length ? hist.slice(0, 15).map((h) => ({ label: h.replace(/\s+/g, " ").slice(0, 70), run: () => setDoc(h) })) : [{ label: "Nothing run yet", run: () => {}, disabled: true }]}
         />
         <MenuButton
-          label="Saved ▾"
-          title="Saved queries"
-          items={[
-            { label: "Save this query…", run: () => setSaving(true) },
-            ...(saved.length ? [{ sep: true }, ...saved.map((s) => ({ label: s.name, run: () => setDoc(s.sql) })), { sep: true }, { label: "Manage…", run: () => setManage(true) }] : []),
-          ]}
-        />
-        <MenuButton
-          label="Export ▾"
-          title="Save the shown result"
+          label="Export"
+          title="Save the shown result to a file"
           items={Object.entries(EXPORTERS).map(([k, x]) => ({ label: `${x.label}…`, run: () => exportSet(k), disabled: !cur?.columns.length }))}
         />
+        <button className="btn sm" onClick={save} title="Save this query on this computer (Ctrl/\u2318 + S)">
+          Save
+        </button>
+        {tab.qid && (
+          <button className="btn sm ghost" onClick={() => setNaming({ copy: true })} title="Save under a new name">
+            Save as…
+          </button>
+        )}
       </div>
 
       <div className="db-split">
@@ -279,50 +301,15 @@ export default function SqlEditor({ ctx, tab, onTab, dbs, schemas, completion, o
           onClose={() => setConfirm(null)}
         />
       )}
-      {saving && (
+      {naming && (
         <Prompt
-          title="Save query"
+          title={naming.copy ? "Save as" : "Save query"}
           label="Name"
+          initial={naming.copy ? `${tab.title} copy` : /^Query \d+$/.test(tab.title) ? "" : tab.title}
           action="Save"
-          onSubmit={(name) => {
-            const next = [...saved.filter((s) => s.name !== name), { name, sql: view.current.state.doc.toString() }];
-            setSaved(next);
-            store(skey, next);
-          }}
-          onClose={() => setSaving(false)}
+          onSubmit={(name) => persist(name, naming.copy)}
+          onClose={() => setNaming(null)}
         />
-      )}
-      {manage && (
-        <Modal title="Saved queries" onClose={() => setManage(false)}>
-          {saved.map((s) => (
-            <div key={s.name} className="db-saved">
-              <div className="grow">
-                <b>{s.name}</b>
-                <div className="mono small muted">{s.sql.replace(/\s+/g, " ").slice(0, 90)}</div>
-              </div>
-              <button
-                className="btn sm"
-                onClick={() => {
-                  setDoc(s.sql);
-                  setManage(false);
-                }}
-              >
-                Open
-              </button>
-              <button
-                className="btn sm danger"
-                onClick={() => {
-                  const next = saved.filter((x) => x.name !== s.name);
-                  setSaved(next);
-                  store(skey, next);
-                }}
-              >
-                Delete
-              </button>
-            </div>
-          ))}
-          {!saved.length && <div className="empty-state">Nothing saved yet.</div>}
-        </Modal>
       )}
     </div>
   );

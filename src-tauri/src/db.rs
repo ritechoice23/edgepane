@@ -124,6 +124,11 @@ fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
+/// Valid UTF-8 without control characters (other than whitespace).
+fn readable(b: &[u8]) -> bool {
+    std::str::from_utf8(b).map(|s| !s.chars().any(|c| c.is_control() && !c.is_whitespace())).unwrap_or(false)
+}
+
 fn my_binary(ty: &str) -> bool {
     let t = ty.to_uppercase();
     t.contains("BLOB") || t.contains("BINARY")
@@ -135,7 +140,9 @@ fn my_cell(v: Option<&[u8]>, ty: &str, full: bool) -> Option<String> {
     if ty.eq_ignore_ascii_case("BIT") {
         return Some(b.iter().fold(0u64, |a, x| (a << 8) | *x as u64).to_string());
     }
-    if my_binary(ty) {
+    // MySQL reports some text (information_schema names, expressions) as BLOB/BINARY, so only treat
+    // it as binary when the bytes are not readable text.
+    if my_binary(ty) && !readable(b) {
         return Some(if full { format!("0x{}", hex(b)) } else { format!("0x{}{} ({} bytes)", hex(&b[..b.len().min(32)]), if b.len() > 32 { "…" } else { "" }, b.len()) });
     }
     Some(cap(String::from_utf8_lossy(b).into_owned()))
@@ -1141,7 +1148,7 @@ pub struct ExportReq {
 pub async fn db_export_table(state: State<'_, AppState>, id: String, engine: String, req: ExportReq) -> Res<u64> {
     use std::io::Write;
     let (s, e) = session(&state, &id, &engine)?;
-    if !matches!(req.format.as_str(), "csv" | "json" | "sql") {
+    if !matches!(req.format.as_str(), "csv" | "json" | "sql" | "xlsx") {
         return Err("Unknown export format".into());
     }
     let q = dbsql::qualified(e, &req.db, &req.schema, &req.table)?;
@@ -1151,6 +1158,7 @@ pub async fn db_export_table(state: State<'_, AppState>, id: String, engine: Str
     let mut count = 0u64;
     let mut cols: Vec<(String, String)> = Vec::new();
     let mut first = true;
+    let mut xrows: Vec<Vec<Option<String>>> = Vec::new();
     macro_rules! each_row {
         ($row:expr, $cells:expr) => {{
             let cells: Vec<Option<String>> = $cells;
@@ -1163,6 +1171,12 @@ pub async fn db_export_table(state: State<'_, AppState>, id: String, engine: Str
                 first = false;
             }
             match req.format.as_str() {
+                "xlsx" => {
+                    if xrows.len() >= crate::xlsx::MAX_ROWS {
+                        return Err(format!("Excel sheets hold at most {} rows. Export as CSV instead, or add a filter.", crate::xlsx::MAX_ROWS));
+                    }
+                    xrows.push(cells);
+                }
                 "csv" => writeln!(w, "{}", cells.iter().map(|c| c.as_deref().map(dbsql::csv_field).unwrap_or_default()).collect::<Vec<_>>().join(",")).map_err(|x| x.to_string())?,
                 "json" => {
                     let obj: serde_json::Map<String, Value> = cols.iter().zip(&cells).map(|(c, v)| (c.0.clone(), v.clone().map(Value::String).unwrap_or(Value::Null))).collect();
@@ -1208,6 +1222,11 @@ pub async fn db_export_table(state: State<'_, AppState>, id: String, engine: Str
     if req.format == "json" {
         write!(w, "{}]\n", if first { "" } else { "\n" }).map_err(|x| x.to_string())?;
     }
+    if req.format == "xlsx" {
+        let names: Vec<String> = cols.iter().map(|c| c.0.clone()).collect();
+        let types: Vec<String> = cols.iter().map(|c| c.1.clone()).collect();
+        w.write_all(&crate::xlsx::build(&names, &types, &xrows)?).map_err(|x| x.to_string())?;
+    }
     w.flush().map_err(|x| x.to_string())?;
     audit(&state, &id, "Exported a table", &format!("{}.{}", req.db, req.table), true, &format!("{count} rows as {}", req.format));
     Ok(count)
@@ -1217,6 +1236,13 @@ pub async fn db_export_table(state: State<'_, AppState>, id: String, engine: Str
 #[tauri::command]
 pub async fn db_write_file(path: String, content: String) -> Res<()> {
     std::fs::write(&path, content).map_err(|x| format!("Cannot write the file: {x}"))
+}
+
+/// Save rows already in the UI (the current page or a query result) as an Excel workbook.
+#[tauri::command]
+pub async fn db_write_xlsx(path: String, columns: Vec<String>, types: Vec<String>, rows: Vec<Vec<Option<String>>>) -> Res<()> {
+    let bytes = crate::xlsx::build(&columns, &types, &rows)?;
+    std::fs::write(&path, bytes).map_err(|x| format!("Cannot write the file: {x}"))
 }
 
 #[derive(Serialize)]
@@ -1363,6 +1389,7 @@ mod tests {
         assert_eq!(my_cell(Some(b"12"), "INT", false).as_deref(), Some("12"));
         assert_eq!(my_cell(Some(&[0, 5]), "BIT", false).as_deref(), Some("5"));
         assert_eq!(my_cell(Some(&[1, 2, 3]), "BLOB", false).as_deref(), Some("0x010203 (3 bytes)"));
+        assert_eq!(my_cell(Some(b"app"), "VARBINARY", false).as_deref(), Some("app"));
         assert_eq!(my_cell(Some(&[1, 2, 3]), "VARBINARY", true).as_deref(), Some("0x010203"));
         assert_eq!(pg_cell(Some("t".into()), "BOOL", false).as_deref(), Some("true"));
         assert_eq!(pg_cell(Some("\\x0102".into()), "BYTEA", false).as_deref(), Some("\\x0102 (2 bytes)"));

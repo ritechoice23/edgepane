@@ -8,7 +8,7 @@ import { UsersPanel, ToolsPanel } from "./db/Admin.jsx";
 import { CreateDatabase, CreateTable, Prompt } from "./db/Forms.jsx";
 import SqlEditor from "./db/SqlEditor.jsx";
 import TableView from "./db/Table.jsx";
-import Tree from "./db/Tree.jsx";
+import Sidebar from "./db/Sidebar.jsx";
 import { Confirm, MenuButton, SqlPreview, errMsg } from "./db/ui.jsx";
 
 const NAMES = { mysql: "MySQL / MariaDB", postgres: "PostgreSQL" };
@@ -222,6 +222,9 @@ export default function Database({ session, active }) {
   const [completion, setCompletion] = useState({}); // db -> { table: [] }
   const [schemasOf, setSchemasOf] = useState({}); // db -> [schema]
   const loadedTrees = useRef({});
+  const [side, setSide] = useState("databases"); // sidebar tab
+  const [curDb, setCurDb] = useState(""); // the database being browsed
+  const [queries, setQueries] = useState([]); // saved queries of this server
 
   const info = engine ? infos[engine] : null;
   const ctx = useMemo(() => (info ? { id, engine, key: session.key, user: info.user, managed: info.managed, readonly: info.readonly } : null), [id, engine, info, session.key]);
@@ -270,6 +273,27 @@ export default function Database({ session, active }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [engine, rev, !!infos[engine]]);
 
+  const loadQueries = useCallback(async () => {
+    if (!engine || !infos[engine]) return setQueries([]);
+    try {
+      setQueries(await api.dbQueriesList(id, engine));
+    } catch {
+      setQueries([]);
+    }
+  }, [id, engine, infos]);
+  useEffect(() => {
+    loadQueries();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [engine, !!infos[engine]]);
+
+  // A database that was dropped elsewhere stops being the current one.
+  useEffect(() => {
+    if (curDb && dbs.length && !dbs.some((d) => d.name === curDb)) {
+      setCurDb("");
+      setSide("databases");
+    }
+  }, [dbs, curDb]);
+
   const bump = useCallback(() => {
     loadedTrees.current = {};
     setRev((r) => r + 1);
@@ -281,6 +305,8 @@ export default function Database({ session, active }) {
     setTabs([]);
     setCur(null);
     setDbs([]);
+    setCurDb("");
+    setSide("databases");
     detect();
   };
 
@@ -327,7 +353,37 @@ export default function Database({ session, active }) {
   };
   const openQuery = (db, schema = "", sql = "") => {
     const n = tabs.filter((t) => t.kind === "query").length + 1;
-    addTab({ kind: "query", title: `Query ${n}`, id: `q${Date.now()}`, db: db ?? dbs[0]?.name ?? "", schema: schema || (pg ? "public" : ""), sql });
+    addTab({ kind: "query", title: `Query ${n}`, id: `q${Date.now()}`, db: db ?? curDb ?? dbs[0]?.name ?? "", schema: schema || (pg ? "public" : ""), sql, base: "" });
+  };
+  const openSaved = (q) => {
+    const open = tabs.find((t) => t.qid === q.id);
+    if (open) return setCur(open.key);
+    addTab({ key: `sq:${q.id}`, kind: "query", title: q.name, id: `q${Date.now()}`, qid: q.id, db: q.db, schema: q.schema || (pg ? "public" : ""), sql: q.sql, base: q.sql });
+  };
+  // A query was saved from its tab: remember it and name the tab after it.
+  const querySaved = (tabKey, q) => {
+    setQueries((l) => [...l.filter((x) => x.id !== q.id), q].sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase())));
+    patchTab(tabKey, { qid: q.id, title: q.name, base: q.sql });
+  };
+  const deleteSaved = async (q) => {
+    try {
+      await api.dbQueryDelete(id, engine, q.id);
+      setQueries((l) => l.filter((x) => x.id !== q.id));
+      setTabs((l) => l.map((t) => (t.qid === q.id ? { ...t, qid: null, base: "" } : t))); // an open tab stays, as an unsaved query
+      toast(`Deleted “${q.name}”`);
+    } catch (e) {
+      toast(errMsg(e), "error");
+    }
+  };
+  const isDirty = (t) => t.kind === "query" && (t.sql || "") !== (t.base || "") && (!!t.qid || (t.sql || "").trim() !== "");
+  const askClose = (key) => {
+    const t = tabs.find((x) => x.key === key);
+    if (t && isDirty(t)) setDlg({ kind: "closetab", key, title: t.title });
+    else closeTab(key);
+  };
+  const pickDb = (name) => {
+    setCurDb(name);
+    setSide("tables");
   };
   const openObject = (db, schema, objKind, name) => addTab({ key: `obj:${db}/${schema}/${objKind}/${name}`, kind: "object", title: name, db, schema, objKind, name });
 
@@ -404,8 +460,8 @@ export default function Database({ session, active }) {
             <i />
           </button>
         </label>
-        <button className="btn sm" onClick={() => openQuery(dbs[0]?.name, "", "")}>
-          ＋ Query
+        <button className="btn sm" onClick={() => openQuery(curDb || dbs[0]?.name, "", "")}>
+          <UiIcon name="plus" size={12} /> Query
         </button>
         <button className="btn sm" onClick={() => addTab({ key: "users", kind: "users", title: pg ? "Roles" : "Users & privileges" })}>
           Users
@@ -414,7 +470,7 @@ export default function Database({ session, active }) {
           Tools
         </button>
         <button className="btn sm" onClick={bump} title="Reload databases">
-          ⟳
+          <UiIcon name="refresh" size={14} />
         </button>
         <MenuButton
           items={[
@@ -430,33 +486,43 @@ export default function Database({ session, active }) {
       {error && <div className="error-box pre" style={{ margin: 10 }}>{error}</div>}
 
       <div className="db-body">
-        <Tree
+        <Sidebar
           ctx={ctx}
           dbs={dbs}
           rev={rev}
+          side={side}
+          setSide={setSide}
+          curDb={curDb}
+          onPickDb={pickDb}
           onOpenTable={openTable}
           onOpenQuery={openQuery}
+          onNewDb={() => setDlg({ kind: "newdb" })}
           onNewTable={(db, schema) => setDlg({ kind: "newtable", db, schema })}
           onDropDb={(name) => build("drop_database", { name }, `Drop database ${name}`, true, () => (forgetTabs((t) => t.db === name), bump()))}
           onObject={openObject}
           onTableAction={tableAction}
           onBackup={(db) => addTab({ key: "tools", kind: "tools", title: "Server tools", initial: { tab: "backups", mode: "backup", db } })}
           onRestore={(db) => addTab({ key: "tools", kind: "tools", title: "Server tools", initial: { tab: "backups", mode: "restore", db } })}
+          queries={queries}
+          activeQuery={curTab?.qid}
+          onOpenSaved={openSaved}
+          onDeleteSaved={(q) => setDlg({ kind: "delquery", q })}
         />
         <div className="db-main">
           <div className="db-tabs">
             {tabs.map((t) => (
-              <div key={t.key} className={`db-tab ${t.key === cur ? "on" : ""}`} onClick={() => setCur(t.key)} onAuxClick={(e) => e.button === 1 && closeTab(t.key)}>
+              <div key={t.key} className={`db-tab ${t.key === cur ? "on" : ""}`} onClick={() => setCur(t.key)} onAuxClick={(e) => e.button === 1 && askClose(t.key)}>
                 <UiIcon name={t.kind === "query" ? "terminal" : t.kind === "users" ? "users" : t.kind === "tools" ? "config" : "doc"} size={13} />
                 <span title={t.db ? `${t.db}${t.schema ? "." + t.schema : ""}` : ""}>{t.title}</span>
+                {isDirty(t) && <i className="db-dirty" title="Not saved" />}
                 <button
                   className="icon-btn"
                   onClick={(e) => {
                     e.stopPropagation();
-                    closeTab(t.key);
+                    askClose(t.key);
                   }}
                 >
-                  ✕
+                  <UiIcon name="close" size={10} />
                 </button>
               </div>
             ))}
@@ -465,8 +531,8 @@ export default function Database({ session, active }) {
             {!tabs.length && (
               <div className="empty-state db-welcome">
                 <h3>Pick a table, or write a query</h3>
-                <p>Open a database on the left and choose a table to see its rows and structure. Everything is read-only until you turn changes on.</p>
-                <button className="btn primary" onClick={() => openQuery(dbs[0]?.name, "", "")}>
+                <p>Choose a database on the left, then a table to see its rows and structure. Saved queries are under the Queries tab. Everything is read-only until you turn changes on.</p>
+                <button className="btn primary" onClick={() => openQuery(curDb || dbs[0]?.name, "", "")}>
                   New query
                 </button>
               </div>
@@ -483,6 +549,7 @@ export default function Database({ session, active }) {
                     schemas={schemasOf[t.db]}
                     completion={completion[t.db]}
                     onSchemaChanged={bump}
+                    onSaved={(q) => querySaved(t.key, q)}
                     onAllowChanges={() => setDlg({ kind: "allow" })}
                   />
                 )}
@@ -504,6 +571,12 @@ export default function Database({ session, active }) {
           onYes={() => setReadonly(false)}
           onClose={() => setDlg(null)}
         />
+      )}
+      {dlg?.kind === "closetab" && (
+        <Confirm title="Close without saving?" text={`“${dlg.title}” has changes that are not saved.`} action="Close anyway" danger onYes={() => closeTab(dlg.key)} onClose={() => setDlg(null)} />
+      )}
+      {dlg?.kind === "delquery" && (
+        <Confirm title="Delete this saved query?" text={`“${dlg.q.name}” will be removed from this computer. This cannot be undone.`} action="Delete" danger onYes={() => deleteSaved(dlg.q)} onClose={() => setDlg(null)} />
       )}
       {dlg?.kind === "newdb" && <CreateDatabase ctx={ctx} onDone={bump} onClose={() => setDlg(null)} />}
       {dlg?.kind === "newtable" && <CreateTable ctx={ctx} db={dlg.db} schema={dlg.schema} onDone={bump} onClose={() => setDlg(null)} />}

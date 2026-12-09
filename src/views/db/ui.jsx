@@ -1,7 +1,9 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import Modal from "../../components/Modal.jsx";
+import ContextMenu from "../../components/ContextMenu.jsx";
 import { api, errText } from "../../api.js";
 import { parseErr } from "../../lib/dbutil.js";
+import { UiIcon } from "../../components/Icons.jsx";
 
 const ROW_H = 28;
 
@@ -18,7 +20,7 @@ const widthFor = (col, rows, idx) => {
  * Virtualised grid: only the rows in view are rendered, so thousands of rows scroll smoothly.
  * `cell(value, rowIndex, colIndex)` may return a custom node (editing); `top` renders above the rows (new rows).
  */
-export function DataGrid({ columns, rows, sort, onSort, selected, onSelect, cell, rowClass, cellClass, onCellClick, onCellDoubleClick, top, emptyText = "No rows", numbered = true }) {
+export function DataGrid({ columns, rows, sort, onSort, selected, onSelect, cell, rowClass, cellClass, onCellClick, onCellDoubleClick, cellMenu, top, emptyText = "No rows", numbered = true }) {
   const box = useRef(null);
   const [scroll, setScroll] = useState({ top: 0, h: 400 });
   const widths = useMemo(() => columns.map((c, i) => widthFor(c, rows, i)), [columns, rows]);
@@ -34,6 +36,22 @@ export function DataGrid({ columns, rows, sort, onSort, selected, onSelect, cell
     return () => ro.disconnect();
   }, []);
 
+  const [menu, setMenu] = useState(null);
+  const closeMenu = useCallback(() => setMenu(null), []);
+  const openMenu = (e, i, j) => {
+    e.preventDefault();
+    e.stopPropagation();
+    onCellClick?.(i, j);
+    const copy = (t) => navigator.clipboard?.writeText(t);
+    const v = rows[i][j];
+    const items = [
+      { label: "Copy value", run: () => copy(v == null ? "" : String(v)) },
+      { label: "Copy row as JSON", run: () => copy(JSON.stringify(Object.fromEntries(columns.map((c, k) => [c.name, rows[i][k]])), null, 2)) },
+      ...(cellMenu?.(i, j) || []),
+    ];
+    setMenu({ x: e.clientX, y: e.clientY, items });
+  };
+
   const first = Math.max(0, Math.floor(scroll.top / ROW_H) - 6);
   const last = Math.min(rows.length, Math.ceil((scroll.top + scroll.h) / ROW_H) + 6);
   const tpl = `${numbered ? "54px " : ""}${widths.map((w) => `${w}px`).join(" ")}`;
@@ -46,8 +64,8 @@ export function DataGrid({ columns, rows, sort, onSort, selected, onSelect, cell
           {columns.map((c, i) => (
             <div key={i} className={`dg-hc ${onSort ? "sortable" : ""} ${sort?.col === c.name ? "sorted" : ""}`} onClick={() => onSort?.(c.name)} title={`${c.name} · ${c.ty || c.type || ""}`}>
               <span>{c.name}</span>
-              {c.key === "PRI" && <i className="dg-key" title="Primary key">⚿</i>}
-              {sort?.col === c.name && <b className="arrow">{sort.desc ? "▼" : "▲"}</b>}
+              {c.key === "PRI" && <i className="dg-key" title="Primary key"><UiIcon name="key" size={11} /></i>}
+              {sort?.col === c.name && <b className="arrow"><UiIcon name={sort.desc ? "chevronDown" : "chevronUp"} size={10} stroke={2.4} /></b>}
             </div>
           ))}
         </div>
@@ -67,7 +85,7 @@ export function DataGrid({ columns, rows, sort, onSort, selected, onSelect, cell
                 {columns.map((c, j) => {
                   const v = r[j];
                   return (
-                    <div key={j} className={`dg-cell ${v == null ? "null" : ""} ${c.binary ? "bin" : ""} ${cellClass?.(i, j) || ""}`} onClick={() => onCellClick?.(i, j)} onDoubleClick={() => onCellDoubleClick?.(i, j)} title={v == null ? "NULL" : String(v).slice(0, 300)}>
+                    <div key={j} className={`dg-cell ${v == null ? "null" : ""} ${c.binary ? "bin" : ""} ${cellClass?.(i, j) || ""}`} onClick={() => onCellClick?.(i, j)} onDoubleClick={() => onCellDoubleClick?.(i, j)} onContextMenu={(e) => openMenu(e, i, j)} title={v == null ? "NULL" : String(v).slice(0, 300)}>
                       {cell ? cell(v, i, j) : v == null ? "NULL" : String(v)}
                     </div>
                   );
@@ -77,6 +95,7 @@ export function DataGrid({ columns, rows, sort, onSort, selected, onSelect, cell
           })}
         </div>
       </div>
+      {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={closeMenu} />}
     </div>
   );
 }
@@ -84,52 +103,46 @@ export function DataGrid({ columns, rows, sort, onSort, selected, onSelect, cell
 /** A small menu opened from a ⋯ button. `items`: [{label, run, danger, disabled}] or {sep: true}. */
 export function MenuButton({ items, label = "⋯", title = "More" }) {
   const [at, setAt] = useState(null);
-  useEffect(() => {
-    if (!at) return;
-    const close = () => setAt(null);
-    window.addEventListener("pointerdown", close);
-    window.addEventListener("blur", close);
-    return () => {
-      window.removeEventListener("pointerdown", close);
-      window.removeEventListener("blur", close);
-    };
-  }, [at]);
+  const close = useCallback(() => setAt(null), []);
   return (
     <>
       <button
         className="tbtn"
         title={title}
+        aria-haspopup="menu"
         onClick={(e) => {
           e.stopPropagation();
+          // A second click on the button while open closes it (the outside-click handler already did).
+          if (at) return setAt(null);
           const r = e.currentTarget.getBoundingClientRect();
-          setAt({ x: Math.min(r.left, window.innerWidth - 230), y: Math.min(r.bottom + 2, window.innerHeight - items.length * 30 - 20) });
+          setAt({ x: Math.min(r.left, window.innerWidth - 230), y: r.bottom + 2 });
         }}
       >
         {label}
       </button>
-      {at && (
-        <div className="ctx ctx-fixed" style={{ left: at.x, top: at.y }} onPointerDown={(e) => e.stopPropagation()}>
-          {items.map((it, i) =>
-            it.sep ? (
-              <div key={i} className="ctx-sep" />
-            ) : (
-              <button
-                key={i}
-                className={it.danger ? "danger" : ""}
-                disabled={it.disabled}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setAt(null);
-                  it.run();
-                }}
-              >
-                {it.label}
-              </button>
-            )
-          )}
-        </div>
-      )}
+      {at && <ContextMenu x={at.x} y={at.y} items={items} onClose={close} />}
     </>
+  );
+}
+
+/** A list row with a ⋯ button and the same menu on right-click. Without `items` it is a plain row. */
+export function MenuRow({ items, button = true, children, ...rest }) {
+  const [at, setAt] = useState(null);
+  const close = useCallback(() => setAt(null), []);
+  return (
+    <div
+      {...rest}
+      onContextMenu={(e) => {
+        if (!items) return;
+        e.preventDefault();
+        e.stopPropagation();
+        setAt({ x: e.clientX, y: e.clientY });
+      }}
+    >
+      {children}
+      {items && button && <MenuButton items={items} />}
+      {at && items && <ContextMenu x={at.x} y={at.y} items={items} onClose={close} />}
+    </div>
   );
 }
 

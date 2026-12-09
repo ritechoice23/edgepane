@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, errText } from "../api.js";
 import Modal from "../components/Modal.jsx";
 import { useToast } from "../components/Toast.jsx";
+import { UiIcon } from "../components/Icons.jsx";
 
 const HISTORY = 90;
 const MAX_ROWS = 400;
@@ -29,7 +30,7 @@ const SIGNALS = [
 /** Stacked horizontal meter, htop style. */
 function Meter({ label, segs, text, hot }) {
   return (
-    <div className="meter">
+    <div className="mon-meter">
       <span className="meter-label">{label}</span>
       <div className="meter-track">
         {segs.map((s, i) => (
@@ -339,7 +340,7 @@ export default function Monitor({ session, elevated, active, focused }) {
           </select>
         </label>
         <button className={`btn sm ${paused ? "primary" : ""}`} onClick={() => setPaused((v) => !v)}>
-          {paused ? "▶ Resume" : "❚❚ Pause"}
+          {paused ? <><UiIcon name="play" size={11} /> Resume</> : <><UiIcon name="pause" size={11} /> Pause</>}
         </button>
       </div>
 
@@ -350,7 +351,7 @@ export default function Monitor({ session, elevated, active, focused }) {
               {COLS.map((c) => (
                 <th key={c.k} className={`${c.num ? "num" : ""} ${sort.k === c.k ? "sorted" : ""}`} onClick={() => onSort(c.k)}>
                   {c.label}
-                  {sort.k === c.k && <span className="arrow">{sort.dir < 0 ? "▾" : "▴"}</span>}
+                  {sort.k === c.k && <span className="arrow"><UiIcon name={sort.dir < 0 ? "chevronDown" : "chevronUp"} size={10} stroke={2.4} /></span>}
                 </th>
               ))}
             </tr>

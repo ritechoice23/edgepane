@@ -15,7 +15,7 @@
 .mon-cores { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 5px 18px; }
 .mon-mem { display: flex; flex-direction: column; gap: 5px; padding-top: 9px; border-top: 1px solid var(--hair); }
 
-.meter { display: grid; grid-template-columns: 30px 1fr auto; align-items: center; gap: 8px; font-size: var(--fs-sm); }
+.mon-meter { display: grid; grid-template-columns: 30px 1fr auto; align-items: center; gap: 8px; font-size: var(--fs-sm); }
 .meter-label { color: var(--text-2); font-family: var(--font-mono); font-weight: 600; }
 .meter-track { height: 12px; background: var(--m-track); border-radius: 99px; overflow: hidden; display: flex; box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.2); }
 .meter-seg { height: 100%; transition: width 0.6s var(--ease); background-image: linear-gradient(rgba(255, 255, 255, 0.28), transparent 70%); }
@@ -38,7 +38,7 @@
 .chk input { width: auto; }
 
 .mon-table { flex: 1; min-height: 0; overflow: auto; position: relative; }
-.ptable { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.ptable { width: 100%; border-collapse: collapse; font-size: 12px; }
 .ptable th { position: sticky; top: 0; z-index: 2; background: var(--accent); color: var(--accent-fg); text-align: left; font-weight: 600; font-size: var(--fs-xs); padding: 5px 10px; cursor: pointer; user-select: none; white-space: nowrap; }
 .ptable th.num { text-align: right; }
 .ptable th:hover { filter: brightness(1.08); }
