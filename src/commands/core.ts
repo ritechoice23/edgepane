@@ -26,6 +26,8 @@ import type {
   ServiceAction,
   Snap,
   Snapshot,
+  ImportFound,
+  ImportScan,
   SshConfigHost,
   SshConfigImported,
   SystemInfo,
@@ -64,6 +66,9 @@ export const coreCommands = {
   profileMeta: (id: string, meta: ProfileMeta) => invoke<void>("profile_meta", { id, meta }),
   /** pin the key of a jump host the person just verified */
   trustJumpHost: (host: string, port: number, fingerprint: string) => invoke<void>("trust_jump_host", { host, port, fingerprint }),
+  importDiscover: () => invoke<ImportFound[]>("import_discover"),
+  importScan: (source: string, path?: string) => invoke<ImportScan>("import_scan", { source, path }),
+  importCommit: (source: string, path: string | undefined, indexes: number[]) => invoke<SshConfigImported>("import_commit", { source, path, indexes }),
   sshConfigScan: () => invoke<SshConfigHost[]>("ssh_config_scan"),
   sshConfigImport: (aliases: string[]) => invoke<SshConfigImported>("ssh_config_import", { aliases }),
 

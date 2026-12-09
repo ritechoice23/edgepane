@@ -13,7 +13,7 @@ import { formatCombo, useBindings } from "../shortcuts.ts";
 import { useThemePref } from "../theme.ts";
 import edgePaneIcon from "../assets/edgepane.svg";
 import Login from "./Login.tsx";
-import SshImport from "./SshImport.tsx";
+import ImportServers from "./ImportServers.tsx";
 
 const tone = (pct: number, warn = 75, bad = 90) => (pct >= bad ? "bad" : pct >= warn ? "warn" : "ok");
 
@@ -234,8 +234,8 @@ export default function Home({ sessions, connecting, onEnter, onCloseServer, onC
                     <p>{sessions.length ? `${sessions.length} open · ` : ""}{(profiles || []).length} {(profiles || []).length === 1 ? "server" : "servers"} saved</p>
                   </div>
                   <div className="home-head-actions">
-                    <button className="btn" onClick={() => setImporting(true)} title="Add servers from your ~/.ssh/config file">
-                      Import from SSH config
+                    <button className="btn" onClick={() => setImporting(true)} title="Add servers from your SSH config, PuTTY, FileZilla or a CSV/JSON file">
+                      Import servers
                     </button>
                     <button className="btn primary" onClick={onNewServer} title={formatCombo(keys.newServer)}>
                       <UiIcon name="plus" size={14} /> Add server
@@ -269,7 +269,7 @@ export default function Home({ sessions, connecting, onEnter, onCloseServer, onC
           </div>
         </main>
       )}
-      {importing && <SshImport onClose={() => setImporting(false)} onDone={refresh} />}
+      {importing && <ImportServers onClose={() => setImporting(false)} onDone={refresh} />}
     </div>
   );
 }

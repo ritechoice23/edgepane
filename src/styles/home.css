@@ -118,3 +118,11 @@
 /* snooze control on an alert card */
 .note-snooze { flex: none; height: 28px; font-size: var(--fs-sm); padding: 0 6px; max-width: 110px; }
 .note.done { opacity: 0.75; }
+
+/* import dialog */
+.import-tabs { flex-wrap: wrap; }
+.import-count { margin-left: 6px; font-size: var(--fs-xs); color: var(--text-3); }
+.import-where { margin: 8px 0 0; }
+.import-file { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
+.import-skipped { margin-top: 10px; font-size: var(--fs-sm); color: var(--text-3); }
+.import-skipped ul { margin: 6px 0 0; padding-left: 18px; }

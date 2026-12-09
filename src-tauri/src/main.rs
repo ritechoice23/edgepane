@@ -10,6 +10,7 @@ mod dbqueries;
 mod dbsql;
 mod manage;
 mod observe;
+mod importers;
 mod reconnect;
 mod security;
 mod ssh;
@@ -139,6 +140,9 @@ fn main() {
             commands::profile_save,
             commands::profile_delete,
             commands::trust_jump_host,
+            importers::import_discover,
+            importers::import_scan,
+            importers::import_commit,
             sshconfig::ssh_config_scan,
             sshconfig::ssh_config_import,
             tunnels::tunnels_list,

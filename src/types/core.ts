@@ -406,3 +406,30 @@ export interface AgentOutcome {
   ok: boolean;
   message: string;
 }
+
+/** A place other tools keep servers, with how many were found there. */
+export interface ImportFound {
+  id: "ssh" | "putty" | "filezilla" | "file";
+  label: string;
+  count: number;
+  detail: string;
+}
+
+export interface ImportCandidate {
+  index: number;
+  name: string;
+  host: string;
+  port: number;
+  user: string | null;
+  keyPath: string | null;
+  /** already saved, or repeats an earlier entry */
+  saved: boolean;
+}
+
+export interface ImportScan {
+  candidates: ImportCandidate[];
+  /** entries left out, each with the reason */
+  skipped: string[];
+  passwordsIgnored: number;
+  notes: string[];
+}

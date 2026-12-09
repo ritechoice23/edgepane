@@ -150,7 +150,7 @@ pub struct Imported {
     pub notes: Vec<String>,
 }
 
-fn new_id(n: usize) -> String {
+pub(crate) fn new_id(n: usize) -> String {
     let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
     format!("s{t}{n}")
 }

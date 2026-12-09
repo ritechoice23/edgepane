@@ -25,7 +25,7 @@ pub struct AppState {
     known: Arc<KnownHosts>,
     /// where servers.json lived before it moved into the data folder
     legacy_profiles: PathBuf,
-    profiles_io: Mutex<()>,
+    pub(crate) profiles_io: Mutex<()>,
     pub store: Arc<Store>,
     pub vault: Arc<Vault>,
     pub(crate) db: crate::db::DbState,
