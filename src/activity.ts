@@ -30,7 +30,7 @@ export interface ReviewedChange<A extends AuditRef = AuditEntry> {
 
 export const CATS = {
   files: ["Files", "#4aa3ff"], services: ["Services", "#a78bfa"], software: ["Packages", "#34d399"], sites: ["Websites", "#2dd4bf"], settings: ["Settings", "#94a3b8"],
-  cron: ["Scheduled tasks", "#fb923c"], updates: ["Updates", "#60a5fa"], firewall: ["Firewall", "#fb7185"], users: ["Users", "#22d3ee"], power: ["Power", "#f87171"],
+  cron: ["Scheduled tasks", "#fb923c"], updates: ["Updates", "#60a5fa"], firewall: ["Firewall", "#fb7185"], users: ["Users", "#22d3ee"], power: ["Power", "#f87171"], time: ["Time", "#a78bfa"],
   process: ["Processes", "#fbbf24"], terminal: ["Terminal", "#9ca3af"], alert: ["Alerts", "#f59e0b"], session: ["Sessions", "#9ca3af"], restore: ["Restores", "#c084fc"],
   baseline: ["Baselines", "#9ca3af"], agent: ["Agent", "#e879f9"], database: ["Databases", "#f59e0b"],
 } satisfies Record<string, readonly [label: string, color: string]>;
@@ -46,7 +46,7 @@ export const sectionLabel = (s: string) => SECTION_LABEL[s] || s;
 // Which in-app actions can explain a detected change.
 const EXPLAINED_BY: Record<string, string[]> = {
   pkg: ["software", "updates"], user: ["users"], group: ["users"], svc: ["services", "software"], run: ["services", "software", "power", "updates", "process"],
-  file: ["files", "settings", "sites", "restore", "users", "software"], cron: ["cron", "restore"], fw: ["firewall"], port: ["services", "software", "firewall", "power"], sys: ["power", "updates"],
+  file: ["files", "settings", "sites", "restore", "users", "software"], cron: ["cron", "restore"], fw: ["firewall"], port: ["services", "software", "firewall", "power"], sys: ["power", "updates", "time"],
 };
 
 /** Audit entries (made through this app) that plausibly caused `change`. Empty means it happened outside the app. */

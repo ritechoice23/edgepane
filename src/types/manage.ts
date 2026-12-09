@@ -186,3 +186,18 @@ export interface HttpsReq {
   /** Let's Encrypt certificate name already on the server (method "existing"). */
   existing?: string | null;
 }
+
+/** The server's clock, as reported by the server itself. */
+export interface TimeInfo {
+  /** IANA zone name (for example Africa/Lagos), or a short name when the server has no timedatectl */
+  zone: string;
+  /** server time, seconds since 1970 (UTC) */
+  epoch: number;
+  /** UTC offset such as +0100 */
+  offset: string;
+  /** automatic time sync (NTP) is on */
+  ntp: boolean;
+  synced: boolean;
+  /** the time zone and clock can be changed from here */
+  canSet: boolean;
+}

@@ -245,3 +245,16 @@ body.dragging .win { pointer-events: auto; }
 .menu-ico { display: inline-grid; place-items: center; width: 14px; margin-right: 8px; opacity: .8; }
 .menu-pop button:hover .menu-ico { opacity: 1; }
 .tb-right { padding-right: 6px; }
+
+/* ---- server time inside the clock popup ---- */
+.cal-pop .srv-time { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--hair); display: flex; flex-direction: column; gap: 8px; font-size: var(--fs-sm); }
+.srv-time-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.srv-time-head span { color: var(--text-3); font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 140px; }
+.srv-time-zone { color: var(--text-2); font-variant-numeric: tabular-nums; }
+.srv-time-note { margin: 0; color: var(--text-3); font-size: var(--fs-xs); }
+.srv-time-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.srv-time-row small { display: block; color: var(--text-3); font-size: var(--fs-xs); }
+.srv-time-row select { max-width: 150px; }
+.srv-time-set { display: flex; flex-direction: column; gap: 4px; }
+.srv-time-set > div { display: flex; gap: 6px; }
+.srv-time-set input { flex: 1; min-width: 0; }

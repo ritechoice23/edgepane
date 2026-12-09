@@ -41,6 +41,100 @@ pub async fn power_action(state: State<'_, AppState>, id: String, action: String
     if o.code == Some(0) { Ok(()) } else { Err(fail_text(&o)) }
 }
 
+
+// --------------------------------------------------------------------- time
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TimeInfo {
+    /// IANA zone name, or the short zone name when the server has no timedatectl
+    zone: String,
+    /// the server clock, seconds since 1970 (UTC)
+    epoch: i64,
+    /// UTC offset such as +0100
+    offset: String,
+    /// automatic time sync (NTP) is switched on
+    ntp: bool,
+    /// the clock is currently synchronised
+    synced: bool,
+    /// time zone and clock can be changed (systemd timedatectl)
+    can_set: bool,
+}
+
+fn parse_time_info(out: &str) -> TimeInfo {
+    let get = |k: &str| out.lines().find_map(|l| l.strip_prefix(&format!("{k}="))).unwrap_or("").trim().to_string();
+    let yes = |k: &str| get(k) == "yes";
+    let zone = if !get("Timezone").is_empty() { get("Timezone") } else { get("zone") };
+    TimeInfo { zone, epoch: get("epoch").parse().unwrap_or(0), offset: get("offset"), ntp: yes("NTP"), synced: yes("NTPSynchronized"), can_set: get("tdc") == "1" }
+}
+
+#[tauri::command]
+pub async fn time_info(state: State<'_, AppState>, id: String) -> Res<TimeInfo> {
+    let c = conn(&state, &id)?;
+    let script = "echo \"epoch=$(date +%s)\"; echo \"offset=$(date +%z)\"
+if command -v timedatectl >/dev/null 2>&1 && timedatectl show -p Timezone >/dev/null 2>&1; then echo tdc=1; timedatectl show -p Timezone -p NTP -p NTPSynchronized 2>/dev/null; else echo \"zone=$(date +%Z)\"; fi";
+    Ok(parse_time_info(&c.run_ok(script, false).await?))
+}
+
+#[tauri::command]
+pub async fn time_zones(state: State<'_, AppState>, id: String) -> Res<Vec<String>> {
+    let out = conn(&state, &id)?.run_ok("timedatectl list-timezones 2>/dev/null", false).await?;
+    Ok(out.lines().map(str::trim).filter(|z| valid_zone(z)).map(String::from).collect())
+}
+
+/// An IANA zone name such as Africa/Lagos or America/Argentina/Buenos_Aires: letters, digits and _+-/ only.
+fn valid_zone(z: &str) -> bool {
+    !z.is_empty()
+        && z.len() <= 64
+        && !z.starts_with(|c: char| c == '-' || c == '/')
+        && !z.contains("..")
+        && z.chars().all(|c| c.is_ascii_alphanumeric() || "_+-/".contains(c))
+}
+
+/// "YYYY-MM-DD HH:MM:SS" with sane ranges; anything else is refused before it reaches a shell.
+fn valid_datetime(t: &str) -> bool {
+    let b = t.as_bytes();
+    if b.len() != 19 || b[4] != b'-' || b[7] != b'-' || b[10] != b' ' || b[13] != b':' || b[16] != b':' {
+        return false;
+    }
+    let num = |a: usize, z: usize| t[a..z].chars().all(|c| c.is_ascii_digit()).then(|| t[a..z].parse::<u32>().unwrap_or(99));
+    match (num(0, 4), num(5, 7), num(8, 10), num(11, 13), num(14, 16), num(17, 19)) {
+        (Some(y), Some(mo), Some(d), Some(h), Some(mi), Some(s)) => (2000..=2099).contains(&y) && (1..=12).contains(&mo) && (1..=31).contains(&d) && h < 24 && mi < 60 && s < 60,
+        _ => false,
+    }
+}
+
+async fn timedatectl(c: &Conn, args: &str) -> Res<()> {
+    let o = c.run(&format!("timedatectl {args}"), true, None).await?;
+    if o.code == Some(0) { Ok(()) } else { Err(fail_text(&o)) }
+}
+
+#[tauri::command]
+pub async fn time_set_zone(state: State<'_, AppState>, id: String, zone: String) -> Res<()> {
+    if !valid_zone(&zone) {
+        return Err("That is not a valid time zone name".into());
+    }
+    let c = conn(&state, &id)?;
+    timedatectl(&c, &format!("set-timezone {}", sq(&zone))).await
+}
+
+#[tauri::command]
+pub async fn time_set_ntp(state: State<'_, AppState>, id: String, enable: bool) -> Res<()> {
+    let c = conn(&state, &id)?;
+    timedatectl(&c, if enable { "set-ntp true" } else { "set-ntp false" }).await
+}
+
+/// Set the clock by hand. Automatic sync is switched off first, because the server would undo the change otherwise.
+#[tauri::command]
+pub async fn time_set_clock(state: State<'_, AppState>, id: String, datetime: String) -> Res<()> {
+    if !valid_datetime(&datetime) {
+        return Err("Enter the time as YYYY-MM-DD HH:MM:SS".into());
+    }
+    let c = conn(&state, &id)?;
+    timedatectl(&c, "set-ntp false").await?;
+    timedatectl(&c, &format!("set-time {}", sq(&datetime))).await
+}
+
 // --------------------------------------------------------------------- cron
 
 fn scope_sudo(scope: &str) -> Res<bool> {
@@ -664,5 +758,28 @@ mod tests {
         assert!(!repo_file_ok("/etc/passwd"));
         assert!(!repo_file_ok("/etc/apt/sources.list.d/../../passwd"));
         assert!(!repo_file_ok("/etc/apt/sources.list.d/a/b.list"));
+    }
+}
+
+#[cfg(test)]
+mod time_tests {
+    use super::*;
+
+    #[test]
+    fn zone_and_datetime_validation() {
+        assert!(valid_zone("Africa/Lagos") && valid_zone("America/Argentina/Buenos_Aires") && valid_zone("Etc/GMT+1"));
+        assert!(!valid_zone("") && !valid_zone("../etc/passwd") && !valid_zone("-rf") && !valid_zone("UTC; reboot") && !valid_zone("/etc"));
+        assert!(valid_datetime("2026-12-09 14:30:05"));
+        for bad in ["2026-12-09T14:30:05", "2026-13-09 14:30:05", "2026-12-09 24:00:00", "1999-01-01 00:00:00", "2026-12-09 14:30:05; reboot", "2026-12-09 14:30", ""] {
+            assert!(!valid_datetime(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn parses_timedatectl_output() {
+        let t = parse_time_info("epoch=1780000000\noffset=+0100\ntdc=1\nTimezone=Africa/Lagos\nNTP=yes\nNTPSynchronized=no\n");
+        assert_eq!((t.zone.as_str(), t.epoch, t.offset.as_str(), t.ntp, t.synced, t.can_set), ("Africa/Lagos", 1780000000, "+0100", true, false, true));
+        let t = parse_time_info("epoch=5\noffset=+0000\nzone=UTC\n");
+        assert!(!t.can_set && t.zone == "UTC");
     }
 }

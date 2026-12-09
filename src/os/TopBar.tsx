@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import type { AppId, NotifAction, WinState } from "./registry.tsx";
 import type { Profile, Session, SystemInfo } from "../types/core.ts";
@@ -9,6 +9,10 @@ import Modal from "../components/Modal.tsx";
 import { UiIcon } from "../components/Icons.tsx";
 import { useAlerts, useNotifications } from "../notifications.ts";
 import Notifications from "../components/Notifications.tsx";
+import { createPortal } from "react-dom";
+import ServerTime, { type TimeChange } from "./ServerTime.tsx";
+import { fmtOffset, serverWall, toServerStamp } from "../lib/servertime.ts";
+import type { TimeInfo } from "../types/manage.ts";
 import { CloseIcon, MaxIcon, MinIcon, RestoreIcon, useWindowControls } from "../components/SysButtons.tsx";
 
 const PowerIcon = () => (
@@ -59,7 +63,7 @@ function ServerSwitcher({ session, servers, activeId, active, onSwitch, onAdd, o
   useEffect(() => {
     if (!open) return;
     backend.profilesList().then(setSaved).catch(() => {});
-    const off = (e: Event) => !ref.current?.contains(e.target as Node) && setOpen(false);
+    const off = (e: Event) => !ref.current?.contains(e.target as Node) && !(e.target as Element | null)?.closest?.(".overlay") && setOpen(false);
     const esc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
     window.addEventListener("pointerdown", off);
     window.addEventListener("keydown", esc);
@@ -234,8 +238,55 @@ function Menu({ label, items, className = "", title }: { label: ReactNode; items
 }
 
 /** Date and time in the middle of the bar; click for a month calendar. */
-function ClockCalendar({ now, date, time }: { now: Date; date: string; time: string }) {
+/** What the server's clock reads, and how far it is from this computer (measured when it was read). */
+export interface ServerClock {
+  info: TimeInfo;
+  skew: number;
+}
+
+function describeChange(c: TimeChange, name: string, info: TimeInfo, current: string): { title: string; lines: string[] } {
+  if (c.kind === "zone") {
+    return { title: "Change the time zone?", lines: [`Server: ${name}`, `Time zone: ${info.zone} → ${c.zone}`, "Logs, scheduled tasks and timestamps on the server will use the new zone."] };
+  }
+  if (c.kind === "ntp") {
+    return c.on
+      ? { title: "Turn on automatic time?", lines: [`Server: ${name}`, "The server will set its clock from the internet and keep it correct."] }
+      : { title: "Turn off automatic time?", lines: [`Server: ${name}`, "The clock will no longer be corrected and can drift over time."] };
+  }
+  return {
+    title: "Set the server clock?",
+    lines: [`Server: ${name}`, `Clock: ${current} → ${c.stamp}`, "Automatic time sync will be turned off so the new time stays.", "Changing the clock can affect scheduled tasks, certificates and logins that depend on accurate time."],
+  };
+}
+
+function ClockCalendar({ now, date, time, server, clock, onChanged }: { now: Date; date: string; time: string; server: { id: string; name: string }; clock: ServerClock | null; onChanged: () => void }) {
+  const toast = useToast();
+  const [zones, setZones] = useState<string[] | null>(null);
+  const [pending, setPending] = useState<TimeChange | null>(null);
+  const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState(false);
+
+  // The zone list is only fetched when the popup is first opened.
+  useEffect(() => {
+    if (open && clock?.info.canSet && !zones) backend.timeZones(server.id).then(setZones).catch(() => setZones([]));
+  }, [open, clock?.info.canSet, zones, server.id]);
+
+  const apply = async () => {
+    if (!pending) return;
+    setBusy(true);
+    try {
+      if (pending.kind === "zone") await backend.timeSetZone(server.id, pending.zone);
+      else if (pending.kind === "ntp") await backend.timeSetNtp(server.id, pending.on);
+      else await backend.timeSetClock(server.id, pending.stamp);
+      toast(pending.kind === "zone" ? "Time zone changed" : pending.kind === "ntp" ? (pending.on ? "Automatic time is on" : "Automatic time is off") : "Server clock set");
+      setPending(null);
+      onChanged();
+    } catch (e) {
+      toast(errText(e), "error");
+    } finally {
+      setBusy(false);
+    }
+  };
   const [view, setView] = useState(() => new Date(now.getFullYear(), now.getMonth(), 1));
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -265,7 +316,7 @@ function ClockCalendar({ now, date, time }: { now: Date; date: string; time: str
 
   return (
     <div className="clock-wrap" ref={ref}>
-      <button className={`clock ${open ? "open" : ""}`} onClick={toggle} title="Calendar">
+      <button className={`clock ${open ? "open" : ""}`} onClick={toggle} title={clock ? `${server.name} time · ${clock.info.zone} (${fmtOffset(clock.info.offset)})` : "Calendar"}>
         <span className="clock-date">{date}</span> <span>{time}</span>
       </button>
       {open && (
@@ -284,8 +335,30 @@ function ClockCalendar({ now, date, time }: { now: Date; date: string; time: str
             ))}
           </div>
           <button className="cal-today" onClick={() => setView(new Date(now.getFullYear(), now.getMonth(), 1))}>Today</button>
+          {clock && <ServerTime name={server.name} info={clock.info} wall={now} zones={zones} onChange={setPending} />}
         </div>
       )}
+      {pending && clock &&
+        createPortal(
+          (() => {
+            const d = describeChange(pending, server.name, clock.info, toServerStamp(now));
+            return (
+              <Modal
+                title={d.title}
+                onClose={() => !busy && setPending(null)}
+                footer={
+                  <>
+                    <button className="btn ghost" disabled={busy} onClick={() => setPending(null)}>Cancel</button>
+                    <button className="btn primary" disabled={busy} onClick={apply}>{busy ? "Applying…" : "Apply"}</button>
+                  </>
+                }
+              >
+                {d.lines.map((l, i) => <p key={i}>{l}</p>)}
+              </Modal>
+            );
+          })(),
+          document.body
+        )}
     </div>
   );
 }
@@ -328,6 +401,7 @@ export default function TopBar({ session, wins, focusId, elevated, setElevated, 
   const toast = useToast();
   const [info, setInfo] = useState<SystemInfo | null>(null);
   const [now, setNow] = useState(new Date());
+  const [clock, setClock] = useState<ServerClock | null>(null);
   const [power, setPower] = useState<"reboot" | "poweroff" | null>(null); // "reboot" | "poweroff"
   const [busy, setBusy] = useState(false);
   const cur = wins.find((w) => w.id === focusId && !w.min);
@@ -344,6 +418,15 @@ export default function TopBar({ session, wins, focusId, elevated, setElevated, 
       clearInterval(c);
     };
   }, [session.id]);
+
+  const loadClock = useCallback(() => {
+    backend.timeInfo(session.id).then((info) => setClock({ info, skew: info.epoch * 1000 - Date.now() })).catch(() => {});
+  }, [session.id]);
+  useEffect(() => {
+    loadClock();
+    const t = setInterval(loadClock, 60000);
+    return () => clearInterval(t);
+  }, [loadClock]);
 
   const runPower = async () => {
     if (!power) return;
@@ -380,8 +463,10 @@ export default function TopBar({ session, wins, focusId, elevated, setElevated, 
 
   const openMonitor = () => openApp?.("monitor");
   const mem = Number(info?.memPct);
-  const time = now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  const date = now.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
+  // The bar shows the server's time (in its own zone), not this computer's, once the server has answered.
+  const wall = clock ? serverWall(now, clock.skew, clock.info.offset) : now;
+  const time = wall.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const date = wall.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
 
   return (
     <div className="topbar" data-tauri-drag-region>
@@ -408,7 +493,7 @@ export default function TopBar({ session, wins, focusId, elevated, setElevated, 
         </button>
       </div>
 
-      <ClockCalendar now={now} date={date} time={time} />
+      <ClockCalendar now={wall} date={date} time={time} server={{ id: session.id, name: session.label }} clock={clock} onChanged={loadClock} />
 
       <div className="tb-right" data-tauri-drag-region>
         <button className="stats" onClick={openMonitor} title="Open System Monitor">

@@ -11,6 +11,8 @@ EdgePane now keeps itself up to date.
 - Updates install when you quit, or when you choose Restart now
 - Settings → Updates shows your version and lets you check by hand
 - EdgePane always opens maximized; use the window button to restore it
+- The top-bar clock shows the connected server's time; click it to change the server's time zone, switch automatic sync, or set the clock (each change asks first)
+- System Monitor shows every CPU core, with a percentage on the active ones
 
 This is the first version that can update itself. If you installed 0.1.0, install this one by hand once.
 
