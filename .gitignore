@@ -10,3 +10,6 @@ src-tauri/target-scratch/
 # updater signing keys must never be committed
 *.key
 .tauri/
+
+# Local planning notes
+idea/
