@@ -4,6 +4,8 @@ mod admin;
 mod certs;
 mod agent;
 mod connectors;
+mod backups;
+mod fleet;
 mod commands;
 mod db;
 mod dbqueries;
@@ -143,6 +145,18 @@ fn main() {
             importers::import_discover,
             importers::import_scan,
             importers::import_commit,
+            fleet::fleet_tags_get,
+            fleet::fleet_tags_set,
+            fleet::fleet_apply,
+            backups::backup_jobs,
+            backups::backup_discover,
+            backups::backup_save,
+            backups::backup_delete,
+            backups::backup_run,
+            backups::backup_list,
+            backups::backup_remove,
+            backups::backup_restore,
+            backups::backup_download,
             sshconfig::ssh_config_scan,
             sshconfig::ssh_config_import,
             tunnels::tunnels_list,

@@ -1316,16 +1316,13 @@ pub async fn db_import_csv(state: State<'_, AppState>, id: String, engine: Strin
 
 // ------------------------------------------------------- backup & restore
 
-/// Back up one database (or all of them) to a local `.sql` file. Runs on the server as root, through the local socket.
-#[tauri::command]
-pub async fn db_backup(state: State<'_, AppState>, id: String, engine: String, db: String, path: String) -> Res<()> {
-    let e = Engine::parse(&engine)?;
-    let c = conn(&state, &id)?;
-    let target = if db.is_empty() { "all databases".to_string() } else { db.clone() };
-    let script = match e {
+/// The script that writes a dump of one database (or all, when `db` is empty) to its standard output. It ends in
+/// `exec`, so run it on its own or inside a subshell. Used by the backup app too.
+pub(crate) fn dump_script(e: Engine, db: &str) -> String {
+    match e {
         Engine::My => my_script(&format!(
             "D=$(command -v mariadb-dump || command -v mysqldump) || {{ echo 'mysqldump is not installed on this server' >&2; exit 20; }}\nexec $D $ARGS --single-transaction --routines --triggers --events {}\n",
-            if db.is_empty() { "--all-databases".to_string() } else { format!("--databases {}", sq(&db)) }
+            if db.is_empty() { "--all-databases".to_string() } else { format!("--databases {}", sq(db)) }
         )),
         Engine::Pg => format!(
             "{PG_PRELUDE}D=$(command -v {}) || {{ echo '{} is not installed on this server' >&2; exit 20; }}
@@ -1334,9 +1331,27 @@ exec runuser -u postgres -- \"$D\" {}
 ",
             if db.is_empty() { "pg_dumpall" } else { "pg_dump" },
             if db.is_empty() { "pg_dumpall" } else { "pg_dump" },
-            if db.is_empty() { String::new() } else { sq(&db) },
+            if db.is_empty() { String::new() } else { sq(db) },
         ),
-    };
+    }
+}
+
+/// The script that feeds standard input (a dump, gunzipped first when `gz`) into a database.
+pub(crate) fn restore_script(e: Engine, db: &str, gz: bool) -> String {
+    let feed = if gz { "gunzip -c | " } else { "" };
+    match e {
+        Engine::My => my_script(&format!("{feed}$A {}\n", if db.is_empty() { String::new() } else { sq(db) })),
+        Engine::Pg => format!("{PG_PRELUDE}{feed}pg -d {}\n", if db.is_empty() { "postgres".to_string() } else { sq(db) }),
+    }
+}
+
+/// Back up one database (or all of them) to a local `.sql` file. Runs on the server as root, through the local socket.
+#[tauri::command]
+pub async fn db_backup(state: State<'_, AppState>, id: String, engine: String, db: String, path: String) -> Res<()> {
+    let e = Engine::parse(&engine)?;
+    let c = conn(&state, &id)?;
+    let target = if db.is_empty() { "all databases".to_string() } else { db.clone() };
+    let script = dump_script(e, &db);
     let r = c.pipe_out(&script, &path, true).await.map_err(|x| if x.is_empty() { "The backup failed".to_string() } else { x });
     audit(&state, &id, "Backed up a database", &target, r.is_ok(), &path.rsplit(['\\', '/']).next().unwrap_or("").to_string());
     r
@@ -1347,15 +1362,7 @@ exec runuser -u postgres -- \"$D\" {}
 pub async fn db_restore(state: State<'_, AppState>, id: String, engine: String, db: String, path: String) -> Res<()> {
     let e = Engine::parse(&engine)?;
     let c = conn(&state, &id)?;
-    let gz = path.to_lowercase().ends_with(".gz");
-    let feed = if gz { "gunzip -c | " } else { "" };
-    let script = match e {
-        Engine::My => my_script(&format!("{feed}$A {}\n", if db.is_empty() { String::new() } else { sq(&db) })),
-        Engine::Pg => format!(
-            "{PG_PRELUDE}{feed}pg -d {}\n",
-            if db.is_empty() { "postgres".to_string() } else { sq(&db) }
-        ),
-    };
+    let script = restore_script(e, &db, path.to_lowercase().ends_with(".gz"));
     let r = c.pipe_in(&path, &script, true).await.map_err(|x| if x.is_empty() { "The restore failed".to_string() } else { x });
     audit(&state, &id, "Restored a database", &if db.is_empty() { "from the file".to_string() } else { db }, r.is_ok(), &path.rsplit(['\\', '/']).next().unwrap_or("").to_string());
     r

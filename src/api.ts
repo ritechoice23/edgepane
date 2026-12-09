@@ -4,6 +4,7 @@ import { AUDITED, auditEntry } from "./audit.ts";
 import { coreCommands } from "./commands/core.ts";
 import { dbCommands } from "./commands/db.ts";
 import { manageCommands } from "./commands/manage.ts";
+import { opsCommands } from "./commands/ops.ts";
 import { securityCommands } from "./commands/security.ts";
 import type { Session } from "./types/core.ts";
 
@@ -15,6 +16,7 @@ const { auditAppend: auditAppendRaw, ...raw } = {
   ...manageCommands,
   ...securityCommands,
   ...dbCommands,
+  ...opsCommands,
 };
 
 type Raw = typeof raw;

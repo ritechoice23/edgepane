@@ -98,7 +98,7 @@ pub(crate) fn conn(state: &AppState, id: &str) -> Res<Arc<Conn>> {
 }
 
 /// Reject empty/root-ish paths for destructive operations.
-fn guard_path(path: &str) -> Res<()> {
+pub(crate) fn guard_path(path: &str) -> Res<()> {
     let parts = path.split('/').filter(|p| !p.is_empty() && *p != ".").count();
     if !path.starts_with('/') || parts < 2 || path.split('/').any(|p| p == "..") {
         return Err(format!(

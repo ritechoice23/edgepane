@@ -487,6 +487,7 @@ pub fn start(app: &AppHandle, id: &str) {
 async fn run(app: AppHandle, id: String) {
     let mut prev: Option<Prev> = None;
     let (mut fails, mut last_fp, mut last_cert, mut last_logins, mut last_prune) = (0u32, 0i64, 0i64, 0i64, 0i64);
+    let mut last_backup = 0i64;
     tokio::time::sleep(Duration::from_secs(2)).await;
     loop {
         let st = app.state::<AppState>();
@@ -533,6 +534,25 @@ async fn run(app: AppHandle, id: String) {
                         let (fire, hold) = login_want(n, p.fail_logins);
                         set_alert(&app, &st, &id, &store::meta(&st, &id), &Want::new("logins", fire, hold));
                     }
+                }
+            }
+            // Backups: alert when the last run of a job failed, or a scheduled one has stopped running.
+            if t - last_backup > 600 {
+                last_backup = t;
+                let jobs = crate::backups::jobs_of(&st.store, &key);
+                let meta = store::meta(&st, &id);
+                let statuses = crate::backups::read_statuses(&c, &jobs).await;
+                for j in &jobs {
+                    let status = statuses.as_ref().and_then(|m| m.get(&j.id)).and_then(|x| x.0.as_ref());
+                    if statuses.is_some() {
+                        let (fire, hold) = crate::backups::want_for(j, status, t);
+                        set_alert(&app, &st, &id, &meta, &Want::new(&format!("backup:{}", j.id), fire, hold));
+                    }
+                }
+                // a deleted job stops alerting
+                let stale: Vec<String> = alert_map().lock().unwrap().values().filter(|a| a.conn == id && a.kind.starts_with("backup:") && !jobs.iter().any(|j| a.kind == format!("backup:{}", j.id))).map(|a| a.kind.clone()).collect();
+                for kind in stale {
+                    set_alert(&app, &st, &id, &meta, &Want::new(&kind, None, false));
                 }
             }
             // Old history and activity files are trimmed in the background, not just at start-up.

@@ -10,7 +10,7 @@ use crate::ssh::{sq, Conn};
 
 const PM_SCRIPT: &str = "for p in apt-get dnf yum pacman apk zypper; do command -v $p >/dev/null 2>&1 && { echo $p; break; }; done";
 
-async fn detect_pm(c: &Conn) -> Res<String> {
+pub(crate) async fn detect_pm(c: &Conn) -> Res<String> {
     let pm = c.run_ok(PM_SCRIPT, false).await?.trim().to_string();
     if pm.is_empty() {
         Err("No supported package manager found (apt, dnf, yum, pacman, apk, zypper)".into())
@@ -264,8 +264,8 @@ pub struct Upgradable {
 #[serde(rename_all = "camelCase")]
 pub struct UpdateInfo {
     pm: String,
-    upgradable: Vec<Upgradable>,
-    reboot_required: bool,
+    pub(crate) upgradable: Vec<Upgradable>,
+    pub(crate) reboot_required: bool,
     checked_at: Option<u64>,
 }
 
@@ -329,7 +329,12 @@ fn parse_apk(out: &str) -> Vec<Upgradable> {
 #[tauri::command]
 pub async fn updates_check(state: State<'_, AppState>, id: String) -> Res<UpdateInfo> {
     let c = conn(&state, &id)?;
-    let pm = detect_pm(&c).await?;
+    check_updates(&c).await
+}
+
+/// Which packages can be upgraded on this server (the fleet view and the Package Updates app both use this).
+pub(crate) async fn check_updates(c: &Conn) -> Res<UpdateInfo> {
+    let pm = detect_pm(c).await?;
     let list_cmd = match pm.as_str() {
         "apt-get" => "apt list --upgradable 2>/dev/null",
         "dnf" | "yum" => "{pm} check-update -q 2>/dev/null",

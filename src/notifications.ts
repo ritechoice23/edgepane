@@ -118,7 +118,7 @@ const KINDS: Record<string, KindInfo> = {
 
 /** Alerts for a service the server's rules say must be running have the kind `unit:<name>`. */
 const kindInfo = (kind: string): KindInfo =>
-  KINDS[kind] || (kind.startsWith("unit:") ? { why: "A service you asked to keep an eye on is not running.", app: "services", cta: "Open Services" } : { why: "", app: "overview", cta: "Open" });
+  KINDS[kind] || (kind.startsWith("backup:") ? { why: "A scheduled backup failed or stopped running, so recent changes may not be protected.", app: "backups", cta: "Open Backups" } : kind.startsWith("unit:") ? { why: "A service you asked to keep an eye on is not running.", app: "services", cta: "Open Services" } : { why: "", app: "overview", cta: "Open" });
 
 export function describeAlert(a: Alert & { resolvedAt?: number }): AppNotification {
   const k = kindInfo(a.kind);
