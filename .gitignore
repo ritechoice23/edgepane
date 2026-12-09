@@ -6,3 +6,7 @@ src-tauri/gen/
 .DS_Store
 .claude/
 src-tauri/target-scratch/
+
+# updater signing keys must never be committed
+*.key
+.tauri/

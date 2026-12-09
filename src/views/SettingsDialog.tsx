@@ -7,6 +7,7 @@ const Agents = lazy(() => import("./Agents.tsx"));
 const Preferences = lazy(() => import("./Preferences.tsx"));
 const Shortcuts = lazy(() => import("./Shortcuts.tsx"));
 const VaultSettings = lazy(() => import("./VaultSettings.tsx"));
+const AppUpdates = lazy(() => import("./AppUpdates.tsx"));
 
 type ThemeChoice = "system" | "light" | "dark";
 
@@ -41,6 +42,7 @@ export const SECTIONS: [id: string, label: string, icon: UiIconName, help: strin
   ["vault", "Saved logins", "lock", "Passwords and SSH keys, encrypted with one master password."],
   ["monitoring", "Monitoring & alerts", "bell", "What to watch while you are connected, and when to tell you."],
   ["data", "Data & storage", "folder", "Where EdgePane keeps your activity log and file versions."],
+  ["updates", "Updates", "refresh", "Keep EdgePane up to date."],
   ["shortcuts", "Keyboard shortcuts", "keyboard", "See and change every shortcut."],
 ];
 
@@ -90,6 +92,7 @@ export default function SettingsDialog({ section, onSection, onClose }: Settings
                 {cur[0] === "vault" && <VaultSettings />}
                 {cur[0] === "monitoring" && <Preferences section="monitoring" />}
                 {cur[0] === "data" && <Preferences section="data" />}
+                {cur[0] === "updates" && <AppUpdates />}
                 {cur[0] === "shortcuts" && <Shortcuts />}
               </Suspense>
             </ErrorBoundary>

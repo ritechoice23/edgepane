@@ -1051,3 +1051,13 @@ mod catalog_tests {
         assert!(!catalog_valid(&g));
     }
 }
+
+/// The only page the app opens in the browser for itself: where releases are published.
+const RELEASES_URL: &str = "https://github.com/ritechoice23/edgepane/releases/latest";
+
+/// Open the releases page in the default browser (for installing by hand when an in-app update cannot finish).
+#[tauri::command]
+pub fn open_release_page(app: tauri::AppHandle) -> Res<()> {
+    use tauri_plugin_opener::OpenerExt;
+    app.opener().open_url(RELEASES_URL, None::<&str>).map_err(|e| e.to_string())
+}

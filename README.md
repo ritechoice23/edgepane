@@ -29,8 +29,7 @@ Apps that change the server show what will change first. Without root or a sudo 
 - **Commands** run over plain SSH exec (no SFTP). Every value placed in a remote shell command is single-quoted, passwords are sent on stdin and never on a command line, and file edits are written atomically (temporary file then move) so a dropped connection cannot leave a half-written config.
 - **Data folder** (default `%USERPROFILE%\EdgePane`, changeable in Preferences): saved servers (no secrets), the vault, host keys, an audit log of every action taken through EdgePane, previous versions of config files you edited, and metric history. Passwords are only ever written inside the vault.
 - **Agents (optional, off by default).** A local MCP endpoint on `127.0.0.1` for AI assistants. It needs a bearer token, refuses browser requests, and in the default `read` level can only inspect. Higher levels require approval in the app for changes. Every call is logged.
-- **Firewall safeguards.** Turning UFW or firewalld on, or setting incoming to deny/reject, first allows the SSH port you are connected on. Removing, editing or blocking a rule that covers your SSH port asks for confirmation, and you can still choose to proceed. Rules are cross-checked against listening ports, and UFW rules are re-verified by number before deletion so a stale list cannot remove the wrong rule.
-- **Users & Groups.** Password changes use stdin; sudoers edits are validated with `visudo`; the signed-in account cannot be disabled, deleted or stripped of admin from here.
+- **Lockout protection.** Firewall changes that could cut off your SSH port ask for confirmation first, and the signed-in account cannot be disabled, deleted or stripped of admin from Users & Groups.
 
 Report vulnerabilities privately; see [SECURITY.md](SECURITY.md).
 
@@ -45,26 +44,7 @@ npm run build      # frontend only
 npx tauri build    # installer
 ```
 
-## Test
-
-```powershell
-npm run typecheck
-npm test                   # all frontend unit tests
-cd src-tauri; cargo test   # parsers, config, firewall, users, vault, agent, SSH helpers
-```
-
-See [CONTRIBUTING.md](CONTRIBUTING.md).
-
-## Layout
-
-- `src-tauri/src/ssh.rs` SSH connection, sudo, host-key pinning, shells, streaming jobs, atomic writes
-- `src-tauri/src/commands.rs` files, services, monitor, software catalog
-- `src-tauri/src/manage.rs` websites (Nginx / Apache) and structured config editing
-- `src-tauri/src/admin.rs` power, cron, updates, repositories
-- `src-tauri/src/security.rs` firewall (UFW / firewalld, Fail2ban), users, groups, SSH keys, sign-in activity, file permissions
-- `src-tauri/src/vault.rs` encrypted credential vault; `agent.rs` local agent interface
-- `src/os/` window manager, top bar, Spotlight, Mission Control
-- `src/views/` the apps; `src/styles/tokens.css` is the dark/light design system
+Tests, code layout and contribution guidelines are in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 

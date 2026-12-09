@@ -1,6 +1,6 @@
 [package]
 name = "edgepane"
-version = "0.1.0"
+version = "0.1.1"
 license = "MIT"
 authors = ["RTI Ritechoice Technology and Innovation <daramolatunde23@gmail.com>"]
 edition = "2024"
@@ -13,6 +13,8 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["preserve_order"] }
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2.9.0"
+tauri-plugin-opener = "2"
+tauri-plugin-updater = "2"
 getrandom = "0.3"
 tokio = { version = "1.54.1", features = ["full"] }
 argon2 = "0.6.0"

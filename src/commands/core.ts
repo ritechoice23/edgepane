@@ -68,6 +68,7 @@ export const coreCommands = {
   vaultRecover: (recoveryKey: string, newPassword: string) => invoke<void>("vault_recover", { recoveryKey, newPassword }),
   vaultLock: () => invoke<void>("vault_lock"),
   vaultChangePassword: (old: string, next: string) => invoke<void>("vault_change_password", { old, new: next }),
+  openReleasePage: () => invoke<void>("open_release_page"),
   vaultForgetDevice: () => invoke<void>("vault_forget_device"),
   vaultPut: (id: string, secret: SecretIn) => invoke<void>("vault_put", { id, secret }),
   vaultDelete: (id: string) => invoke<void>("vault_delete", { id }),

@@ -1,0 +1,23 @@
+# Changelog
+
+The text under each version heading is what the in-app update card shows (up to eight lines), so keep the first lines short and plain.
+
+## 0.1.1
+
+EdgePane now keeps itself up to date.
+
+- New versions are found automatically and download in the background
+- Every update is signed and verified before it installs
+- Updates install when you quit, or when you choose Restart now
+- Settings → Updates shows your version and lets you check by hand
+
+This is the first version that can update itself. If you installed 0.1.0, install this one by hand once.
+
+## 0.1.0
+
+First public preview for Windows.
+
+- Manage Linux servers over SSH: Files, Terminal, Services, Websites, Firewall, Users, Certificates and Database apps
+- Host keys are verified and pinned; saved logins are opt-in and stored in an encrypted vault
+- Config and file edits are written atomically so a dropped connection cannot corrupt them
+- EdgePane now updates itself: new releases download in the background and install when you quit

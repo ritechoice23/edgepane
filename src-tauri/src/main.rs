@@ -21,6 +21,8 @@ use tauri::Manager;
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             let home = app.path().home_dir().unwrap_or_else(|_| dir.clone());
@@ -54,6 +56,7 @@ fn main() {
             vault::vault_saved,
             vault::vault_reveal,
             commands::disconnect,
+            commands::open_release_page,
             commands::system_info,
             commands::monitor_snapshot,
             commands::kill_process,

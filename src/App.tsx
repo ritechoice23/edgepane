@@ -7,6 +7,8 @@ import type { NotificationAction } from "./components/Notifications.tsx";
 import { ToastProvider, useToast } from "./components/Toast.tsx";
 import { useVault, VaultProvider } from "./components/Vault.tsx";
 import Home from "./views/Home.tsx";
+import { AppUpdateProvider } from "./appUpdate.tsx";
+import UpdatePrompt from "./components/UpdatePrompt.tsx";
 import SettingsDialog from "./views/SettingsDialog.tsx";
 import Desktop from "./os/Desktop.tsx";
 import { actionForEvent, recorder } from "./shortcuts.ts";
@@ -221,7 +223,10 @@ export default function App() {
   return (
     <ToastProvider>
       <VaultProvider>
-        <Shell />
+        <AppUpdateProvider>
+          <Shell />
+          <UpdatePrompt />
+        </AppUpdateProvider>
       </VaultProvider>
     </ToastProvider>
   );

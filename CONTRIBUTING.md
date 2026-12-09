@@ -21,6 +21,17 @@ cd src-tauri; cargo test
 
 CI runs the same commands.
 
+## Layout
+
+- `src-tauri/src/ssh.rs` SSH connection, sudo, host-key pinning, shells, streaming jobs, atomic writes
+- `src-tauri/src/commands.rs` files, services, monitor, software catalog
+- `src-tauri/src/manage.rs` websites (Nginx / Apache) and structured config editing
+- `src-tauri/src/admin.rs` power, cron, updates, repositories
+- `src-tauri/src/security.rs` firewall (UFW / firewalld, Fail2ban), users, groups, SSH keys, sign-in activity, file permissions
+- `src-tauri/src/vault.rs` encrypted credential vault; `agent.rs` local agent interface
+- `src/os/` window manager, top bar, Spotlight, Mission Control
+- `src/views/` the apps; `src/styles/tokens.css` is the dark/light design system
+
 ## Guidelines
 
 - Keep a change focused; do not mix refactors with behaviour changes.
