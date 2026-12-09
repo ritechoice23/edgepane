@@ -21,7 +21,7 @@ const MoonIcon = () => (
   </svg>
 );
 const PowerIcon = () => (
-  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round">
+  <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round">
     <path d="M8 1.8v6M4.6 4a5.2 5.2 0 1 0 6.8 0" />
   </svg>
 );
@@ -106,7 +106,7 @@ function ServerSwitcher({ session, servers, activeId, active, onSwitch, onAdd, o
                 {i < 9 && <kbd>{formatCombo(keys[`server:${i + 1}`])}</kbd>}
               </button>
               <button className="srv-x" title="Disconnect this server" onClick={() => (setOpen(false), onClose(x.id))}>
-                ✕
+                <UiIcon name="close" size={11} />
               </button>
             </div>
           ))}
@@ -209,7 +209,8 @@ function Menu({ label, items, className = "", title }) {
                   m.run?.();
                 }}
               >
-                {m.label}
+                {"checked" in m && <span className="menu-chk">{m.checked && <UiIcon name="check" size={12} stroke={2.2} />}</span>}
+                <span className="menu-lbl">{m.label}</span>
                 {m.hint && <span className="hint">{m.hint}</span>}
               </button>
             )
@@ -269,12 +270,14 @@ export default function TopBar({ session, wins, focusId, elevated, setElevated, 
   };
 
   const themeMenu = [["system", "Auto (match system)"], ["light", "Light"], ["dark", "Dark"]].map(([v, label]) => ({
-    label: `${pref === v ? "✓ " : " "}${label}`,
+    label,
+    checked: pref === v,
     run: () => setPref(v),
   }));
 
   const powerMenu = [
     { label: `Signed in as ${session.user}`, disabled: true },
+    ...(session.isRoot ? [] : [{ label: "Run Files and Editor with sudo", checked: elevated, hint: formatCombo(keys.toggleSudo), run: () => setElevated(!elevated) }]),
     { sep: true },
     { label: "Reboot…", run: () => (setBusy(false), setPower("reboot")) },
     { label: "Shut Down…", run: () => (setBusy(false), setPower("poweroff")) },
@@ -293,32 +296,26 @@ export default function TopBar({ session, wins, focusId, elevated, setElevated, 
           <UiIcon name="home" size={15} />
         </button>
       <ServerSwitcher session={session} servers={servers} activeId={activeId} active={active} onSwitch={onSwitch} onAdd={onAddServer} onClose={onCloseServer} />
-        <button className="menu-btn desk-btn" onClick={showDesktop} title={`Show Desktop (${formatCombo(keys.showDesktop)})`}>
-          <svg width="16" height="14" viewBox="0 0 15 13" fill="none">
-            <rect x="1" y="1" width="13" height="8" rx="1.5" stroke="currentColor" strokeWidth="1.3" />
-            <path d="M5 12h5M7.5 9v3" stroke="currentColor" strokeWidth="1.3" />
-          </svg>
-        </button>
         <button className="menu-btn desk-btn" onClick={toggleMc} title={`All Windows (${formatCombo(keys.missionControl)})`}>
-          <svg width="16" height="14" viewBox="0 0 15 13" fill="none">
+          <svg width="15" height="15" viewBox="0 0 15 13" fill="none">
             <rect x="1" y="1" width="5.5" height="4.5" rx="1" stroke="currentColor" strokeWidth="1.2" />
             <rect x="8.5" y="1" width="5.5" height="4.5" rx="1" stroke="currentColor" strokeWidth="1.2" />
             <rect x="1" y="7.5" width="13" height="4.5" rx="1" stroke="currentColor" strokeWidth="1.2" />
           </svg>
         </button>
-        <span className="tb-title" data-tauri-drag-region>{cur ? cur.title : "Desktop"}</span>
+        
       </div>
 
 
       <div className="tb-right" data-tauri-drag-region>
         <span className="stat" title="Memory used">
-          MEM <b className={mem > 85 ? "hot" : ""}>{info ? `${info.memPct}%` : "–"}</b>
+          Memory <b className={mem > 85 ? "hot" : ""}>{info ? `${info.memPct}%` : "–"}</b>
         </span>
         <span className="stat" title="Load average (1, 5, 15 min)">
-          LOAD <b>{info?.load?.split(" ")[0] || "–"}</b>
+          Load <b>{info?.load?.split(" ")[0] || "–"}</b>
         </span>
         <span className="stat" title={info?.since ? `Up since ${info.since}` : "Time since the server last booted"}>
-          UP <b>{info ? fmtUptime(info.upsecs) : "–"}</b>
+          Uptime <b>{info ? fmtUptime(info.upsecs) : "–"}</b>
         </span>
         <span className="stat" title="Server address">
           {info?.ip || session.host}
@@ -327,14 +324,14 @@ export default function TopBar({ session, wins, focusId, elevated, setElevated, 
           <UiIcon name="search" size={15} />
         </button>
         <Bell onAction={onAction} />
-        {!session.isRoot && (
+        {!session.isRoot && elevated && (
           <button className={`sudo ${elevated ? "on" : ""}`} onClick={() => setElevated(!elevated)} title={`When on, Files and the Editor run with sudo (${formatCombo(keys.toggleSudo)})`}>
             <LockIcon open={elevated} />
-            {elevated ? "Sudo on" : "Sudo off"}
+            Sudo
           </button>
         )}
         <span className="clock">
-          {date} &nbsp; {time}
+          {date} {time}
         </span>
         <button className="menu-btn" onClick={() => onSettings()} title={`Settings (${formatCombo(keys.settings)})`} aria-label="Settings">
           <UiIcon name="config" size={15} />

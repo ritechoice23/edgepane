@@ -223,13 +223,6 @@ export default function Desktop({ session, onDisconnect, active = true, servers 
         }}
         onContextMenu={ctx}
       >
-        <div className="watermark">
-          <div className="wm-name">{session.label}</div>
-          <div className="wm-sub">
-            {session.user}@{session.host}
-          </div>
-        </div>
-
         <div className="icons">
           {desktopIcons.map((i) => (
             <div
@@ -276,6 +269,21 @@ export default function Desktop({ session, onDisconnect, active = true, servers 
             </Window>
           );
         })}
+
+        {wins.length > 0 && (
+          <div className={`dock ${wins.some((w) => w.max && !w.min) ? "auto" : ""}`} onContextMenu={(e) => e.stopPropagation()}>
+            {wins.filter((w) => !w.closing).map((w) => (
+              <button
+                key={w.id}
+                className={`dock-item ${w.min ? "min" : ""} ${focusId === w.id && !w.min ? "on" : ""}`}
+                title={`${w.title}${w.min ? " (minimized)" : ""}`}
+                onClick={() => (w.min || focusId !== w.id ? focus(w.id) : minimize(w.id))}
+              >
+                <AppIcon app={w.app} size={34} />
+              </button>
+            ))}
+          </div>
+        )}
 
         {mc && <MissionControl wins={wins} focusId={focusId} focus={focus} close={close} openApp={openApp} onClose={() => setMc(false)} />}
         {spot && <Spotlight session={session} elevated={elevated || session.isRoot} openApp={openApp} onHome={onHome} onSettings={onSettings} onDisconnect={onDisconnect} onClose={() => setSpot(false)} />}

@@ -57,11 +57,13 @@ export default function Window({ win, focused, onFocus, onChange, onClose, onMin
   return (
     <div
       ref={ref}
+      data-winid={win.id}
       className={`win ${focused ? "focused" : ""} ${win.max ? "max" : ""} ${win.closing ? "closing" : ""} ${win.minimizing ? "minimizing" : ""}`}
       style={{ ...style, display: win.min ? "none" : "flex" }}
       onPointerDown={onFocus}
     >
       <div className="win-title" onPointerDown={startDrag} onDoubleClick={onMaximize}>
+        <span className="win-name">{win.title}</span>
         <div className="win-btns">
           <button className="wc min" onClick={onMinimize} title="Minimize" aria-label="Minimize">
             <svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M2.5 6h7" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" /></svg>
@@ -75,7 +77,6 @@ export default function Window({ win, focused, onFocus, onChange, onClose, onMin
             <svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M3 3l6 6M9 3L3 9" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" /></svg>
           </button>
         </div>
-        <span className="win-name">{win.title}</span>
       </div>
       <div className="win-body">{children}</div>
       {!win.max && DIRS.map((d) => <div key={d} className={`rz rz-${d}`} onPointerDown={startResize(d)} />)}

@@ -24,7 +24,7 @@
 .stat-row b { font-size: var(--fs-lg); }
 .list-tight { margin: 0; padding: 0; list-style: none; font-size: var(--fs-sm); display: flex; flex-direction: column; gap: 4px; }
 .list-tight li { display: flex; gap: 8px; align-items: baseline; min-width: 0; }
-.list-tight .t { color: var(--text-3); font: 11.5px var(--font-mono); flex: none; }
+.list-tight .t { color: var(--text-3); font: 11px var(--font-mono); flex: none; }
 .list-tight .x { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .empty-note { color: var(--text-3); font-size: var(--fs-sm); padding: 6px 0; }
 
@@ -51,7 +51,7 @@
 .tl-day { position: sticky; top: 0; z-index: 2; background: var(--surface); padding: 12px 0 6px; font-size: var(--fs-xs); font-weight: 600; color: var(--text-2); text-transform: uppercase; letter-spacing: 0.06em; }
 .tl-row { display: grid; grid-template-columns: 74px 10px 1fr auto; gap: 10px; align-items: baseline; padding: 6px 4px; border-radius: var(--r-sm); }
 .tl-row:hover { background: var(--fill); }
-.tl-time { color: var(--text-3); font: 11.5px var(--font-mono); }
+.tl-time { color: var(--text-3); font: 11px var(--font-mono); }
 .tl-dot { width: 8px; height: 8px; border-radius: 50%; align-self: center; }
 .tl-main { min-width: 0; }
 .tl-main b { font-weight: 550; }
@@ -72,7 +72,7 @@
 .panel { background: var(--surface-2); border: 1px solid var(--hair); border-radius: var(--r-md); overflow: hidden; }
 
 /* ---- diff ---- */
-.diff { font: 12.5px/1.5 var(--font-mono); background: var(--input-bg); border: 1px solid var(--hair); border-radius: var(--r-md); overflow: auto; flex: 1; min-height: 120px; }
+.diff { font: 12px/1.5 var(--font-mono); background: var(--input-bg); border: 1px solid var(--hair); border-radius: var(--r-md); overflow: auto; flex: 1; min-height: 120px; }
 .diff div { padding: 0 10px; white-space: pre-wrap; word-break: break-all; display: grid; grid-template-columns: 16px 1fr; }
 .diff .add { background: color-mix(in srgb, var(--ok) 16%, transparent); }
 .diff .del { background: color-mix(in srgb, var(--bad) 16%, transparent); }
@@ -113,7 +113,7 @@
 .pref-sec { margin-bottom: 18px; }
 .pref-sec > h3 { margin: 0 0 8px; }
 .pref-box { background: var(--surface-2); border: 1px solid var(--hair); border-radius: var(--r-md); }
-.pref-path { font: 12.5px var(--font-mono); word-break: break-all; padding: 10px 14px; border-bottom: 1px solid var(--hair); }
+.pref-path { font: 12px var(--font-mono); word-break: break-all; padding: 10px 14px; border-bottom: 1px solid var(--hair); }
 .pref-path small { display: block; color: var(--text-2); font: var(--fs-xs) var(--font); margin-top: 3px; }
 .pref-actions { display: flex; gap: 8px; padding: 10px 14px; flex-wrap: wrap; }
 .num-in { width: 76px; text-align: right; }

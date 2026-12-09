@@ -16,18 +16,24 @@
   /* type */
   --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   --font-mono: "SF Mono", "Cascadia Mono", "JetBrains Mono", Consolas, ui-monospace, monospace;
-  --fs-xs: 11.5px;
-  --fs-sm: 12.5px;
-  --fs-md: 13.5px;
-  --fs-lg: 16px;
-  --fs-xl: 20px;
+  --fs-xs: 11px;
+  --fs-sm: 12px;
+  --fs-md: 13px;
+  --fs-lg: 15px;
+  --fs-xl: 18px;
 
   /* shape + motion */
   --r-sm: 6px;
-  --r-md: 9px;
-  --r-lg: 14px;
-  --r-win: 11px;
-  --ease: cubic-bezier(0.2, 0.9, 0.3, 1.1);
+  --r-md: 8px;
+  --r-lg: 12px;
+  --r-xl: 16px;
+  --r-win: 10px;
+  --ease: cubic-bezier(0.22, 0.8, 0.24, 1);
+
+  /* control + layout rhythm (4px grid) */
+  --h-ctl: 28px;
+  --h-sm: 22px;
+  --gut: 16px;
 
   --accent: #0a84ff;
   --accent-fg: #ffffff;
@@ -44,8 +50,8 @@
   --surface-3: #262c3e;
   --glass: rgba(40, 44, 66, 0.52); /* menus, sheets, spotlight */
   --glass-strong: rgba(30, 33, 48, 0.88);
-  --win-bg: rgba(22, 26, 37, 0.86);
-  --win-bar: rgba(34, 40, 58, 0.78);
+  --win-bg: #161a25;
+  --win-bar: #1d2230;
   --bar-bg: rgba(16, 18, 30, 0.55);
   --bar-fg: #eef1fa;
 
@@ -72,12 +78,12 @@
   --shadow-pop: 0 18px 50px rgba(0, 0, 0, 0.55), inset 0 1px 0 var(--edge), inset 0 0 0 1px var(--edge-soft);
 
   --desk-fg: #ffffff;
-  --desk-shadow: 0 1px 3px rgba(0, 0, 0, 0.75);
-  --w-base: #0d1022;
-  --w1: #8b3dff;
-  --w2: #2d6bff;
-  --w3: #ff7a2f;
-  --w4: #ff3d8b;
+  --desk-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --w-base: #0b0e1b;
+  --w1: #4b3590;
+  --w2: #2a4f9e;
+  --w3: #7d4f6b;
+  --w4: #2c6a86;
   --w-fade: 62%;
   --wall-veil: linear-gradient(transparent, rgba(0, 0, 0, 0.16));
   --sheen: linear-gradient(135deg, rgba(255, 255, 255, 0.13), rgba(255, 255, 255, 0.02) 42%, rgba(255, 255, 255, 0.05));
@@ -109,8 +115,8 @@
   --surface-3: #e1e5f0;
   --glass: rgba(255, 255, 255, 0.55);
   --glass-strong: rgba(255, 255, 255, 0.86);
-  --win-bg: rgba(255, 255, 255, 0.88);
-  --win-bar: rgba(244, 246, 252, 0.8);
+  --win-bg: #ffffff;
+  --win-bar: #eff1f8;
   --bar-bg: rgba(255, 255, 255, 0.5);
   --bar-fg: #1c2132;
 
@@ -139,12 +145,12 @@
   --shadow-pop: 0 16px 44px rgba(30, 40, 100, 0.3), inset 0 1px 0 var(--edge), inset 0 0 0 1px var(--edge-soft);
 
   --desk-fg: #1b2030;
-  --desk-shadow: 0 1px 2px rgba(255, 255, 255, 0.8);
-  --w-base: #c9d2f0;
-  --w1: #ff4f9f;
-  --w2: #3a80ff;
-  --w3: #ff9633;
-  --w4: #8453ff;
+  --desk-shadow: 0 1px 0 rgba(255, 255, 255, 0.5);
+  --w-base: #d5dcf0;
+  --w1: #e3b3d1;
+  --w2: #9dbdf0;
+  --w3: #f1d3b3;
+  --w4: #bfb3ec;
   --w-fade: 76%;
   --wall-veil: linear-gradient(transparent, rgba(255, 255, 255, 0.04));
   --sheen: linear-gradient(135deg, rgba(255, 255, 255, 0.7), rgba(255, 255, 255, 0.12) 45%, rgba(255, 255, 255, 0.3));

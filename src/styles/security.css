@@ -10,14 +10,14 @@
 textarea { resize: vertical; }
 
 /* ---- firewall ---- */
-.fw-defaults { display: flex; gap: 22px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; padding: 10px 14px; background: var(--surface-2); border: 1px solid var(--hair); border-radius: 12px; }
+.fw-defaults { display: flex; gap: 22px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; padding: 10px 14px; background: var(--surface-2); border: 1px solid var(--hair); border-radius: var(--r-lg); }
 .fw-defaults label { display: flex; align-items: center; gap: 8px; }
 .fw-act { flex: none; width: 74px; text-align: center; padding: 3px 0; border-radius: 99px; font-size: var(--fs-xs); font-weight: 650; background: var(--fill); color: var(--text-2); }
 .fw-act.allow { background: var(--ok-bg); color: var(--ok); }
 .fw-act.limit { background: var(--warn-bg); color: var(--warn); }
 .fw-act.deny, .fw-act.reject { background: var(--bad-bg); color: var(--bad); }
 .fw-tags { display: flex; gap: 6px; flex: none; }
-.fw-jail { padding: 12px 14px; background: var(--surface-2); border: 1px solid var(--hair); border-radius: 12px; }
+.fw-jail { padding: 12px 14px; background: var(--surface-2); border: 1px solid var(--hair); border-radius: var(--r-lg); }
 .fw-ips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .fw-ip { display: inline-flex; align-items: center; gap: 6px; padding: 2px 4px 2px 9px; background: var(--fill); border-radius: 99px; }
 .fw-ip code { font-size: 12px; }

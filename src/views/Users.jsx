@@ -874,7 +874,7 @@ export default function Users({ session, active }) {
         </span>
         <span className="grow" />
         <button className="btn" onClick={load}>
-          ⟳ Refresh
+          <UiIcon name="refresh" size={14} /> Refresh
         </button>
         {tab === "users" && (
           <button className="btn primary" disabled={info.limited} onClick={() => setCreating(true)}>

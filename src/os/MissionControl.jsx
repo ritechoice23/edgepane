@@ -1,5 +1,30 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { APPS, AppIcon } from "./registry.jsx";
+import { UiIcon } from "../components/Icons.jsx";
+
+const TW = 190;
+const TH = 120;
+
+/** A scaled, non-interactive snapshot of a window's current DOM (canvas-drawn content stays blank). */
+function Thumb({ w }) {
+  const host = useRef(null);
+  useEffect(() => {
+    const src = document.querySelector(`[data-winid="${w.id}"]`);
+    const el = host.current;
+    if (!src || !el) return;
+    const clone = src.cloneNode(true);
+    clone.querySelectorAll(".rz").forEach((n) => n.remove());
+    const W = w.max ? src.parentElement.clientWidth : w.w;
+    const H = w.max ? src.parentElement.clientHeight : w.h;
+    const k = Math.min(TW / W, TH / H);
+    Object.assign(clone.style, { display: "flex", position: "absolute", left: "0", top: "0", width: `${W}px`, height: `${H}px`, transform: `scale(${k})`, transformOrigin: "0 0", pointerEvents: "none", animation: "none", inset: "auto", borderRadius: "10px" });
+    clone.classList.remove("closing", "minimizing", "max");
+    el.style.width = `${W * k}px`;
+    el.style.height = `${H * k}px`;
+    el.replaceChildren(clone);
+  }, [w.id, w.w, w.h, w.max]);
+  return <div className="mc-thumb" ref={host} aria-hidden="true" />;
+}
 
 /** Overview of every open window (minimized ones included). */
 export default function MissionControl({ wins, focusId, focus, close, openApp, onClose }) {
@@ -18,7 +43,7 @@ export default function MissionControl({ wins, focusId, focus, close, openApp, o
         {ordered.map((w) => (
           <div
             key={w.id}
-            className={`mc-card ${focusId === w.id && !w.min ? "on" : ""}`}
+            className={`mc-card ${focusId === w.id && !w.min ? "on" : ""} ${w.min ? "min" : ""}`}
             onClick={() => (onClose(), focus(w.id))}
           >
             <button
@@ -26,10 +51,10 @@ export default function MissionControl({ wins, focusId, focus, close, openApp, o
               title="Close"
               onClick={(e) => (e.stopPropagation(), close(w.id))}
             >
-              ✕
+              <UiIcon name="close" size={11} />
             </button>
-            <AppIcon app={w.app} size={64} />
-            <div className="mc-title">{w.title}</div>
+            <Thumb w={w} />
+            <div className="mc-title"><AppIcon app={w.app} size={18} /> <span>{w.title}</span></div>
             <div className="mc-sub">
               {APPS[w.app].title}
               {w.min ? " · minimized" : ""}

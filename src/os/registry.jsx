@@ -26,7 +26,7 @@ export const APPS = {
   websites: { title: "Websites", icon: "websites", color: ["#2dd4bf", "#0e8f87"], w: 900, h: 580, Component: Sites, desktop: true, single: true },
   settings: { title: "Server Settings", icon: "settings", color: ["#94a3b8", "#4b5563"], w: 920, h: 600, Component: Settings, desktop: true, single: true },
   cron: { title: "Scheduled Tasks", icon: "clock", color: ["#fb923c", "#c2410c"], w: 860, h: 560, Component: Cron, desktop: true, single: true },
-  updates: { title: "Package Updates", icon: "update", color: ["#60a5fa", "#2563eb"], w: 860, h: 580, Component: Updates, desktop: true, single: true },
+  updates: { title: "Package Updates", icon: "update", color: ["#818cf8", "#4f46e5"], w: 860, h: 580, Component: Updates, desktop: true, single: true },
   services: { title: "Services", icon: "services", color: ["#a78bfa", "#6d4ae0"], w: 820, h: 540, Component: Services, desktop: true, single: true },
   firewall: { title: "Firewall", icon: "firewall", color: ["#fb7185", "#be123c"], w: 940, h: 620, Component: Firewall, desktop: true, single: true },
   certificates: { title: "SSL Certificates", icon: "lock", color: ["#4ade80", "#15803d"], w: 940, h: 620, Component: Certificates, desktop: true, single: true },
@@ -35,10 +35,10 @@ export const APPS = {
   monitor: { title: "System Monitor", icon: "monitor", color: ["#fbbf24", "#e07b10"], w: 1000, h: 640, Component: Monitor, desktop: true, single: true },
   overview: { title: "Overview", icon: "overview", color: ["#38bdf8", "#0369a1"], w: 1040, h: 680, Component: Overview, desktop: true, single: true },
   activity: { title: "Activity", icon: "history", color: ["#c084fc", "#7e22ce"], w: 980, h: 640, Component: Activity, desktop: true, single: true },
-  logs: { title: "Logs", icon: "logs", color: ["#f59e0b", "#b45309"], w: 960, h: 600, Component: Logs, desktop: true, single: true },
+  logs: { title: "Logs", icon: "logs", color: ["#a8a29e", "#57534e"], w: 960, h: 600, Component: Logs, desktop: true, single: true },
   security: { title: "Security", icon: "shield", color: ["#f472b6", "#be185d"], w: 900, h: 620, Component: Security, desktop: true, single: true },
-  database: { title: "Databases", icon: "db", color: ["#f59e0b", "#b45309"], w: 1120, h: 700, Component: Database, desktop: true, single: true },
-  editor: { title: "Text Editor", icon: "editor", color: ["#f472b6", "#d02f87"], w: 760, h: 520, Component: Editor },
+  database: { title: "Databases", icon: "db", color: ["#e879f9", "#a21caf"], w: 1120, h: 700, Component: Database, desktop: true, single: true },
+  editor: { title: "Text Editor", icon: "editor", color: ["#84cc16", "#4d7c0f"], w: 760, h: 520, Component: Editor },
 };
 
 export const PINNED = ["files", "terminal", "overview", "websites", "services", "firewall", "certificates", "users", "software", "database", "updates", "cron", "monitor", "activity", "logs", "security", "settings"];

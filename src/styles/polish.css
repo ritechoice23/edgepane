@@ -1,0 +1,142 @@
+/*
+ * Final polish layer (imported last). One rhythm for controls, bars, gutters,
+ * headings, badges, selection and motion across every app. Tokens only.
+ */
+
+/* ------------------------------------------------------------ type + headings */
+/* Section labels read as quiet sentence-case headers, not shouted dashboard captions. */
+.home-sec > h2, .srv-facts dt, .srv-head, .set-group h4, .cron-h, .db-struct h4, .db-users h4, .sc-group h4,
+.note-sec, .tl-day, .graph-h, .spot-group, .db-coltable-head, .legend, .store-tags .seg button, .seg button {
+  text-transform: none;
+  letter-spacing: 0;
+}
+.home-sec > h2, .srv-head, .set-group h4, .cron-h, .db-struct h4, .db-users h4, .sc-group h4, .note-sec, .tl-day, .spot-group {
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--text-3);
+}
+.home-sec > h2 { font-size: var(--fs-sm); opacity: 0.9; }
+/* one title size for in-content page headers */
+.page-head h2, .store-head h2, .set-head h3, .upd-hero h2, .db-hero h2, .app-sheet-name, .settings-head h2, .db-users-head h3 {
+  font-size: var(--fs-xl);
+  font-weight: 650;
+}
+kbd { font-family: var(--font); font-size: var(--fs-xs); background: var(--fill); border: 1px solid var(--hair); border-bottom-width: 1px; }
+
+/* ------------------------------------------------------------------ controls */
+.btn.big, .btn.full, .login-go, .srv-big footer .btn { height: auto; min-height: var(--h-ctl); }
+.btn svg, .tbtn svg, .icon-btn svg { display: block; flex: none; }
+.btn.primary { box-shadow: none; }
+.btn.primary:hover:not(:disabled) { filter: none; background: color-mix(in srgb, var(--accent) 88%, #000); }
+.tbtn { display: inline-grid; place-items: center; }
+.icon-btn { display: inline-grid; place-items: center; width: 24px; height: 24px; padding: 0; }
+.spot-input input, .cf-tags input { height: auto; }
+.login-fields input:not([type="checkbox"]) { height: 36px; padding: 0 10px; }
+.connect-form input:not([type="checkbox"]) { height: 32px; }
+.server-pill { border-color: transparent; }
+
+/* -------------------------------------------------------------------- badges */
+.pill, .tag, .sec-state, .fw-act {
+  display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 99px;
+  font-size: var(--fs-xs); font-weight: 500; line-height: 1; white-space: nowrap;
+}
+.fw-act { justify-content: center; width: 74px; padding: 0; font-weight: 600; }
+.srv-big .pill { height: 22px; padding: 0 10px; }
+
+/* ----------------------------------------------------------- bars and gutters */
+.tabs-bar, .logbar, .mon-tools, .db-bar, .f-bar, .editor-bar, .db-sub, .db-toolbar, .db-result-bar {
+  padding: 8px 12px; min-height: 44px; gap: 8px; align-items: center;
+}
+.logfoot, .f-status, .editor-status, .fkeys { min-height: 28px; padding-top: 0; padding-bottom: 0; }
+.obs-scroll, .pad, .cf-body, .db-struct, .db-pane, .db-users-main, .split-main { padding: var(--gut); }
+.set-editor { padding: var(--gut) var(--gut) 0; }
+.set-bar { margin: auto calc(var(--gut) * -1) 0; padding: 10px var(--gut); background: var(--surface); backdrop-filter: none; }
+.db-changes { background: var(--surface-2); backdrop-filter: none; }
+.settings-head { padding: var(--gut) var(--gut) 12px; }
+.f-side { width: 180px; }
+.set-side, .settings-nav, .db-users-side { width: 220px; }
+.db-tree { width: 240px; }
+
+/* ------------------------------------------------------------------- surfaces */
+.cf-card .cf-card { border-radius: var(--r-md); }
+.cf-card .cf-card .cf-card-head { border-radius: var(--r-md) var(--r-md) 0 0; }
+.cf-card-head:last-child { border-radius: var(--r-lg); }
+.store-card:hover, .site-card:hover, .mc-card:hover { transform: none; }
+.store-card:hover, .site-card:hover { box-shadow: 0 0 0 1px var(--hair-strong); }
+.mc-card:hover { box-shadow: var(--shadow-pop), 0 0 0 1px var(--hair-strong); }
+.mc-card { transition: box-shadow 0.12s; }
+.srv-saved:hover { transform: none; }
+.app-icon { box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28), inset 0 0 0 0.5px rgba(255, 255, 255, 0.22); }
+.app-icon svg, .brand-tile svg { filter: none; }
+.brand-tile { box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25), inset 0 0 0 0.5px rgba(255, 255, 255, 0.2); }
+.meter-seg { background-image: none; }
+.meter-track { box-shadow: none; height: 10px; }
+.card, .panel, .set-card, .cert-card, .site-card, .store-card, .app-card, .cf-card { box-shadow: none; }
+
+/* modals as sheets: no divider chrome */
+.modal-head { border-bottom: 0; padding: 16px 16px 0; }
+.modal-head h3 { font-size: var(--fs-lg); }
+.modal-foot { border-top: 0; padding: 12px 16px 16px; }
+
+/* ----------------------------------------------------------------- selection */
+/* Sidebar selection is a tint of the accent and goes neutral when the window is inactive. */
+.f-place.on, .set-item.on, .home-nav-item.on, .tr-row.on {
+  background: color-mix(in srgb, var(--accent) 20%, transparent); color: var(--text);
+}
+.set-item.on small, .tr-row.on em { color: var(--text-2); opacity: 1; }
+.win:not(.focused) .f-place.on, .win:not(.focused) .set-item.on, .win:not(.focused) .tr-row.on { background: var(--fill-active); }
+.win:not(.focused) .files-table tbody tr.selected, .win:not(.focused) .ptable tbody tr.sel { background: var(--fill-active) !important; }
+.win:not(.focused) .files-table tbody tr.selected td, .win:not(.focused) .ptable tbody tr.sel { color: var(--text); }
+.bell-pop .note:hover { background: var(--fill-hover); color: var(--text); }
+.bell-pop .note:hover .note-body, .bell-pop .note:hover .note-meta { color: var(--text-2); opacity: 1; }
+
+/* System Monitor: neutral header like Activity Monitor */
+.ptable th { background: var(--surface-2); color: var(--text-2); border-bottom: 1px solid var(--hair); }
+.ptable th:hover { filter: none; color: var(--text); }
+.ptable th.sorted { background: var(--surface-3); color: var(--text); }
+
+/* ----------------------------------------------------------- menus + top bar */
+.menu-pop button, .ctx button { align-items: center; }
+.menu-lbl { flex: 1; text-align: left; }
+.menu-chk { flex: none; width: 14px; display: inline-grid; place-items: center; margin-right: -8px; }
+.menu-btn svg { display: block; }
+.sudo { height: 20px; padding: 0 10px; }
+
+/* ---------------------------------------------------------------------- dock */
+.dock {
+  position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); z-index: 800000;
+  display: flex; gap: 8px; padding: 6px 10px; max-width: 92%; overflow-x: auto;
+  background: var(--glass); background-image: var(--sheen); backdrop-filter: blur(28px) saturate(1.7);
+  border: 1px solid var(--hair); border-radius: var(--r-xl); box-shadow: var(--shadow-pop);
+  transition: transform 0.18s var(--ease);
+}
+.dock.auto { transform: translate(-50%, calc(100% - 5px)); }
+.dock.auto:hover { transform: translate(-50%, 0); }
+.dock.auto::before { content: ""; position: absolute; left: 0; right: 0; top: -14px; height: 14px; }
+.dock-item { position: relative; background: none; border: 0; padding: 0 0 6px; border-radius: var(--r-md); cursor: pointer; flex: none; }
+.dock-item:hover .app-icon { transform: translateY(-2px); }
+.app-icon { transition: transform 0.12s; }
+.dock-item.min .app-icon { opacity: 0.55; }
+.dock-item::after { content: ""; position: absolute; left: 50%; bottom: 0; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: var(--text-3); }
+.dock-item.on::after { background: var(--accent); }
+
+/* -------------------------------------------------------------------- motion */
+.mc-x:hover { color: #fff; }
+
+/* ---------------------------------------------------------- keyboard + scroll */
+button:focus-visible, a:focus-visible, summary:focus-visible, [role="button"]:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 2px;
+}
+.switch:focus-visible, .seg button:focus-visible, .tr-row:focus-visible { outline-offset: -2px; }
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-thumb { background: transparent; background-clip: content-box; }
+:hover::-webkit-scrollbar-thumb { background: var(--fill-active); background-clip: content-box; }
+::-webkit-scrollbar-thumb:hover { background: var(--text-3); background-clip: content-box; }
+
+/* Mission Control: window snapshots */
+.mc-card { width: 226px; padding: 16px 14px 12px; }
+.mc-thumb { position: relative; flex: none; overflow: hidden; border-radius: var(--r-md); box-shadow: 0 0 0 1px var(--hair-strong); margin-bottom: 4px; }
+.mc-title { display: flex; align-items: center; justify-content: center; gap: 6px; }
+.mc-title .app-icon { flex: none; border-radius: 22%; }
+.mc-title span { overflow: hidden; text-overflow: ellipsis; }
+.mc-card.min .mc-thumb { opacity: 0.6; }

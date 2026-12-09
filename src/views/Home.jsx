@@ -208,7 +208,7 @@ export default function Home({ sessions, connecting, onEnter, onCloseServer, onC
             <UiIcon name="config" size={15} />
           </button>
           <button className="menu-btn" title="Switch light / dark" aria-label="Switch light or dark" onClick={() => setPref(resolved === "dark" ? "light" : "dark")}>
-            {resolved === "dark" ? "☀" : "☾"}
+            <UiIcon name={resolved === "dark" ? "sun" : "moon"} size={15} />
           </button>
           <SysButtons />
         </div>

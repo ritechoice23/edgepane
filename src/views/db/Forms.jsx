@@ -4,6 +4,7 @@ import { api, open } from "../../api.js";
 import { TYPES } from "../../lib/dbutil.js";
 import { SqlPreview, errMsg } from "./ui.jsx";
 import { useToast } from "../../components/Toast.jsx";
+import { UiIcon } from "../../components/Icons.jsx";
 
 export const blankColumn = (engine) => ({ name: "", type: engine === "postgres" ? "text" : "varchar(255)", nullable: true, auto: false, pk: false, comment: "", default: { kind: "none", value: "" } });
 
@@ -181,7 +182,7 @@ export function CreateTable({ ctx, db, schema, onClose, onDone }) {
             <input type="checkbox" checked={c.pk} onChange={(e) => set(i, { ...c, pk: e.target.checked, nullable: e.target.checked ? false : c.nullable })} />
             <DefaultField value={c.default} onChange={(v) => set(i, { ...c, default: v })} />
             <button className="tbtn danger" title="Remove" onClick={() => setCols((l) => l.filter((_, k) => k !== i))}>
-              ✕
+              <UiIcon name="close" size={11} />
             </button>
           </div>
         ))}

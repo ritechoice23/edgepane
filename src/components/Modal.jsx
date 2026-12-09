@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { UiIcon } from "./Icons.jsx";
 
 export default function Modal({ title, onClose, children, footer, wide, form }) {
   useEffect(() => {
@@ -13,7 +14,7 @@ export default function Modal({ title, onClose, children, footer, wide, form }) 
         <div className="modal-head">
           <h3>{title}</h3>
           <button className="icon-btn" onClick={onClose} aria-label="Close">
-            ✕
+            <UiIcon name="close" size={14} />
           </button>
         </div>
         <div className="modal-body">{children}</div>

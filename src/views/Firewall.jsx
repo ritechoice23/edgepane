@@ -305,7 +305,7 @@ export default function Firewall({ session, active }) {
             <div className="head-actions">
               {tab !== "banned" && <input className="search" placeholder="Filter…" value={q} onChange={(e) => setQ(e.target.value)} />}
               <button className="btn" onClick={load} disabled={busy}>
-                ⟳
+                <UiIcon name="refresh" size={14} />
               </button>
               {tab === "rules" && (
                 <button className="btn primary" onClick={() => setAdding({})}>
@@ -456,7 +456,7 @@ export default function Firewall({ session, active }) {
                       <span key={ip} className="fw-ip">
                         <code>{ip}</code>
                         <button title="Unban" disabled={busy} onClick={() => act(() => api.fail2banUnban(id, j.name, ip), `Unbanned ${ip}`)}>
-                          ✕
+                          <UiIcon name="close" size={10} />
                         </button>
                       </span>
                     ))}

@@ -23,7 +23,7 @@
 .btn.big { padding: 9px 20px; font-size: var(--fs-lg); border-radius: var(--r-md); text-shadow: none; }
 
 .srv-big-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(440px, 1fr)); gap: 16px; }
-.srv-big { background: var(--glass); backdrop-filter: blur(40px) saturate(1.8); border: 1px solid var(--hair); border-radius: 18px; padding: 20px; display: flex; flex-direction: column; gap: 18px; box-shadow: var(--shadow-pop); color: var(--text); text-shadow: none; }
+.srv-big { background: var(--glass); backdrop-filter: blur(40px) saturate(1.8); border: 1px solid var(--hair); border-radius: var(--r-xl); padding: 20px; display: flex; flex-direction: column; gap: 18px; box-shadow: var(--shadow-pop); color: var(--text); text-shadow: none; }
 .srv-big.bad { border-color: color-mix(in srgb, var(--bad) 55%, var(--hair)); }
 .srv-big.warn { border-color: color-mix(in srgb, var(--warn) 50%, var(--hair)); }
 .srv-big header { display: flex; align-items: center; gap: 14px; }
@@ -51,7 +51,7 @@
 .srv-big footer .btn.primary { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 8px 14px; font-weight: 600; }
 
 .srv-saved-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); gap: 12px; }
-.srv-saved { display: flex; align-items: center; gap: 14px; padding: 14px 16px; border-radius: 16px; background: var(--glass); backdrop-filter: blur(40px) saturate(1.8); border: 1px solid var(--hair); color: var(--text); text-shadow: none; transition: transform 0.12s, background 0.12s; }
+.srv-saved { display: flex; align-items: center; gap: 14px; padding: 14px 16px; border-radius: var(--r-xl); background: var(--glass); backdrop-filter: blur(40px) saturate(1.8); border: 1px solid var(--hair); color: var(--text); text-shadow: none; transition: transform 0.12s, background 0.12s; }
 .srv-saved:hover { background: var(--glass-strong); transform: translateY(-1px); }
 .srv-saved-id { flex: 1; min-width: 0; }
 .srv-saved-id h3 { margin: 0; font-size: var(--fs-lg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -66,11 +66,11 @@
 .login { flex: 1; min-height: 0; overflow: auto; display: grid; place-items: start center; padding: 6vh 20px 40px; position: relative; }
 .login-back { position: absolute; top: 6px; left: 20px; display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px 6px 8px; border-radius: 99px; border: 1px solid var(--hair); background: var(--glass); color: var(--text); cursor: pointer; backdrop-filter: blur(30px); }
 .login-back:hover { background: var(--fill-hover); }
-.login-card { width: 440px; max-width: 100%; margin-top: 4vh; background: var(--glass); backdrop-filter: blur(40px) saturate(1.8); border: 1px solid var(--hair); border-radius: 20px; padding: 28px; display: flex; flex-direction: column; gap: 18px; box-shadow: var(--shadow-pop); color: var(--text); user-select: text; }
+.login-card { width: 440px; max-width: 100%; margin-top: 4vh; background: var(--glass); backdrop-filter: blur(40px) saturate(1.8); border: 1px solid var(--hair); border-radius: var(--r-xl); padding: 28px; display: flex; flex-direction: column; gap: 18px; box-shadow: var(--shadow-pop); color: var(--text); user-select: text; }
 .login-id { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 4px; }
 .login-id h1 { margin: 10px 0 0; font-size: 22px; letter-spacing: -0.3px; }
 .login-id p { margin: 0; color: var(--text-2); font-size: var(--fs-md); }
-.login-plus { width: 56px; height: 56px; border-radius: 14px; display: grid; place-items: center; background: var(--accent); color: var(--accent-fg); }
+.login-plus { width: 56px; height: 56px; border-radius: var(--r-lg); display: grid; place-items: center; background: var(--accent); color: var(--accent-fg); }
 .login-fields { display: flex; flex-direction: column; gap: 12px; }
 .login-fields label { display: flex; flex-direction: column; gap: 5px; color: var(--text-2); font-size: var(--fs-sm); }
 .login-fields label.check { flex-direction: row; align-items: center; gap: 8px; }
@@ -79,7 +79,7 @@
 .login-edit { background: none; border: 0; color: var(--accent); cursor: pointer; font-size: var(--fs-sm); align-self: center; }
 
 /* ---- settings dialog ---- */
-.settings-dlg { width: min(940px, 94vw); height: min(640px, 88vh); display: flex; background: var(--glass-strong); backdrop-filter: blur(40px) saturate(1.8); border: 1px solid var(--hair); border-radius: 18px; box-shadow: var(--shadow-pop); overflow: hidden; animation: pop 0.14s ease-out; color: var(--text); }
+.settings-dlg { width: min(940px, 94vw); height: min(640px, 88vh); display: flex; background: var(--glass-strong); backdrop-filter: blur(40px) saturate(1.8); border: 1px solid var(--hair); border-radius: var(--r-xl); box-shadow: var(--shadow-pop); overflow: hidden; animation: pop 0.14s ease-out; color: var(--text); }
 .settings-nav { width: 230px; flex: none; padding: 16px 10px; background: var(--fill); border-right: 1px solid var(--hair); display: flex; flex-direction: column; gap: 2px; }
 .settings-title { font-weight: 700; font-size: var(--fs-lg); padding: 2px 10px 12px; }
 .home-nav-item { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; padding: 8px 10px; border: 0; border-radius: var(--r-md); background: none; color: var(--text-2); font-size: var(--fs-md); cursor: pointer; }

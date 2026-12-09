@@ -4,6 +4,7 @@ import Modal from "../../components/Modal.jsx";
 import { useToast } from "../../components/Toast.jsx";
 import { PRIVILEGES, fmtNum } from "../../lib/dbutil.js";
 import { Confirm, SqlPreview, errMsg } from "./ui.jsx";
+import { UiIcon } from "../../components/Icons.jsx";
 
 // ------------------------------------------------------------------ users
 
@@ -278,7 +279,7 @@ export function UsersPanel({ ctx, dbs }) {
         </div>
         <div className="db-users-add">
           <button className="btn sm full" disabled={ro} title={ro ? "Read-only mode is on" : ""} onClick={() => setDlg({ kind: "new" })}>
-            ＋ New {pg ? "role" : "user"}
+            <UiIcon name="plus" size={12} /> New {pg ? "role" : "user"}
           </button>
         </div>
       </div>
@@ -387,7 +388,7 @@ function Processes({ ctx }) {
     <div className="db-pane">
       <div className="toolbar">
         <button className="btn sm" onClick={load}>
-          ⟳ Refresh
+          <UiIcon name="refresh" size={13} /> Refresh
         </button>
         <label className="db-inline">
           <input type="checkbox" checked={auto} onChange={(e) => setAuto(e.target.checked)} /> Every 5 seconds

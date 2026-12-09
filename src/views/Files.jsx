@@ -3,7 +3,7 @@ import { api, errText, open, save } from "../api.js";
 import Modal from "../components/Modal.jsx";
 import ContextMenu from "../components/ContextMenu.jsx";
 import { useToast } from "../components/Toast.jsx";
-import { FsIcon } from "../components/Icons.jsx";
+import { FsIcon, UiIcon } from "../components/Icons.jsx";
 import Permissions from "../components/Permissions.jsx";
 
 const join = (dir, name) => (dir === "/" ? "/" + name : dir + "/" + name);
@@ -241,13 +241,13 @@ export default function Files({ session, elevated, startPath, openApp, setTitle 
       <div className="f-main">
         <div className="f-bar">
           <button className="tbtn" disabled={hist.i <= 0} onClick={() => step(-1)} title="Back">
-            ‹
+            <UiIcon name="chevronLeft" size={14} />
           </button>
           <button className="tbtn" disabled={hist.i >= hist.stack.length - 1} onClick={() => step(1)} title="Forward">
-            ›
+            <UiIcon name="chevronRight" size={14} />
           </button>
           <button className="tbtn" disabled={path === "/"} onClick={() => load(parent(path))} title="Enclosing folder (Backspace)">
-            ↑
+            <UiIcon name="arrowUp" size={14} />
           </button>
           <form
             className="f-addr"
@@ -259,20 +259,20 @@ export default function Files({ session, elevated, startPath, openApp, setTitle 
             <input value={addr} onChange={(e) => setAddr(e.target.value)} spellCheck={false} />
           </form>
           <button className="tbtn" onClick={() => load(path, "keep")} title="Reload (F5)">
-            ⟳
+            <UiIcon name="refresh" size={14} />
           </button>
           <button className={`tbtn ${hidden ? "on" : ""}`} onClick={() => setHidden(!hidden)} title="Show hidden files">
-            {hidden ? "👁" : "◌"}
+            {hidden ? <UiIcon name="eye" size={14} /> : <UiIcon name="eyeOff" size={14} />}
           </button>
           <span className="sep" />
           <button className="tbtn" title="New folder" onClick={newFolder}>
-            ＋📁
+            <UiIcon name="folderPlus" size={14} />
           </button>
           <button className="tbtn" title="Upload" onClick={doUpload}>
-            ⇪
+            <UiIcon name="upload" size={14} />
           </button>
           <button className="tbtn" title="Open Terminal here" onClick={() => openApp("terminal", { cwd: path })}>
-            ›_
+            <UiIcon name="terminal" size={14} />
           </button>
           {elevated && !session.isRoot && <span className="pill warn">sudo</span>}
         </div>
@@ -298,7 +298,7 @@ export default function Files({ session, elevated, startPath, openApp, setTitle 
                 {COLS.map((c) => (
                   <th key={c.k} className={sort.k === c.k ? "sorted" : ""} onClick={() => setSort((s) => (s.k === c.k ? { k: c.k, dir: -s.dir } : { k: c.k, dir: c.k === "mtime" || c.k === "size" ? -1 : 1 }))}>
                     {c.label}
-                    {sort.k === c.k && <span className="arrow">{sort.dir > 0 ? "▴" : "▾"}</span>}
+                    {sort.k === c.k && <span className="arrow"><UiIcon name={sort.dir > 0 ? "chevronUp" : "chevronDown"} size={10} stroke={2.2} /></span>}
                   </th>
                 ))}
               </tr>
@@ -333,7 +333,7 @@ export default function Files({ session, elevated, startPath, openApp, setTitle 
               {!loading && rows.length === 0 && !error && (
                 <tr>
                   <td colSpan={5} className="empty">
-                    {entries.length ? `${hiddenCount} hidden item${hiddenCount === 1 ? "" : "s"} — press 👁 to show` : "This folder is empty"}
+                    {entries.length ? `${hiddenCount} hidden item${hiddenCount === 1 ? "" : "s"} — use the eye button to show` : "This folder is empty"}
                   </td>
                 </tr>
               )}

@@ -3,6 +3,7 @@ import { api } from "../../api.js";
 import { useToast } from "../../components/Toast.jsx";
 import { ColumnDialog, IndexDialog } from "./Forms.jsx";
 import { SqlPreview, errMsg } from "./ui.jsx";
+import { UiIcon } from "../../components/Icons.jsx";
 
 /** Columns, indexes, keys and the CREATE statement of a table (or the definition of a view), with the structure actions. */
 export default function Structure({ ctx, db, schema, table, kind, desc, error, reload, onChanged }) {
@@ -27,14 +28,14 @@ export default function Structure({ ctx, db, schema, table, kind, desc, error, r
     <div className="db-struct">
       <div className="db-struct-bar">
         <button className="btn sm" disabled={!can} title={why} onClick={() => setDlg({ add: true })}>
-          ＋ Column
+          <UiIcon name="plus" size={12} /> Column
         </button>
         <button className="btn sm" disabled={!can} title={why} onClick={() => setDlg({ index: true })}>
-          ＋ Index
+          <UiIcon name="plus" size={12} /> Index
         </button>
         <span className="grow" />
         <button className="btn sm" onClick={reload}>
-          ⟳ Refresh
+          <UiIcon name="refresh" size={13} /> Refresh
         </button>
         <button className="btn sm" onClick={() => navigator.clipboard?.writeText(desc.ddl || "")}>
           Copy SQL

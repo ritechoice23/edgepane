@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, errText } from "../api.js";
 import Modal from "../components/Modal.jsx";
 import { useToast } from "../components/Toast.jsx";
+import { UiIcon } from "../components/Icons.jsx";
 
 const level = (line) => (/\b(error|fail(ed|ure)?|fatal|panic|denied|critical)\b/i.test(line) ? "err" : /\bwarn(ing)?\b/i.test(line) ? "warn" : "");
 
@@ -132,7 +133,7 @@ export default function Services({ session, active }) {
         </div>
         <span className="grow" />
         <button className="btn" onClick={load}>
-          ⟳ Refresh
+          <UiIcon name="refresh" size={14} /> Refresh
         </button>
       </div>
 
@@ -169,19 +170,19 @@ export default function Services({ session, active }) {
                 {running ? (
                   <>
                     <button className="tbtn" disabled={isBusy} title="Restart" onClick={() => act(s.unit, "restart")}>
-                      ↻
+                      <UiIcon name="refresh" size={14} />
                     </button>
                     <button className="tbtn danger" disabled={isBusy} title="Stop" onClick={() => act(s.unit, "stop")}>
-                      ■
+                      <UiIcon name="stop" size={12} />
                     </button>
                   </>
                 ) : (
                   <button className="tbtn ok" disabled={isBusy} title="Start" onClick={() => act(s.unit, "start")}>
-                    ▶
+                    <UiIcon name="play" size={12} />
                   </button>
                 )}
                 <button className="tbtn" title="View logs" onClick={() => setLogs(s.unit)}>
-                  ☰
+                  <UiIcon name="list" size={14} />
                 </button>
               </div>
             </div>

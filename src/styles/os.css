@@ -11,7 +11,7 @@
 .conn-bar .sys-btns { margin: 0; }
 .conn-bar + .lock-close, .lock-close { top: 44px; }
 .lock-theme { top: 44px; }
-.connect-card { display: grid; grid-template-columns: 280px 440px; background: var(--glass); backdrop-filter: blur(40px) saturate(1.8); border: 1px solid var(--hair); border-radius: 20px; overflow: hidden; box-shadow: var(--shadow-pop); }
+.connect-card { display: grid; grid-template-columns: 280px 440px; background: var(--glass); backdrop-filter: blur(40px) saturate(1.8); border: 1px solid var(--hair); border-radius: var(--r-xl); overflow: hidden; box-shadow: var(--shadow-pop); }
 .connect-side { padding: 24px; border-right: 1px solid var(--hair); display: flex; flex-direction: column; gap: 10px; background: var(--fill); }
 .connect-brand { display: flex; align-items: center; gap: 8px; font-size: 22px; }
 .connect-brand img { flex: none; }
@@ -60,9 +60,6 @@ body.dragging .win { pointer-events: auto; }
 /* ------------------------------------------------------------------ desktop */
 .desk { flex: 1; position: relative; overflow: hidden; }
 .desk::after { content: ""; position: absolute; inset: 0; background: var(--wall-veil); pointer-events: none; }
-.watermark { position: absolute; right: 36px; bottom: 28px; text-align: right; pointer-events: none; opacity: 0.55; color: var(--desk-fg); text-shadow: var(--desk-shadow); }
-.wm-name { font-size: 34px; font-weight: 700; letter-spacing: 0.5px; }
-.wm-sub { margin-top: 2px; opacity: 0.85; }
 .icons { position: absolute; top: 14px; left: 14px; bottom: 14px; display: flex; flex-direction: column; flex-wrap: wrap; gap: 8px; align-content: flex-start; }
 .dicon { width: 92px; padding: 8px 4px; border-radius: var(--r-md); display: flex; flex-direction: column; align-items: center; gap: 6px; cursor: default; color: var(--desk-fg); }
 .dicon span { font-size: var(--fs-sm); text-align: center; text-shadow: var(--desk-shadow); padding: 0 6px; border-radius: 5px; }
@@ -73,19 +70,19 @@ body.dragging .win { pointer-events: auto; }
 .app-icon.mono { font-family: var(--font-mono); font-weight: 700; letter-spacing: -1px; }
 
 /* ------------------------------------------------------------------ windows */
-@keyframes winIn { from { opacity: 0; transform: scale(0.93) translateY(10px); } to { opacity: 1; transform: none; } }
+@keyframes winIn { from { opacity: 0; transform: scale(0.97) translateY(6px); } to { opacity: 1; transform: none; } }
 @keyframes winOut { to { opacity: 0; transform: scale(0.94); } }
 @keyframes winMin { to { opacity: 0; transform: translateY(40vh) scale(0.25); } }
-.win { position: absolute; flex-direction: column; background: var(--surface); color: var(--text); border: 1px solid var(--hair); border-radius: var(--r-win); box-shadow: var(--shadow-win); overflow: hidden; user-select: text; animation: winIn 0.2s var(--ease); transform-origin: 50% 100%; }
+.win { position: absolute; flex-direction: column; background: var(--surface); color: var(--text); border: 1px solid var(--hair); border-radius: var(--r-win); box-shadow: var(--shadow-win); overflow: hidden; user-select: text; animation: winIn 0.18s var(--ease); transform-origin: 50% 100%; }
 .win.focused { box-shadow: var(--shadow-win-focus); }
 .win.max { inset: 0; width: auto !important; height: auto !important; border-radius: 0; }
 .win.closing { animation: winOut 0.16s ease-in forwards; pointer-events: none; }
 .win.minimizing { animation: winMin 0.22s ease-in forwards; pointer-events: none; }
 .win-title { height: 38px; flex: none; display: flex; align-items: center; justify-content: flex-start; background: var(--surface-2); border-bottom: 1px solid var(--hair); position: relative; cursor: grab; user-select: none; }
 .win:not(.focused) .win-title { background: var(--surface); }
-.win-name { position: absolute; left: 0; right: 0; padding: 0 90px; text-align: center; font-weight: 600; font-size: var(--fs-md); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+.win-name { position: absolute; left: 0; right: 0; padding: 0 120px; text-align: center; font-weight: 600; font-size: var(--fs-md); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
 .win:not(.focused) .win-name { color: var(--text-3); }
-.win-btns { display: flex; align-items: center; gap: 2px; margin-left: 8px; padding: 2px; border-radius: 9px; background: var(--fill); z-index: 1; }
+.win-btns { display: flex; align-items: center; gap: 2px; margin-left: auto; margin-right: 8px; padding: 2px; border-radius: 9px; background: var(--fill); z-index: 1; }
 .wc { width: 30px; height: 26px; border: 0; border-radius: 7px; padding: 0; background: transparent; color: var(--text-2); display: grid; place-items: center; cursor: default; }
 .win-body { flex: 1; min-height: 0; overflow: hidden; position: relative; }
 .win-body .page { height: 100%; overflow: auto; }
@@ -100,7 +97,7 @@ body.dragging .win { pointer-events: auto; }
 
 /* -------------------------------------------------------- spotlight + overview */
 .spot-wrap { position: absolute; inset: 0; z-index: 2000000; display: flex; justify-content: center; padding-top: 14vh; background: var(--scrim); }
-.spot { width: 620px; max-width: 92%; height: fit-content; background: var(--glass); backdrop-filter: blur(40px) saturate(1.8); border: 1px solid var(--hair); border-radius: 16px; box-shadow: var(--shadow-pop); overflow: hidden; animation: pop 0.14s ease-out; color: var(--text); }
+.spot { width: 620px; max-width: 92%; height: fit-content; background: var(--glass); backdrop-filter: blur(40px) saturate(1.8); border: 1px solid var(--hair); border-radius: var(--r-xl); box-shadow: var(--shadow-pop); overflow: hidden; animation: pop 0.14s ease-out; color: var(--text); }
 .spot-input { display: flex; align-items: center; gap: 12px; padding: 14px 18px; }
 .spot-glass { font-size: 26px; color: var(--text-2); }
 .spot-input input { background: none; border: 0; font-size: 22px; padding: 0; outline: none; box-shadow: none; user-select: text; }
@@ -123,14 +120,14 @@ body.dragging .win { pointer-events: auto; }
 .mc { position: absolute; inset: 0; z-index: 1500000; background: var(--scrim); backdrop-filter: blur(40px) saturate(1.2); display: flex; flex-direction: column; animation: fade 0.16s; color: var(--text); }
 .mc-head { text-align: center; padding: 22px 0 6px; font-size: var(--fs-lg); color: var(--text-2); }
 .mc-grid { flex: 1; overflow: auto; display: flex; flex-wrap: wrap; gap: 18px; align-content: center; justify-content: center; padding: 20px 40px 40px; }
-.mc-card { position: relative; width: 210px; padding: 22px 14px 16px; border-radius: 16px; background: var(--glass); border: 1px solid var(--hair); display: flex; flex-direction: column; align-items: center; gap: 8px; cursor: pointer; transition: transform 0.12s; box-shadow: var(--shadow-pop); }
+.mc-card { position: relative; width: 210px; padding: 22px 14px 16px; border-radius: var(--r-xl); background: var(--glass); border: 1px solid var(--hair); display: flex; flex-direction: column; align-items: center; gap: 8px; cursor: pointer; transition: transform 0.12s; box-shadow: var(--shadow-pop); }
 .mc-card:hover { transform: translateY(-4px) scale(1.03); }
 .mc-card.on { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
 .mc-title { font-weight: 600; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mc-sub { font-size: var(--fs-sm); color: var(--text-2); }
 .mc-x { position: absolute; top: 8px; right: 8px; width: 22px; height: 22px; border-radius: 50%; border: 0; background: var(--fill-hover); color: var(--text); cursor: pointer; opacity: 0; font-size: 11px; }
 .mc-card:hover .mc-x { opacity: 1; }
-.mc-x:hover { background: #e5384a; color: #fff; }
+.mc-x:hover { background: var(--bad); color: #fff; }
 
 /* ------------------------------------------------------------------- files */
 .finder { height: 100%; display: flex; }
@@ -167,7 +164,7 @@ body.dragging .win { pointer-events: auto; }
 .editor-app .editor { border-radius: 0; border: 0; box-shadow: none; }
 .editor-status { padding: 4px 12px; border-top: 1px solid var(--hair); background: var(--surface-2); }
 
-.term-wrap { height: 100%; background: var(--term-bg); padding: 8px 0 0 10px; }
+.term-wrap { height: 100%; background: var(--term-bg); padding: 8px 10px; }
 .term-host { height: 100%; width: 100%; }
 .term-host .xterm { height: 100%; }
 
@@ -178,7 +175,6 @@ body.dragging .win { pointer-events: auto; }
 @media (max-width: 1000px) { .tb-right .stat:nth-of-type(1) { display: none; } }
 @media (max-width: 850px) { .tb-right .stat:nth-of-type(2), .tb-right .clock { display: none; } }
 .menu-btn svg { display: block; }
-.tb-title { font-weight: 700; margin-left: 8px; font-size: var(--fs-md); }
 
 /* ---- server switcher ---- */
 .tb-center { position: relative; height: 100%; display: flex; align-items: center; margin-right: 6px; }
@@ -186,7 +182,7 @@ body.dragging .win { pointer-events: auto; }
 .server-pill:hover, .server-pill.open { background: var(--fill-hover); }
 .server-pill .srv-name { overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
 .srv-count { font-size: 10px; background: var(--accent); color: var(--accent-fg); border-radius: 99px; padding: 0 6px; line-height: 15px; }
-.dot { width: 7px; height: 7px; border-radius: 50%; background: #34c759; flex: none; display: inline-block; }
+.dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); flex: none; display: inline-block; }
 .dot.off { background: var(--text-3); }
 .tb-center .menu-pop { left: 0; min-width: 300px; padding: 4px; top: 28px; }
 .srv-head { font-size: 10px; text-transform: uppercase; letter-spacing: .06em; color: var(--text-3); padding: 6px 10px 2px; }
@@ -213,11 +209,11 @@ body.dragging .win { pointer-events: auto; }
 .sys-btns { display: flex; height: 100%; margin-left: 6px; }
 .sys-btn { width: 44px; height: 100%; border: 0; background: transparent; color: var(--bar-fg); display: grid; place-items: center; cursor: default; padding: 0; }
 .sys-btn:hover { background: var(--fill-hover); }
-.sys-btn.close:hover { background: #e5384a; color: #fff; }
+.sys-btn.close:hover { background: var(--bad); color: #fff; }
 .sys-btn svg { display: block; }
 
 .wc:hover { background: var(--fill-hover); color: var(--text); }
-.wc.close:hover { background: #e5384a; color: #fff; }
+.wc.close:hover { background: var(--bad); color: #fff; }
 .win:not(.focused) .win-btns { opacity: .6; }
 .wc svg { pointer-events: none; }
 /* the bar's button groups fill the full bar height so the whole box is clickable */

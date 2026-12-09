@@ -71,7 +71,7 @@ export default function SettingsDialog({ section, onSection, onClose }) {
               <p>{cur[3]}</p>
             </div>
             <button className="icon-btn" onClick={onClose} aria-label="Close settings">
-              ✕
+              <UiIcon name="close" size={14} />
             </button>
           </header>
           <div className="settings-body">
