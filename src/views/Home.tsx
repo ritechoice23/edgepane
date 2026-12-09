@@ -13,6 +13,8 @@ import { formatCombo, useBindings } from "../shortcuts.ts";
 import { useThemePref } from "../theme.ts";
 import edgePaneIcon from "../assets/edgepane.svg";
 import Login from "./Login.tsx";
+import FleetApply from "./FleetApply.tsx";
+import type { FleetTarget } from "./FleetApply.tsx";
 import ImportServers from "./ImportServers.tsx";
 
 const tone = (pct: number, warn = 75, bad = 90) => (pct >= bad ? "bad" : pct >= warn ? "warn" : "ok");
@@ -26,8 +28,52 @@ const timeAgo = (ms: number) => {
 };
 
 /** A server that is open right now: what it is, four numbers, and a way back in. */
-function OpenCard({ s, onEnter, onClose }: { s: Session; onEnter: (id: string) => void; onClose: (id: string) => void }) {
+/** The server key the backend files tags and history under (mirrors store::server_key). */
+const serverKey = (user: string, host: string, port: number) => {
+  const clean = (s: string) => s.replace(/[^A-Za-z0-9.-]/g, "_");
+  return `${clean(user)}@${clean(host.toLowerCase())}_${port}`;
+};
+
+function TagRow({ tags, onTags }: { tags: string[]; onTags: (next: string[]) => void }) {
+  const [adding, setAdding] = useState(false);
+  const [newTag, setNewTag] = useState("");
+  const addTag = () => {
+    const v = newTag.trim();
+    setAdding(false);
+    setNewTag("");
+    if (v) onTags([...tags, v]);
+  };
+  return (
+    <div className="srv-tags">
+      {tags.map((t) => (
+        <span key={t} className="pill srv-tag">
+          {t}
+          <button aria-label={`Remove tag ${t}`} onClick={() => onTags(tags.filter((x) => x !== t))}>
+            ×
+          </button>
+        </span>
+      ))}
+      {adding ? (
+        <input className="srv-newtag" autoFocus value={newTag} maxLength={24} placeholder="tag" onChange={(e) => setNewTag(e.target.value)} onBlur={addTag} onKeyDown={(e) => (e.key === "Enter" ? addTag() : e.key === "Escape" ? (setAdding(false), setNewTag("")) : undefined)} />
+      ) : (
+        <button className="pill srv-addtag" title="Add a tag to tell servers apart" onClick={() => setAdding(true)}>
+          + tag
+        </button>
+      )}
+    </div>
+  );
+}
+
+interface CardTagging {
+  selected: boolean;
+  onSelect: () => void;
+  tags: string[];
+  onTags: (next: string[]) => void;
+}
+
+function OpenCard({ s, onEnter, onClose, tagging }: { s: Session; onEnter: (id: string) => void; onClose: (id: string) => void; tagging: CardTagging }) {
   const alerts = useAlerts(s.id);
+
   // false once a check failed (the server stopped answering)
   const [info, setInfo] = useState<SystemInfo | false | null>(null);
   useEffect(() => {
@@ -67,8 +113,9 @@ function OpenCard({ s, onEnter, onClose }: { s: Session; onEnter: (id: string) =
   );
 
   return (
-    <article className={`srv-big ${state === "ok" ? "" : state}`}>
+    <article className={`srv-big ${state === "ok" ? "" : state} ${tagging.selected ? "picked" : ""}`}>
       <header>
+        <input type="checkbox" className="srv-pick" checked={tagging.selected} onChange={tagging.onSelect} aria-label={`Select ${s.label} for actions on several servers`} title="Select, to run a command or update packages on several servers" />
         <BrandIcon id={osBrand(os)} size={36} />
         <div className="srv-big-id">
           <h2>
@@ -99,15 +146,17 @@ function OpenCard({ s, onEnter, onClose }: { s: Session; onEnter: (id: string) =
           {alerts.length > 1 && <em> +{alerts.length - 1} more</em>}
         </div>
       )}
+      <TagRow tags={tagging.tags} onTags={tagging.onTags} />
     </article>
   );
 }
 
-function SavedCard({ p, onConnect, onForget }: { p: Profile; onConnect: (p: Profile) => void; onForget: (p: Profile) => void }) {
+function SavedCard({ p, onConnect, onForget, tagging }: { p: Profile; onConnect: (p: Profile) => void; onForget: (p: Profile) => void; tagging: CardTagging }) {
   const meta = getMeta(p.id);
   return (
-    <article className="srv-big offline" onDoubleClick={() => onConnect(p)}>
+    <article className={`srv-big offline ${tagging.selected ? "picked" : ""}`} onDoubleClick={() => onConnect(p)}>
       <header>
+        <input type="checkbox" className="srv-pick" checked={tagging.selected} onChange={tagging.onSelect} onDoubleClick={(e) => e.stopPropagation()} aria-label={`Select ${p.name} for actions on several servers`} title="Select, to run a command or update packages on several servers. It connects by itself if needed." />
         <BrandIcon id={osBrand(meta?.os)} size={36} />
         <div className="srv-big-id">
           <h2>
@@ -128,6 +177,7 @@ function SavedCard({ p, onConnect, onForget }: { p: Profile; onConnect: (p: Prof
         </button>
       </header>
       <div className="srv-offline-note">{meta?.seen ? `Last seen ${timeAgo(meta.seen)}` : "Not connected yet"}</div>
+      <TagRow tags={tagging.tags} onTags={tagging.onTags} />
     </article>
   );
 }
@@ -157,6 +207,28 @@ export default function Home({ sessions, connecting, onEnter, onCloseServer, onC
   const [, setPref, resolved] = useThemePref();
   const [profiles, setProfiles] = useState<Profile[] | null>(null);
   const [importing, setImporting] = useState(false);
+  // servers ticked for an action on several at once, and the tags that tell servers apart
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [tags, setTags] = useState<Record<string, string[]>>({});
+  const [filter, setFilter] = useState("");
+  const [action, setAction] = useState<"command" | "update" | null>(null);
+  useEffect(() => {
+    api.fleetTagsGet().then(setTags).catch(() => {});
+  }, []);
+  const setServerTags = async (key: string, next: string[]) => {
+    try {
+      const saved = await api.fleetTagsSet(key, next);
+      setTags((t) => ({ ...t, [key]: saved }));
+    } catch (e) {
+      toast(errText(e), "error");
+    }
+  };
+  const tick = (id: string) =>
+    setPicked((s) => {
+      const n = new Set(s);
+      n.has(id) ? n.delete(id) : n.add(id);
+      return n;
+    });
 
   const refresh = useCallback(
     () =>
@@ -189,6 +261,16 @@ export default function Home({ sessions, connecting, onEnter, onCloseServer, onC
   const openIds = new Set(sessions.map((s) => s.profileId));
   const saved = (profiles || []).filter((p) => !openIds.has(p.id));
   const empty = profiles && sessions.length === 0 && saved.length === 0;
+  const allTags = [...new Set([...sessions.flatMap((s) => tags[s.key] || []), ...saved.flatMap((p) => tags[serverKey(p.user, p.host, p.port)] || [])])].sort();
+  const visible = filter ? sessions.filter((s) => (tags[s.key] || []).includes(filter)) : sessions;
+  // ticked servers: open ones by session id, saved ones by "p:" + profile id
+  const targets: FleetTarget[] = [
+    ...sessions.filter((s) => picked.has(s.id)).map((s) => ({ id: s.id, label: s.label })),
+    ...saved.filter((p) => picked.has("p:" + p.id)).map((p) => ({ profile: p, label: p.name })),
+  ];
+  const savedKey = (p: Profile) => serverKey(p.user, p.host, p.port);
+  const savedShown = saved.filter((p) => !filter || (tags[savedKey(p)] || []).includes(filter));
+  const allIds = [...visible.map((s) => s.id), ...savedShown.map((p) => "p:" + p.id)];
 
   return (
     <div className="home">
@@ -243,12 +325,44 @@ export default function Home({ sessions, connecting, onEnter, onCloseServer, onC
                   </div>
                 </header>
 
+                {(sessions.length > 0 || saved.length > 0) && (
+                  <div className="open-head">
+                    {allTags.length > 0 && (
+                      <div className="open-filter">
+                        {allTags.map((t) => (
+                          <button key={t} className={`pill ${filter === t ? "ok" : ""}`} onClick={() => setFilter(filter === t ? "" : t)} title="Show only servers with this tag">
+                            {t}
+                          </button>
+                        ))}
+                        {filter && (
+                          <button className="pill" onClick={() => setPicked(new Set(allIds))} title="Select every server with this tag">
+                            select all {filter}
+                          </button>
+                        )}
+                      </div>
+                    )}
+                    <span className="grow" />
+                    <div className="open-bulk">
+                      <span className="muted small">{targets.length ? `${targets.length} selected` : "Tick servers to act on several at once"}</span>
+                      <button className="btn sm ghost" onClick={() => setPicked(targets.length ? new Set() : new Set(allIds))}>
+                        {targets.length ? "Clear" : "Select all"}
+                      </button>
+                      <button className="btn sm" disabled={!targets.length} onClick={() => setAction("command")}>
+                        Run command…
+                      </button>
+                      <button className="btn sm" disabled={!targets.length} onClick={() => setAction("update")}>
+                        Update packages…
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 {sessions.length > 0 && (
                   <section className="home-sec">
                     <h2>Open now</h2>
                     <div className="srv-big-grid">
-                      {sessions.map((s) => (
-                        <OpenCard key={s.id} s={s} onEnter={onEnter} onClose={onCloseServer} />
+                      {visible.map((s) => (
+                        <OpenCard key={s.id} s={s} onEnter={onEnter} onClose={onCloseServer} tagging={{ selected: picked.has(s.id), onSelect: () => tick(s.id), tags: tags[s.key] || [], onTags: (n) => setServerTags(s.key, n) }} />
                       ))}
                     </div>
                   </section>
@@ -258,8 +372,8 @@ export default function Home({ sessions, connecting, onEnter, onCloseServer, onC
                   <section className="home-sec">
                     <h2>{sessions.length ? "Other servers" : "Your servers"}</h2>
                     <div className="srv-big-grid">
-                      {saved.map((p) => (
-                        <SavedCard key={p.id} p={p} onConnect={onConnectProfile} onForget={forget} />
+                      {savedShown.map((p) => (
+                        <SavedCard key={p.id} p={p} onConnect={onConnectProfile} onForget={forget} tagging={{ selected: picked.has("p:" + p.id), onSelect: () => tick("p:" + p.id), tags: tags[savedKey(p)] || [], onTags: (n) => setServerTags(savedKey(p), n) }} />
                       ))}
                     </div>
                   </section>
@@ -269,6 +383,7 @@ export default function Home({ sessions, connecting, onEnter, onCloseServer, onC
           </div>
         </main>
       )}
+      {action && <FleetApply kind={action} targets={targets} onClose={() => setAction(null)} />}
       {importing && <ImportServers onClose={() => setImporting(false)} onDone={refresh} />}
     </div>
   );

@@ -1,0 +1,416 @@
+import { useCallback, useEffect, useState } from "react";
+import { api, errText, save } from "../api.ts";
+import { JobPanel, useJob } from "../components/Job.tsx";
+import { UiIcon } from "../components/Icons.tsx";
+import Modal from "../components/Modal.tsx";
+import { useToast } from "../components/Toast.tsx";
+import { ago, bytes } from "../lib/format.ts";
+import type { AppViewProps } from "../os/registry.tsx";
+import type { BackupDb, BackupDiscovered, BackupItem, BackupJob, BackupView } from "../types/ops.ts";
+
+const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const pad = (n: number) => String(n).padStart(2, "0");
+
+const blank = (): BackupJob => ({ id: "", name: "", paths: [], databases: [], dest: "/var/backups/edgepane", keep: 7, schedule: { kind: "daily", hour: 2, minute: 30, weekday: 0 } });
+
+const scheduleText = (s: BackupJob["schedule"]) =>
+  s.kind === "off" ? "Only when you press Run" : s.kind === "hourly" ? `Every hour at :${pad(s.minute)}` : s.kind === "daily" ? `Every day at ${pad(s.hour)}:${pad(s.minute)}` : `Every ${DAYS[s.weekday]} at ${pad(s.hour)}:${pad(s.minute)}`;
+
+const dbKey = (d: BackupDb) => `${d.engine}:${d.name}`;
+
+/** Back up site folders and databases on the server, on a schedule or by hand, keep the last few, and restore from them. */
+export default function Backups({ session, active }: AppViewProps) {
+  const id = session.id;
+  const toast = useToast();
+  const [jobs, setJobs] = useState<BackupView[]>([]);
+  const [loaded, setLoaded] = useState(false);
+  const [editing, setEditing] = useState<BackupJob | null>(null);
+  const [restoring, setRestoring] = useState<BackupView | null>(null);
+  const [removing, setRemoving] = useState<BackupView | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      setJobs(await api.backupJobs(id));
+    } catch (e) {
+      toast(errText(e), "error");
+    } finally {
+      setLoaded(true);
+    }
+  }, [id, toast]);
+
+  const { job, running, start, dismiss } = useJob(() => void load());
+
+  useEffect(() => {
+    if (active) load();
+  }, [active, load]);
+
+  const run = (j: BackupView) => start(`Backing up ${j.name}`, (run) => api.backupRun(id, j.id, run));
+
+  const del = async (j: BackupView) => {
+    try {
+      await api.backupDelete(id, j.id);
+      toast(`Removed “${j.name}”. Backups already made were kept on the server.`);
+      setRemoving(null);
+      load();
+    } catch (e) {
+      toast(errText(e), "error");
+    }
+  };
+
+  return (
+    <div className="page svc-page">
+      <div className="chips">
+        <div className="chip">
+          <b>{jobs.length}</b> {jobs.length === 1 ? "backup" : "backups"}
+        </div>
+        <div className={`chip ${jobs.some((j) => j.status && !j.status.ok) ? "bad" : ""}`}>
+          <b>{jobs.filter((j) => j.status && !j.status.ok).length}</b> failing
+        </div>
+      </div>
+      <div className="toolbar">
+        <span className="muted small">Backups are made on {session.label} and kept in a folder there. Copy important ones to another place too.</span>
+        <span className="grow" />
+        <button className="btn primary" onClick={() => setEditing(blank())}>
+          <UiIcon name="plus" size={14} /> New backup
+        </button>
+      </div>
+
+      <JobPanel job={job} onDismiss={dismiss} />
+
+      <div className="svc-list">
+        {loaded && jobs.length === 0 && <div className="empty">No backups yet. Choose New backup to protect a website folder or a database.</div>}
+        {jobs.map((j) => (
+          <div key={j.id} className="svc bk">
+            <span className={`dot ${j.status ? (j.status.ok ? "ok" : "bad") : ""}`} title={j.status ? (j.status.ok ? "Last run worked" : "Last run failed") : "Never run"} />
+            <div className="svc-main">
+              <div className="svc-name">{j.name}</div>
+              <div className="svc-desc">
+                {[...j.paths.map((p) => p), ...j.databases.map((d) => `${d.name} (${d.engine === "postgres" ? "PostgreSQL" : "MySQL"})`)].join(" · ")}
+              </div>
+              <div className="svc-desc">
+                {scheduleText(j.schedule)}
+                {j.schedule.kind !== "off" && !j.scheduled && <span className="pill bad"> schedule missing on the server, save to reinstall</span>} · keeps {j.keep}
+              </div>
+              <div className="svc-desc">
+                {j.status ? (j.status.ok ? `Last backup ${ago(j.status.at)} ago · ${bytes(j.status.bytes)} · ${j.status.secs}s` : `Failed ${ago(j.status.at)} ago: ${j.status.message}`) : "Not run yet"}
+              </div>
+            </div>
+            <div className="svc-actions">
+              <button className="btn sm primary" disabled={running} onClick={() => run(j)}>
+                Run now
+              </button>
+              <button className="btn sm" onClick={() => setRestoring(j)}>
+                Restore
+              </button>
+              <button className="btn sm ghost" onClick={() => setEditing({ id: j.id, name: j.name, paths: j.paths, databases: j.databases, dest: j.dest, keep: j.keep, schedule: j.schedule })}>
+                Edit
+              </button>
+              <button className="btn sm ghost" onClick={() => setRemoving(j)}>
+                Delete
+              </button>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {editing && <EditBackup id={id} initial={editing} onClose={() => setEditing(null)} onSaved={() => (setEditing(null), load())} />}
+      {restoring && (
+        <RestoreBackup
+          id={id}
+          job={restoring}
+          onClose={() => setRestoring(null)}
+          onStart={(title, begin) => {
+            setRestoring(null);
+            start(title, begin);
+          }}
+        />
+      )}
+      {removing && (
+        <Modal
+          title="Delete this backup job?"
+          onClose={() => setRemoving(null)}
+          footer={
+            <>
+              <button className="btn ghost" onClick={() => setRemoving(null)}>
+                Cancel
+              </button>
+              <button className="btn danger" onClick={() => del(removing)}>
+                Delete job
+              </button>
+            </>
+          }
+        >
+          <p>
+            “{removing.name}” will stop running and its schedule is removed from the server. The backups already made stay in <span className="mono">{removing.dest}/{removing.id}</span> until you delete them.
+          </p>
+        </Modal>
+      )}
+    </div>
+  );
+}
+
+function EditBackup({ id, initial, onClose, onSaved }: { id: string; initial: BackupJob; onClose: () => void; onSaved: () => void }) {
+  const toast = useToast();
+  const [f, setF] = useState<BackupJob>(initial);
+  const [pathsText, setPathsText] = useState(initial.paths.join("\n"));
+  const [found, setFound] = useState<BackupDiscovered | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    api.backupDiscover(id).then(setFound).catch(() => setFound({ paths: [], databases: [], hasCron: true }));
+  }, [id]);
+
+  const paths = pathsText.split("\n").map((p) => p.trim()).filter(Boolean);
+  const addPath = (p: string) => !paths.includes(p) && setPathsText([...paths, p].join("\n"));
+  const hasDb = (d: BackupDb) => f.databases.some((x) => dbKey(x) === dbKey(d));
+  const toggleDb = (d: BackupDb) => setF({ ...f, databases: hasDb(d) ? f.databases.filter((x) => dbKey(x) !== dbKey(d)) : [...f.databases, d] });
+  const sched = (patch: Partial<BackupJob["schedule"]>) => setF({ ...f, schedule: { ...f.schedule, ...patch } });
+  // databases already in the job but not found now (or found list not loaded) stay visible
+  const dbList = [...(found?.databases || []), ...f.databases.filter((d) => !(found?.databases || []).some((x) => dbKey(x) === dbKey(d)))];
+
+  const submit = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      await api.backupSave(id, { ...f, paths, keep: Number(f.keep) || 7 });
+      toast(f.schedule.kind === "off" ? "Backup saved." : "Backup saved and scheduled on the server.");
+      onSaved();
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal
+      title={initial.id ? "Edit backup" : "New backup"}
+      onClose={onClose}
+      form
+      footer={
+        <>
+          <button className="btn ghost" onClick={onClose}>
+            Cancel
+          </button>
+          <button className="btn primary" disabled={busy} onClick={submit}>
+            {busy ? "Saving…" : "Save"}
+          </button>
+        </>
+      }
+    >
+      <div className="form-grid">
+        <label className="field span2">
+          <span>Name</span>
+          <input value={f.name} placeholder="Shop website" onChange={(e) => setF({ ...f, name: e.target.value })} />
+        </label>
+        <label className="field span2">
+          <span>Folders to back up</span>
+          <textarea rows={3} spellCheck={false} value={pathsText} placeholder={"/var/www/shop\n/etc/nginx"} onChange={(e) => setPathsText(e.target.value)} />
+          {found && found.paths.length > 0 && (
+            <div className="bk-suggest">
+              {found.paths.map((p) => (
+                <button key={p} type="button" className={`pill ${paths.includes(p) ? "ok" : ""}`} onClick={() => addPath(p)} title="Add this folder">
+                  + {p}
+                </button>
+              ))}
+            </div>
+          )}
+        </label>
+        <div className="field span2">
+          <span>Databases</span>
+          {!found ? (
+            <em>Looking for databases…</em>
+          ) : dbList.length === 0 ? (
+            <em>No MySQL, MariaDB or PostgreSQL databases were found on this server.</em>
+          ) : (
+            <div className="bk-dbs">
+              {dbList.map((d) => (
+                <label key={dbKey(d)}>
+                  <input type="checkbox" checked={hasDb(d)} onChange={() => toggleDb(d)} />
+                  {d.name} <span className="muted small">{d.engine === "postgres" ? "PostgreSQL" : "MySQL"}</span>
+                </label>
+              ))}
+            </div>
+          )}
+        </div>
+        <label className="field">
+          <span>When</span>
+          <select value={f.schedule.kind} onChange={(e) => sched({ kind: e.target.value as BackupJob["schedule"]["kind"] })}>
+            <option value="off">Only when I press Run</option>
+            <option value="hourly">Every hour</option>
+            <option value="daily">Every day</option>
+            <option value="weekly">Every week</option>
+          </select>
+        </label>
+        {f.schedule.kind !== "off" && (
+          <div className="field">
+            <span>At</span>
+            <div className="bk-time">
+              {f.schedule.kind === "weekly" && (
+                <select value={f.schedule.weekday} onChange={(e) => sched({ weekday: Number(e.target.value) })}>
+                  {DAYS.map((d, i) => (
+                    <option key={d} value={i}>
+                      {d}
+                    </option>
+                  ))}
+                </select>
+              )}
+              {f.schedule.kind !== "hourly" && (
+                <select value={f.schedule.hour} onChange={(e) => sched({ hour: Number(e.target.value) })}>
+                  {Array.from({ length: 24 }, (_, h) => (
+                    <option key={h} value={h}>
+                      {pad(h)}
+                    </option>
+                  ))}
+                </select>
+              )}
+              <select value={f.schedule.minute} onChange={(e) => sched({ minute: Number(e.target.value) })}>
+                {[0, 15, 30, 45].map((m) => (
+                  <option key={m} value={m}>
+                    :{pad(m)}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        )}
+        <label className="field">
+          <span>Keep the last</span>
+          <input type="number" min={1} max={60} value={f.keep} onChange={(e) => setF({ ...f, keep: Number(e.target.value) })} />
+        </label>
+        <label className="field">
+          <span>Stored in (on the server)</span>
+          <input value={f.dest} spellCheck={false} onChange={(e) => setF({ ...f, dest: e.target.value })} />
+        </label>
+      </div>
+      {found && !found.hasCron && f.schedule.kind !== "off" && <div className="error-box">cron is not installed on this server, so a schedule cannot be set. Install cron from the Software app first.</div>}
+      {f.schedule.kind !== "off" && <p className="muted small">A schedule installs a small script and a cron entry on the server, so backups also run while EdgePane is closed. Both are removed if you delete the backup.</p>}
+      {error && <div className="error-box">{error}</div>}
+    </Modal>
+  );
+}
+
+function RestoreBackup({ id, job, onClose, onStart }: { id: string; job: BackupView; onClose: () => void; onStart: (title: string, begin: (run: string) => Promise<unknown>) => void }) {
+  const toast = useToast();
+  const [items, setItems] = useState<BackupItem[] | null>(null);
+  const [stamp, setStamp] = useState("");
+  const [files, setFiles] = useState(job.paths.length > 0);
+  const [dbs, setDbs] = useState<BackupDb[]>([]);
+  const [original, setOriginal] = useState(false);
+  const [sure, setSure] = useState(false);
+
+  const load = useCallback(() => {
+    api
+      .backupList(id, job.id)
+      .then((l) => {
+        setItems(l);
+        setStamp((s) => (l.some((x) => x.stamp === s) ? s : l[0]?.stamp || ""));
+      })
+      .catch((e) => (toast(errText(e), "error"), setItems([])));
+  }, [id, job.id, toast]);
+  useEffect(load, [load]);
+
+  const item = items?.find((x) => x.stamp === stamp);
+  const hasFiles = !!item?.files.includes("files.tar.gz");
+  const dbOf = (d: BackupDb) => item?.files.includes(`db-${d.engine}-${d.name}.sql.gz`);
+  const when = (s: string) => `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)} ${s.slice(9, 11)}:${s.slice(11, 13)}`;
+  const nothing = !(files && hasFiles) && dbs.length === 0;
+
+  const go = () => {
+    if (original && !sure) return setSure(true);
+    onStart(`Restoring ${job.name} (${when(stamp)})`, (run) => api.backupRestore(id, job.id, stamp, { files: files && hasFiles, databases: dbs, toOriginal: original }, run));
+  };
+
+  const download = async (name: string) => {
+    const p = await save({ defaultPath: `${job.name}-${stamp}-${name}` });
+    if (!p) return;
+    try {
+      await api.backupDownload(id, job.id, stamp, name, p);
+      toast("Saved to this computer.");
+    } catch (e) {
+      toast(errText(e), "error");
+    }
+  };
+
+  const remove = async () => {
+    try {
+      await api.backupRemove(id, job.id, stamp);
+      load();
+    } catch (e) {
+      toast(errText(e), "error");
+    }
+  };
+
+  return (
+    <Modal
+      title={`Restore · ${job.name}`}
+      onClose={onClose}
+      form
+      footer={
+        <>
+          <button className="btn ghost" onClick={onClose}>
+            Cancel
+          </button>
+          <button className={`btn ${original || dbs.length ? "danger" : "primary"}`} disabled={!stamp || nothing} onClick={go}>
+            {sure ? "Yes, overwrite and restore" : "Restore"}
+          </button>
+        </>
+      }
+    >
+      {items === null ? (
+        <p className="hint">Reading the backups on the server…</p>
+      ) : items.length === 0 ? (
+        <p className="hint">There are no backups yet. Run the backup first.</p>
+      ) : (
+        <>
+          <label className="field">
+            <span>Backup</span>
+            <select value={stamp} onChange={(e) => (setStamp(e.target.value), setSure(false))}>
+              {items.map((x) => (
+                <option key={x.stamp} value={x.stamp}>
+                  {when(x.stamp)} · {bytes(x.kb * 1024)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className="bk-restore">
+            {hasFiles && (
+              <label>
+                <input type="checkbox" checked={files} onChange={(e) => (setFiles(e.target.checked), setSure(false))} /> Folders ({job.paths.join(", ")})
+              </label>
+            )}
+            {files && hasFiles && (
+              <div className="bk-sub">
+                <label>
+                  <input type="radio" checked={!original} onChange={() => (setOriginal(false), setSure(false))} /> Into a new folder under /tmp (safe: nothing is overwritten)
+                </label>
+                <label>
+                  <input type="radio" checked={original} onChange={() => setOriginal(true)} /> Over the original folders (replaces files that changed since)
+                </label>
+              </div>
+            )}
+            {job.databases.filter(dbOf).map((d) => (
+              <label key={dbKey(d)}>
+                <input type="checkbox" checked={dbs.some((x) => dbKey(x) === dbKey(d))} onChange={(e) => (setDbs(e.target.checked ? [...dbs, d] : dbs.filter((x) => dbKey(x) !== dbKey(d))), setSure(false))} /> Database {d.name} <span className="muted small">replaces its current data</span>
+              </label>
+            ))}
+          </div>
+          {(original || dbs.length > 0) && <div className="error-box">Restoring {original && dbs.length ? "over the original folders and into the databases" : original ? "over the original folders" : "into the databases"} replaces what is there now. Take a fresh backup first if you may need today’s data.</div>}
+          <div className="bk-files">
+            <span className="muted small">Download to this computer</span>
+            {item?.files.filter((n) => n !== "manifest.txt").map((n) => (
+              <button key={n} className="pill" onClick={() => download(n)} title="Save this file to this computer">
+                ↓ {n}
+              </button>
+            ))}
+            <span className="grow" />
+            <button className="btn sm ghost" onClick={remove} title="Delete this one backup from the server">
+              Delete this backup
+            </button>
+          </div>
+        </>
+      )}
+    </Modal>
+  );
+}

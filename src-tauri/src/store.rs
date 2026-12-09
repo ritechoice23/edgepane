@@ -32,7 +32,7 @@ use crate::commands::{conn, AppState, Res};
 const MARKER: &str = ".edgepane";
 const SUBDIRS: [&str; 6] = ["audit", "snapshots", "state", "exports", "queries", "history"];
 /// Files directly under the root that belong to the data folder (moved with it).
-const ROOT_FILES: [&str; 10] = ["settings.json", "README.txt", MARKER, "manifest.json", "servers.json", "known_hosts.json", "vault.edgevault", "vault.edgevault.bak", "tunnels.json", "alert_rules.json"];
+const ROOT_FILES: [&str; 12] = ["settings.json", "README.txt", MARKER, "manifest.json", "servers.json", "known_hosts.json", "vault.edgevault", "vault.edgevault.bak", "tunnels.json", "alert_rules.json", "backups.json", "fleet.json"];
 const SNAP_MAX_BYTES: usize = 1_000_000;
 
 pub fn now() -> i64 {

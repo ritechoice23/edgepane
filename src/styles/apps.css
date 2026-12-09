@@ -279,3 +279,14 @@ textarea.mono { font: 11px var(--font-mono); min-height: 96px; resize: vertical;
 /* Tunnels */
 .field.check-field { justify-content: flex-end; }
 .svc-desc.mono { font-family: var(--mono, ui-monospace, monospace); }
+
+/* backups */
+.bk .svc-desc { white-space: normal; }
+.bk-suggest { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.bk-suggest .pill { cursor: pointer; font-family: var(--mono, monospace); }
+.bk-dbs, .bk-restore { display: flex; flex-direction: column; gap: 6px; margin-top: 4px; }
+.bk-dbs label, .bk-restore label, .bk-sub label { display: flex; align-items: center; gap: 8px; }
+.bk-sub { display: flex; flex-direction: column; gap: 4px; margin: 0 0 4px 24px; font-size: var(--fs-sm); }
+.bk-time { display: flex; gap: 6px; }
+.bk-files { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 12px; }
+.bk-files .pill { cursor: pointer; }
