@@ -2,6 +2,20 @@
 
 The text under each version heading is what the in-app update card shows (up to eight lines), so keep the first lines short and plain.
 
+## 0.2.0
+
+Reach more servers, and keep an eye on them.
+
+- Sign in with your SSH agent, or connect through a jump server (bastion)
+- Lost connections reconnect by themselves
+- New Tunnels app for saved local port forwards
+- Import servers from your SSH config, PuTTY, FileZilla or a CSV/JSON file
+- Saved passwords can come along into the encrypted vault
+- Disk-full forecast, failed sign-in and pending-restart alerts, plus services to keep running
+- Snooze alerts, per-server alert rules and quiet hours; history now survives a restart
+
+Imports refuse key files on network shares, and imported names are checked before they are saved.
+
 ## 0.1.1
 
 EdgePane now keeps itself up to date.
