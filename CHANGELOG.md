@@ -10,6 +10,7 @@ EdgePane now keeps itself up to date.
 - Every update is signed and verified before it installs
 - Updates install when you quit, or when you choose Restart now
 - Settings → Updates shows your version and lets you check by hand
+- EdgePane always opens maximized; use the window button to restore it
 
 This is the first version that can update itself. If you installed 0.1.0, install this one by hand once.
 
