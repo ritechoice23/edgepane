@@ -258,3 +258,15 @@ body.dragging .win { pointer-events: auto; }
 .srv-time-set { display: flex; flex-direction: column; gap: 4px; }
 .srv-time-set > div { display: flex; gap: 6px; }
 .srv-time-set input { flex: 1; min-width: 0; }
+
+/* The popup's generic button rule (full width, no background) must not reach the controls inside "Server time". */
+.cal-pop { min-width: 292px; }
+.cal-day { width: 28px; height: 28px; line-height: 28px; justify-self: center; }
+.cal-pop .srv-time button.switch { display: block; width: 34px; height: 20px; padding: 0; flex: none; gap: 0; border-radius: 99px; background: var(--fill-active); }
+.cal-pop .srv-time button.switch:hover:not(:disabled) { background: var(--fill-active); color: inherit; }
+.cal-pop .srv-time button.switch.on, .cal-pop .srv-time button.switch.on:hover:not(:disabled) { background: var(--ok); }
+.cal-pop .srv-time .btn { width: auto; flex: none; justify-content: center; padding: 0 14px; height: 28px; border: 1px solid var(--hair); background: var(--fill); color: var(--text); font-size: var(--fs-sm); }
+.cal-pop .srv-time .btn:hover:not(:disabled) { background: var(--fill-hover); color: var(--text); }
+.cal-pop .srv-time .btn:disabled { opacity: 0.5; }
+.srv-time-set input { height: 28px; font-size: var(--fs-sm); }
+.srv-time-row > span { min-width: 0; }
