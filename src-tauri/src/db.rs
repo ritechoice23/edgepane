@@ -44,7 +44,8 @@ const CELL_CAP: usize = 64 * 1024;
 
 pub struct DbSession {
     engine: Engine,
-    managed: bool,
+    /// the user agreed to let the app use sudo on this server (it signed in with its own account)
+    pub(crate) managed: bool,
     user: String,
     password: String,
     port: u16,

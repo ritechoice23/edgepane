@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { clearStore } from "../lib/replhistory.ts";
 import type {
   DbBuildArgs,
   DbBuildKind,
@@ -31,9 +32,16 @@ import type {
 export const dbCommands = {
   dbDetect: (id: string) => invoke<DbDetectOut>("db_detect", { id }),
   dbConnect: (id: string, engine: DbEngine, opts: DbConnectOpts = {}) => invoke<DbSessionInfo>("db_connect", { id, engine, opts }),
-  dbDisconnect: (id: string, engine: DbEngine) => invoke<void>("db_disconnect", { id, engine }),
+  dbDisconnect: (id: string, engine: DbEngine) => {
+    // replication history and events can quote server errors; do not keep them once the database is disconnected
+    clearStore(`${id}:${engine}`);
+    return invoke<void>("db_disconnect", { id, engine });
+  },
   dbForgetSaved: (id: string, engine: DbEngine) => invoke<void>("db_forget_saved", { id, engine }),
-  dbRemoveAccess: (id: string, engine: DbEngine) => invoke<void>("db_remove_access", { id, engine }),
+  dbRemoveAccess: (id: string, engine: DbEngine) => {
+    clearStore(`${id}:${engine}`);
+    return invoke<void>("db_remove_access", { id, engine });
+  },
   dbSetReadonly: (id: string, engine: DbEngine, readonly: boolean) => invoke<void>("db_set_readonly", { id, engine, readonly }),
   dbDatabases: (id: string, engine: DbEngine) => invoke<DbDatabase[]>("db_databases", { id, engine }),
   dbTree: (id: string, engine: DbEngine, db: string) => invoke<DbTree>("db_tree", { id, engine, db }),
