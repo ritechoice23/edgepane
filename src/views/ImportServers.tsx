@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, errText, open } from "../api.ts";
 import Modal from "../components/Modal.tsx";
 import { useToast } from "../components/Toast.tsx";
+import { useVault } from "../components/Vault.tsx";
 import type { ImportFound } from "../types/core.ts";
 
 export interface ImportServersProps {
@@ -18,12 +19,15 @@ interface Row {
   saved: boolean;
   via?: string;
   key_file?: boolean;
+  /** the source holds a saved password for it */
+  pw?: boolean;
 }
 
 interface Preview {
   rows: Row[];
   skipped: string[];
-  passwords: number;
+  /** passwords that could not be read */
+  unreadable: number;
   notes: string[];
 }
 
@@ -36,6 +40,8 @@ const addr = (user: string | null, host: string, port: number) => `${user || "ro
  */
 export default function ImportServers({ onClose, onDone }: ImportServersProps) {
   const toast = useToast();
+  const vault = useVault();
+  const [withPw, setWithPw] = useState(true);
   const [found, setFound] = useState<ImportFound[] | null>(null);
   const [tab, setTab] = useState("");
   const [file, setFile] = useState("");
@@ -51,16 +57,16 @@ export default function ImportServers({ onClose, onDone }: ImportServersProps) {
         let p: Preview;
         if (source === "ssh") {
           const l = await api.sshConfigScan();
-          p = { rows: l.map((h) => ({ key: h.alias, name: h.alias, addr: addr(h.user, h.host, h.port), saved: h.saved, via: h.proxyJump ? `via ${h.proxyJump}` : undefined, key_file: !!h.identityFile })), skipped: [], passwords: 0, notes: [] };
+          p = { rows: l.map((h) => ({ key: h.alias, name: h.alias, addr: addr(h.user, h.host, h.port), saved: h.saved, via: h.proxyJump ? `via ${h.proxyJump}` : undefined, key_file: !!h.identityFile })), skipped: [], unreadable: 0, notes: [] };
         } else {
           const s = await api.importScan(source, path);
-          p = { rows: s.candidates.map((c) => ({ key: String(c.index), name: c.name, addr: addr(c.user, c.host, c.port), saved: c.saved, key_file: !!c.keyPath })), skipped: s.skipped, passwords: s.passwordsIgnored, notes: s.notes };
+          p = { rows: s.candidates.map((c) => ({ key: String(c.index), name: c.name, addr: addr(c.user, c.host, c.port), saved: c.saved, key_file: !!c.keyPath, pw: c.hasPassword })), skipped: s.skipped, unreadable: s.passwordsUnreadable, notes: s.notes };
         }
         setPreview(p);
         setPick(new Set(p.rows.filter((r) => !r.saved).map((r) => r.key)));
       } catch (e) {
         toast(errText(e), "error");
-        setPreview({ rows: [], skipped: [], passwords: 0, notes: [] });
+        setPreview({ rows: [], skipped: [], unreadable: 0, notes: [] });
       }
     },
     [toast],
@@ -75,7 +81,7 @@ export default function ImportServers({ onClose, onDone }: ImportServersProps) {
         const first = f.find((x) => x.count > 0)?.id || "ssh";
         setTab(first);
         if (first !== "file") load(first);
-        else setPreview({ rows: [], skipped: [], passwords: 0, notes: [] });
+        else setPreview({ rows: [], skipped: [], unreadable: 0, notes: [] });
       })
       .catch((e) => {
         toast(errText(e), "error");
@@ -88,7 +94,7 @@ export default function ImportServers({ onClose, onDone }: ImportServersProps) {
     if (id === "file") {
       if (file) load("file", file);
       else {
-        setPreview({ rows: [], skipped: [], passwords: 0, notes: [] });
+        setPreview({ rows: [], skipped: [], unreadable: 0, notes: [] });
         setPick(new Set());
       }
     } else load(id);
@@ -112,7 +118,13 @@ export default function ImportServers({ onClose, onDone }: ImportServersProps) {
   const run = async () => {
     setBusy(true);
     try {
-      const r = tab === "ssh" ? await api.sshConfigImport([...pick]) : await api.importCommit(tab, tab === "file" ? file : undefined, [...pick].map(Number));
+      // saved passwords go into the encrypted vault, so it has to be unlocked (or created) first
+      const savePw = withPw && pickedPw > 0;
+      if (savePw && !(await vault.require())) {
+        toast("Nothing imported: the vault stayed locked.", "info");
+        return;
+      }
+      const r = tab === "ssh" ? await api.sshConfigImport([...pick]) : await api.importCommit(tab, tab === "file" ? file : undefined, [...pick].map(Number), savePw);
       toast(r.added ? `Added ${r.added} ${r.added === 1 ? "server" : "servers"}${r.skipped ? ` (${r.skipped} already saved)` : ""}.` : "Nothing new to add.");
       if (r.added) onDone();
       onClose();
@@ -124,16 +136,19 @@ export default function ImportServers({ onClose, onDone }: ImportServersProps) {
   };
 
   const current = found?.find((f) => f.id === tab);
+  // how many of the ticked servers have a saved password in the source
+  const pickedPw = preview ? preview.rows.filter((r) => r.pw && pick.has(r.key)).length : 0;
+  const anyPw = !!preview && preview.rows.some((r) => r.pw && !r.saved);
   const hint = useMemo(() => {
     if (tab === "ssh") return "Servers with an IdentityFile sign in with that key file; the rest use your SSH agent. Jump hosts (ProxyJump) are added too.";
-    return "Servers with a key file sign in with it; the rest ask for a password when you connect. Passwords in the source are never read.";
+    return "Servers with a key file sign in with it; the rest use a saved password or ask for one when you connect.";
   }, [tab]);
 
   return (
     <Modal
       title="Import servers"
       onClose={onClose}
-      wide
+      className="import-dlg"
       footer={
         <>
           <button className="btn ghost" onClick={onClose}>
@@ -182,6 +197,7 @@ export default function ImportServers({ onClose, onDone }: ImportServersProps) {
                       <span className="ssh-import-addr">{r.addr}</span>
                       {r.via && <span className="pill">{r.via}</span>}
                       {r.key_file && <span className="pill">key</span>}
+                      {r.pw && <span className="pill">password</span>}
                       {r.saved && <span className="pill ok">saved</span>}
                     </label>
                   </li>
@@ -189,7 +205,16 @@ export default function ImportServers({ onClose, onDone }: ImportServersProps) {
               </ul>
             </>
           )}
-          {preview && preview.passwords > 0 && <p className="hint">{preview.passwords} saved {preview.passwords === 1 ? "password was" : "passwords were"} found and ignored. They are not imported.</p>}
+          {anyPw && (
+            <label className="import-pw">
+              <input type="checkbox" checked={withPw} onChange={(e) => setWithPw(e.target.checked)} />
+              <span>
+                Also import saved passwords <em>({pickedPw} selected)</em>
+                <small>They are kept in EdgePane's encrypted vault, never in the server list.</small>
+              </span>
+            </label>
+          )}
+          {preview && preview.unreadable > 0 && <p className="hint">{preview.unreadable} saved {preview.unreadable === 1 ? "password" : "passwords"} could not be read because {preview.unreadable === 1 ? "it is" : "they are"} protected by a master password in the other app.</p>}
           {preview?.notes.map((n) => (
             <p key={n} className="hint">
               {n}

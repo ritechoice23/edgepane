@@ -1,9 +1,10 @@
 //! Bring servers in from other tools: PuTTY (saved sessions in the Windows registry), FileZilla (its site manager)
 //! and any CSV or JSON file. The OpenSSH config has its own module (`sshconfig`) because of jump hosts.
 //!
-//! Only names, addresses, ports, user names and key file paths come across. Passwords found in these sources are
-//! counted and ignored: they never reach EdgePane's storage. A server that has no key file asks for its password
-//! when you connect. Nothing in the source is changed.
+//! Names, addresses, ports, user names and key file paths come across. A saved password (FileZilla, or a password
+//! column) is imported only when the user ticks the box, and goes straight into the encrypted vault: it is never
+//! sent to the page or written to the server list. With a key file it is saved as that key's passphrase. Nothing in
+//! the source is changed.
 
 use std::collections::HashMap;
 
@@ -13,13 +14,22 @@ use tauri::State;
 use crate::commands::{read_profiles, write_profiles, AppState, Profile, Res};
 
 /// One server read from a source, before it is checked.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Default, PartialEq)]
 struct Parsed {
     name: String,
     host: String,
     port: u16,
     user: Option<String>,
     key_path: Option<String>,
+    /// the saved password (or, with a key file, its passphrase). Goes only into the encrypted vault, never to the page.
+    password: Option<String>,
+}
+
+// A password must not end up in a log or a panic message by way of {:?}.
+impl std::fmt::Debug for Parsed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Parsed").field("name", &self.name).field("host", &self.host).field("port", &self.port).field("user", &self.user).field("key_path", &self.key_path).field("password", &self.password.as_ref().map(|_| "<hidden>")).finish()
+    }
 }
 
 /// What a parser found.
@@ -28,8 +38,8 @@ struct Outcome {
     items: Vec<Parsed>,
     /// entries that were left out, each with the reason
     skipped: Vec<String>,
-    /// how many passwords the source held (never read into the app)
-    passwords: usize,
+    /// saved passwords the source held that could not be read (FileZilla protects them with a master password)
+    unreadable: usize,
     notes: Vec<String>,
 }
 
@@ -139,6 +149,7 @@ fn parse_putty(reg: &str) -> Outcome {
             port: v.get("PortNumber").and_then(|p| p.parse().ok()).filter(|p| *p > 0).unwrap_or(22),
             user,
             key_path: text(v.get("PublicKeyFile").map(String::as_str)),
+            password: None,
         });
     }
     out
@@ -171,6 +182,40 @@ fn tag<'a>(s: &'a str, name: &str) -> Option<&'a str> {
     Some(&s[start..end])
 }
 
+enum Pass {
+    None,
+    Plain(String),
+    /// protected with a master password, or in a form this cannot read
+    Unreadable,
+}
+
+/// A site's saved password. FileZilla stores it base64-encoded, not encrypted, unless a master password is set
+/// (`encoding="crypt"`), which cannot be read without that password.
+fn filezilla_password(block: &str) -> Pass {
+    let Some(at) = block.find("<Pass") else { return Pass::None };
+    let rest = &block[at + 5..];
+    let Some(close) = rest.find('>') else { return Pass::None };
+    let (attrs, after) = (&rest[..close], &rest[close + 1..]);
+    if attrs.ends_with('/') {
+        return Pass::None; // <Pass/>
+    }
+    let body = after.split("</Pass>").next().unwrap_or("");
+    if body.trim().is_empty() {
+        return Pass::None;
+    }
+    if attrs.contains("encoding=\"base64\"") {
+        use base64::Engine;
+        return match base64::engine::general_purpose::STANDARD.decode(body.trim()).ok().and_then(|b| String::from_utf8(b).ok()) {
+            Some(p) if !p.is_empty() => Pass::Plain(p),
+            _ => Pass::Unreadable,
+        };
+    }
+    if attrs.contains("encoding=") {
+        return Pass::Unreadable;
+    }
+    Pass::Plain(xml_unescape(body.trim()))
+}
+
 /// Read FileZilla's `sitemanager.xml`. Only SFTP sites are SSH servers.
 fn parse_filezilla(xml: &str) -> Outcome {
     let mut out = Outcome::default();
@@ -178,9 +223,6 @@ fn parse_filezilla(xml: &str) -> Outcome {
         let block = block.split("</Server>").next().unwrap_or(block);
         let get = |n: &str| tag(block, n).map(xml_unescape);
         let name = text(get("Name").as_deref()).or_else(|| text(get("Host").as_deref())).unwrap_or_default();
-        if block.contains("<Pass") {
-            out.passwords += 1;
-        }
         let proto = get("Protocol").unwrap_or_else(|| "0".into());
         if proto.trim() != "1" {
             let kind = match proto.trim() {
@@ -197,12 +239,21 @@ fn parse_filezilla(xml: &str) -> Outcome {
             out.skipped.push(format!("{name}: no host name"));
             continue;
         };
+        let password = match filezilla_password(block) {
+            Pass::None => None,
+            Pass::Plain(p) => Some(p),
+            Pass::Unreadable => {
+                out.unreadable += 1;
+                None
+            }
+        };
         out.items.push(Parsed {
             name,
             host,
             port: get("Port").and_then(|p| p.trim().parse().ok()).filter(|p| *p > 0).unwrap_or(22),
             user: text(get("User").as_deref()),
             key_path: text(get("Keyfile").as_deref()),
+            password,
         });
     }
     out
@@ -273,9 +324,6 @@ fn from_records(records: Vec<(String, Vec<(&'static str, String)>)>, unknown: Ve
     }
     for (label, fields) in records {
         let get = |f: &str| fields.iter().find(|(k, v)| *k == f && !v.trim().is_empty()).map(|(_, v)| v.trim().to_string());
-        if get("password").is_some() {
-            out.passwords += 1;
-        }
         if let Some(proto) = get("protocol") {
             let p = proto.to_lowercase();
             if !matches!(p.as_str(), "ssh" | "ssh2" | "sftp" | "ssh-2" | "0") && p.chars().all(|c| c.is_alphabetic()) {
@@ -297,7 +345,7 @@ fn from_records(records: Vec<(String, Vec<(&'static str, String)>)>, unknown: Ve
                 }
             },
         };
-        out.items.push(Parsed { name: get("name").unwrap_or_else(|| host.clone()), host, port, user: get("user"), key_path: get("key") });
+        out.items.push(Parsed { name: get("name").unwrap_or_else(|| host.clone()), host, port, user: get("user"), key_path: get("key"), password: get("password") });
     }
     out
 }
@@ -411,6 +459,8 @@ pub struct Candidate {
     pub port: u16,
     pub user: Option<String>,
     pub key_path: Option<String>,
+    /// the source has a saved password for it (the password itself is never sent to the page)
+    pub has_password: bool,
     /// a server with the same address, port and user is already saved (or repeats an earlier entry)
     pub saved: bool,
 }
@@ -420,7 +470,8 @@ pub struct Candidate {
 pub struct Scan {
     pub candidates: Vec<Candidate>,
     pub skipped: Vec<String>,
-    pub passwords_ignored: usize,
+    /// passwords that could not be read (FileZilla master password)
+    pub passwords_unreadable: usize,
     pub notes: Vec<String>,
 }
 
@@ -432,7 +483,7 @@ fn same(p: &Profile, c: &Parsed) -> bool {
 /// Check an outcome and mark what is already saved. The index of each candidate is its place in `Outcome::items`,
 /// which is what `import_commit` is given back.
 fn build_scan(o: Outcome, saved: &[Profile]) -> (Scan, Vec<Parsed>) {
-    let mut scan = Scan { skipped: o.skipped, passwords_ignored: o.passwords, notes: o.notes, ..Default::default() };
+    let mut scan = Scan { skipped: o.skipped, passwords_unreadable: o.unreadable, notes: o.notes, ..Default::default() };
     let mut kept: Vec<Parsed> = Vec::new();
     for p in o.items {
         if let Err(why) = check(&p) {
@@ -440,7 +491,7 @@ fn build_scan(o: Outcome, saved: &[Profile]) -> (Scan, Vec<Parsed>) {
             continue;
         }
         let dup = saved.iter().any(|s| same(s, &p)) || kept.iter().any(|k| k.host.eq_ignore_ascii_case(&p.host) && k.port == p.port && k.user == p.user);
-        scan.candidates.push(Candidate { index: kept.len(), name: p.name.clone(), host: p.host.clone(), port: p.port, user: p.user.clone(), key_path: p.key_path.clone(), saved: dup });
+        scan.candidates.push(Candidate { index: kept.len(), name: p.name.clone(), host: p.host.clone(), port: p.port, user: p.user.clone(), key_path: p.key_path.clone(), has_password: p.password.is_some(), saved: dup });
         kept.push(p);
     }
     (scan, kept)
@@ -501,11 +552,12 @@ pub struct Added {
 
 /// Save the chosen candidates. The source is read again here rather than trusting what the page sends back.
 #[tauri::command]
-pub fn import_commit(state: State<'_, AppState>, source: String, path: Option<String>, indexes: Vec<usize>) -> Res<Added> {
+pub fn import_commit(state: State<'_, AppState>, source: String, path: Option<String>, indexes: Vec<usize>, with_passwords: bool) -> Res<Added> {
     let _g = state.profiles_io.lock().unwrap();
     let mut profiles = read_profiles(&state);
     let (_, kept) = build_scan(outcome(&source, path.as_deref())?, &profiles);
     let (mut added, mut skipped) = (0usize, 0usize);
+    let mut secrets: Vec<(String, crate::vault::Secret)> = Vec::new();
     for i in indexes {
         let Some(p) = kept.get(i) else { continue };
         if profiles.iter().any(|s| same(s, p)) {
@@ -513,8 +565,14 @@ pub fn import_commit(state: State<'_, AppState>, source: String, path: Option<St
             continue;
         }
         added += 1;
+        let id = crate::sshconfig::new_id(added);
+        if let (true, Some(pw)) = (with_passwords, p.password.clone()) {
+            // with a key file the saved password is the key's passphrase
+            let s = if p.key_path.is_some() { crate::vault::Secret { passphrase: Some(pw), ..Default::default() } } else { crate::vault::Secret { password: Some(pw), ..Default::default() } };
+            secrets.push((id.clone(), s));
+        }
         profiles.push(Profile {
-            id: crate::sshconfig::new_id(added),
+            id,
             name: p.name.clone(),
             host: p.host.clone(),
             port: p.port,
@@ -527,8 +585,17 @@ pub fn import_commit(state: State<'_, AppState>, source: String, path: Option<St
     }
     let mut notes = Vec::new();
     if added > 0 {
+        // the vault first: if it is locked nothing is written and the page can ask for the master password
+        let saved = secrets.len();
+        if saved > 0 {
+            state.vault.put_many(secrets)?;
+        }
         write_profiles(&state, &profiles)?;
-        notes.push("No passwords were imported. EdgePane asks for them when you connect.".into());
+        if saved > 0 {
+            notes.push(format!("{saved} {} saved in the encrypted vault.", if saved == 1 { "password was" } else { "passwords were" }));
+        } else {
+            notes.push("EdgePane asks for passwords when you connect.".into());
+        }
     }
     Ok(Added { added, skipped, notes })
 }
@@ -625,10 +692,24 @@ HKEY_CURRENT_USER\Software\SimonTatham\PuTTY\Sessions\empty
     }
 
     #[test]
-    fn filezilla_passwords_are_counted_never_read() {
+    fn filezilla_base64_passwords_are_read_and_hidden_from_debug() {
         let o = parse_filezilla(FZ);
-        assert_eq!(o.passwords, 1);
-        assert!(!format!("{o:?}").contains("c2VjcmV0"));
+        assert_eq!(o.items[0].password.as_deref(), Some("secret"));
+        assert_eq!(o.items[1].password, None);
+        assert_eq!(o.unreadable, 0);
+        assert!(!format!("{o:?}").contains("secret"));
+    }
+
+    #[test]
+    fn filezilla_password_forms() {
+        let p = |x: &str| filezilla_password(&format!("<Host>h</Host>{x}<User>u</User>"));
+        assert!(matches!(p("<Pass encoding=\"base64\">cGFzcyAmIG9r</Pass>"), Pass::Plain(s) if s == "pass & ok"));
+        assert!(matches!(p("<Pass encoding=\"crypt\" encryption=\"x\">AAAA</Pass>"), Pass::Unreadable));
+        assert!(matches!(p("<Pass encoding=\"base64\">!!!notbase64</Pass>"), Pass::Unreadable));
+        assert!(matches!(p("<Pass>plain &amp; simple</Pass>"), Pass::Plain(s) if s == "plain & simple"));
+        assert!(matches!(p("<Pass/>"), Pass::None));
+        assert!(matches!(p("<Pass encoding=\"base64\"></Pass>"), Pass::None));
+        assert!(matches!(p(""), Pass::None));
     }
 
     #[test]
@@ -639,7 +720,8 @@ HKEY_CURRENT_USER\Software\SimonTatham\PuTTY\Sessions\empty
         assert_eq!((o.items[0].name.as_str(), o.items[0].port, o.items[0].user.as_deref()), ("Web, main", 2200, Some("deploy")));
         assert_eq!((o.items[1].port, o.items[1].user.clone()), (22, None));
         // the telnet row's password is counted too: it was in the file
-        assert_eq!(o.passwords, 2);
+        assert_eq!(o.items[0].password.as_deref(), Some("hunter2"));
+        assert_eq!(o.items[1].password, None);
         assert!(o.skipped.iter().any(|s| s.contains("telnet")));
     }
 
@@ -664,7 +746,7 @@ HKEY_CURRENT_USER\Software\SimonTatham\PuTTY\Sessions\empty
     fn json_arrays_and_wrapped_lists() {
         let a = parse_file(r#"[{"name":"web","host":"10.0.0.1","port":2200,"user":"deploy","key":"~/.ssh/id","password":"x","group":"g"},{"address":"db"}]"#);
         assert_eq!(a.items.len(), 2);
-        assert_eq!((a.items[0].port, a.passwords), (2200, 1));
+        assert_eq!((a.items[0].port, a.items[0].password.as_deref()), (2200, Some("x")));
         assert_eq!(a.items[1].name, "db");
         let w = parse_file(r#"{"servers":[{"ip":"1.2.3.4"}]}"#);
         assert_eq!(w.items.len(), 1);
@@ -674,7 +756,7 @@ HKEY_CURRENT_USER\Software\SimonTatham\PuTTY\Sessions\empty
 
     #[test]
     fn hostile_values_are_refused() {
-        let bad = |host: &str, user: Option<&str>| check(&Parsed { name: "x".into(), host: host.into(), port: 22, user: user.map(String::from), key_path: None });
+        let bad = |host: &str, user: Option<&str>| check(&Parsed { name: "x".into(), host: host.into(), port: 22, user: user.map(String::from), key_path: None, password: None });
         assert!(bad("ok.example.com", Some("root")).is_ok());
         assert!(bad("a b", None).is_err());
         assert!(bad("-oProxyCommand=x", None).is_err());
@@ -690,10 +772,10 @@ HKEY_CURRENT_USER\Software\SimonTatham\PuTTY\Sessions\empty
         let saved = vec![Profile { id: "s1".into(), name: "old".into(), host: "10.0.0.1".into(), port: 22, user: "root".into(), auth: "password".into(), key_path: None, jump: None, meta: None }];
         let o = Outcome {
             items: vec![
-                Parsed { name: "a".into(), host: "10.0.0.1".into(), port: 22, user: None, key_path: None },
-                Parsed { name: "b".into(), host: "10.0.0.2".into(), port: 22, user: Some("u".into()), key_path: None },
-                Parsed { name: "c".into(), host: "10.0.0.2".into(), port: 22, user: Some("u".into()), key_path: None },
-                Parsed { name: "bad".into(), host: "a b".into(), port: 22, user: None, key_path: None },
+                Parsed { name: "a".into(), host: "10.0.0.1".into(), port: 22, user: None, key_path: None, password: None },
+                Parsed { name: "b".into(), host: "10.0.0.2".into(), port: 22, user: Some("u".into()), key_path: None, password: None },
+                Parsed { name: "c".into(), host: "10.0.0.2".into(), port: 22, user: Some("u".into()), key_path: None, password: None },
+                Parsed { name: "bad".into(), host: "a b".into(), port: 22, user: None, key_path: None, password: None },
             ],
             ..Default::default()
         };

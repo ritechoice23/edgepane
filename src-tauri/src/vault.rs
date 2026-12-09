@@ -422,6 +422,17 @@ impl Vault {
         })
     }
 
+    /// Save several servers' secrets with one write (an import).
+    pub fn put_many(&self, items: Vec<(String, Secret)>) -> Res<()> {
+        self.mutate(|all| {
+            for (id, s) in items {
+                if !s.is_empty() {
+                    all.insert(id, s);
+                }
+            }
+        })
+    }
+
     pub fn remove(&self, id: &str) -> Res<()> {
         if self.lock_state().is_none() {
             return Ok(());

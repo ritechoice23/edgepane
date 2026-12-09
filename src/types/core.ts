@@ -422,6 +422,8 @@ export interface ImportCandidate {
   port: number;
   user: string | null;
   keyPath: string | null;
+  /** the source has a saved password for it (the password itself never reaches the page) */
+  hasPassword: boolean;
   /** already saved, or repeats an earlier entry */
   saved: boolean;
 }
@@ -430,6 +432,7 @@ export interface ImportScan {
   candidates: ImportCandidate[];
   /** entries left out, each with the reason */
   skipped: string[];
-  passwordsIgnored: number;
+  /** passwords that could not be read (FileZilla master password) */
+  passwordsUnreadable: number;
   notes: string[];
 }

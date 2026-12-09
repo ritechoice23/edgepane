@@ -68,7 +68,7 @@ export const coreCommands = {
   trustJumpHost: (host: string, port: number, fingerprint: string) => invoke<void>("trust_jump_host", { host, port, fingerprint }),
   importDiscover: () => invoke<ImportFound[]>("import_discover"),
   importScan: (source: string, path?: string) => invoke<ImportScan>("import_scan", { source, path }),
-  importCommit: (source: string, path: string | undefined, indexes: number[]) => invoke<SshConfigImported>("import_commit", { source, path, indexes }),
+  importCommit: (source: string, path: string | undefined, indexes: number[], withPasswords: boolean) => invoke<SshConfigImported>("import_commit", { source, path, indexes, withPasswords }),
   sshConfigScan: () => invoke<SshConfigHost[]>("ssh_config_scan"),
   sshConfigImport: (aliases: string[]) => invoke<SshConfigImported>("ssh_config_import", { aliases }),
 

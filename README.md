@@ -16,7 +16,7 @@ Connect to a server and use it like a desktop: windows for Files, Terminal, Serv
 ## Quick start
 
 1. Install EdgePane (installer from the Releases page, once published) or build it yourself (below).
-2. **Add a server:** host, port, user, and a password, SSH key or your SSH agent. A server behind a bastion can be reached "through" another saved server, and `Import servers` finds the hosts in your `~/.ssh/config`, PuTTY and FileZilla, or reads a CSV/JSON file (passwords are never imported).
+2. **Add a server:** host, port, user, and a password, SSH key or your SSH agent. A server behind a bastion can be reached "through" another saved server, and `Import servers` finds the hosts in your `~/.ssh/config`, PuTTY and FileZilla, or reads a CSV/JSON file (saved passwords can come too, into the encrypted vault).
 3. **Verify the fingerprint.** The first time you connect, EdgePane shows the server's host-key fingerprint. Compare it with the one on the server (`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`) before choosing *Trust and connect*. It is pinned from then on, and a changed key is refused.
 4. Open an app: tail logs in **Logs**, edit a config in **Files** or **Server Settings** (validated before it is applied), manage the **Firewall**.
 
