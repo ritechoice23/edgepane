@@ -179,8 +179,15 @@ function Menu({ label, items, className = "", title }) {
   useEffect(() => {
     if (!open) return;
     const off = (e) => !ref.current?.contains(e.target) && setOpen(false);
-    window.addEventListener("pointerdown", off);
-    return () => window.removeEventListener("pointerdown", off);
+    const esc = (e) => e.key === "Escape" && setOpen(false);
+    window.addEventListener("pointerdown", off, true);
+    window.addEventListener("keydown", esc);
+    window.addEventListener("blur", off);
+    return () => {
+      window.removeEventListener("pointerdown", off, true);
+      window.removeEventListener("keydown", esc);
+      window.removeEventListener("blur", off);
+    };
   }, [open]);
 
   return (

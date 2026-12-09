@@ -5,6 +5,7 @@ import TopBar from "./TopBar.jsx";
 import Spotlight from "./Spotlight.jsx";
 import MissionControl from "./MissionControl.jsx";
 import ErrorBoundary from "../components/ErrorBoundary.jsx";
+import ContextMenu from "../components/ContextMenu.jsx";
 
 export default function Desktop({ session, onDisconnect, active = true, servers = [], activeId, onSwitch, onAddServer, onCloseServer, onHome, onAction, onSettings, launch, onLaunched }) {
   const [wins, setWins] = useState([]);
@@ -149,10 +150,30 @@ export default function Desktop({ session, onDisconnect, active = true, servers 
   ];
   desktopIcons.splice(1, 0, { key: "home", app: "files", label: "Home", props: { startPath: session.home }, glyph: "home" });
 
+  // Right-click: the menu depends on what was clicked. Windows own their own menus (a window that has none
+  // gets no menu at all); only the bare desktop and its icons answer here.
+  const closeMenu = useCallback(() => setMenu(null), []);
+
   const ctx = (e) => {
+    const t = e.target;
+    if (t.closest?.(".win")) {
+      // Keep the native menu where it is useful (text fields, terminal, selected text); otherwise hide it.
+      const editable = t.closest("input, textarea, select, [contenteditable='true'], .xterm, .cm-editor");
+      if (!editable && !window.getSelection()?.toString()) e.preventDefault();
+      return;
+    }
     e.preventDefault();
-    const r = deskRef.current.getBoundingClientRect();
-    setMenu({ x: e.clientX - r.left, y: e.clientY - r.top });
+    const icon = t.closest?.(".dicon");
+    if (icon) {
+      const i = desktopIcons.find((d) => d.key === icon.dataset.key);
+      if (i) {
+        setSelIcon(i.key);
+        setMenu({ x: e.clientX, y: e.clientY, items: [{ label: "Open", run: () => openApp(i.app, i.props) }] });
+        return;
+      }
+    }
+    setSelIcon(null);
+    setMenu({ x: e.clientX, y: e.clientY, items: menuItems });
   };
 
   const menuItems = [
@@ -198,7 +219,6 @@ export default function Desktop({ session, onDisconnect, active = true, servers 
         onPointerDown={(e) => {
           if (e.target === e.currentTarget || e.target.classList.contains("icons")) {
             setSelIcon(null);
-            setMenu(null);
           }
         }}
         onContextMenu={ctx}
@@ -215,7 +235,8 @@ export default function Desktop({ session, onDisconnect, active = true, servers 
             <div
               key={i.key}
               className={`dicon ${selIcon === i.key ? "sel" : ""}`}
-              onPointerDown={(e) => (e.stopPropagation(), setSelIcon(i.key), setMenu(null))}
+              data-key={i.key}
+              onPointerDown={(e) => (e.stopPropagation(), setSelIcon(i.key))}
               onDoubleClick={() => openApp(i.app, i.props)}
             >
               <AppIcon app={i.app} glyph={i.glyph} />
@@ -259,25 +280,7 @@ export default function Desktop({ session, onDisconnect, active = true, servers 
         {mc && <MissionControl wins={wins} focusId={focusId} focus={focus} close={close} openApp={openApp} onClose={() => setMc(false)} />}
         {spot && <Spotlight session={session} elevated={elevated || session.isRoot} openApp={openApp} onHome={onHome} onSettings={onSettings} onDisconnect={onDisconnect} onClose={() => setSpot(false)} />}
 
-        {menu && (
-          <div className="ctx" style={{ left: menu.x, top: menu.y }} onPointerDown={(e) => e.stopPropagation()}>
-            {menuItems.map((m, i) =>
-              m.sep ? (
-                <div key={i} className="ctx-sep" />
-              ) : (
-                <button
-                  key={i}
-                  onClick={() => {
-                    setMenu(null);
-                    m.run();
-                  }}
-                >
-                  {m.label}
-                </button>
-              )
-            )}
-          </div>
-        )}
+        {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={closeMenu} />}
       </div>
     </div>
   );

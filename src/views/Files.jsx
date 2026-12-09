@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, errText, open, save } from "../api.js";
 import Modal from "../components/Modal.jsx";
+import ContextMenu from "../components/ContextMenu.jsx";
 import { useToast } from "../components/Toast.jsx";
 import { FsIcon } from "../components/Icons.jsx";
 import Permissions from "../components/Permissions.jsx";
@@ -93,15 +94,7 @@ export default function Files({ session, elevated, startPath, openApp, setTitle 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [elevated]);
 
-  // close the context menu on any outside click / Escape
-  useEffect(() => {
-    if (!ctx) return;
-    const off = () => setCtx(null);
-    const esc = (e) => e.key === "Escape" && setCtx(null);
-    window.addEventListener("pointerdown", off);
-    window.addEventListener("keydown", esc);
-    return () => (window.removeEventListener("pointerdown", off), window.removeEventListener("keydown", esc));
-  }, [ctx]);
+  const closeCtx = useCallback(() => setCtx(null), []);
 
   const rows = useMemo(() => {
     const list = entries.filter((e) => hidden || !e.name.startsWith("."));
@@ -365,29 +358,7 @@ export default function Files({ session, elevated, startPath, openApp, setTitle 
         </div>
       </div>
 
-      {ctx && (
-        <div className="ctx ctx-fixed" style={{ left: ctx.x, top: ctx.y }} onPointerDown={(e) => e.stopPropagation()}>
-          {menuFor(ctx.entry)
-            .filter(Boolean)
-            .map((m, i) =>
-              m.sep ? (
-                <div key={i} className="ctx-sep" />
-              ) : (
-                <button
-                  key={i}
-                  className={m.danger ? "danger" : ""}
-                  onClick={() => {
-                    setCtx(null);
-                    m.run();
-                  }}
-                >
-                  {m.label}
-                  {m.hint && <span className="hint">{m.hint}</span>}
-                </button>
-              )
-            )}
-        </div>
-      )}
+      {ctx && <ContextMenu x={ctx.x} y={ctx.y} items={menuFor(ctx.entry)} onClose={closeCtx} />}
 
       {perm && (
         <Permissions
