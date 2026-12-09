@@ -1,0 +1,34 @@
+# Contributing
+
+## Set up
+
+Prerequisites: Node `^20.19 || >=22.12` (CI uses 22), the stable Rust toolchain (verified with 1.95), and on Windows the
+[WebView2 runtime](https://developer.microsoft.com/microsoft-edge/webview2/) and the MSVC build tools.
+
+```powershell
+npm ci
+npx tauri dev
+```
+
+## Check before opening a pull request
+
+```powershell
+npm run typecheck
+npm test
+npm run build
+cd src-tauri; cargo test
+```
+
+CI runs the same commands.
+
+## Guidelines
+
+- Keep a change focused; do not mix refactors with behaviour changes.
+- Anything that changes a server (writes a file, runs `sudo`, edits users or the firewall) must show the person what will change first and fail safely. Quote every value interpolated into a remote shell command with `sq()`.
+- Parsers and decision logic get unit tests (see the existing `*.test.ts` files and `#[cfg(test)]` modules in `src-tauri/src`).
+- Never log or persist passwords, passphrases or keys outside the vault.
+- Commit messages: one short imperative summary ("Add X", "Fix Y"), no "WIP" or "Checkpoint" commits on `main`.
+
+## Reporting security issues
+
+Use the private route in [SECURITY.md](SECURITY.md), not a public issue.

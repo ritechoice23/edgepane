@@ -5,20 +5,42 @@ import { UiIcon } from "../components/Icons.tsx";
 import { useToast } from "../components/Toast.tsx";
 import { parseErr } from "../lib/dbutil.ts";
 import { UsersPanel, ToolsPanel } from "./db/Admin.tsx";
+import type { ToolsInitial } from "./db/Admin.tsx";
 import { CreateDatabase, CreateTable, Prompt } from "./db/Forms.tsx";
 import SqlEditor from "./db/SqlEditor.tsx";
 import TableView from "./db/Table.tsx";
 import Sidebar from "./db/Sidebar.tsx";
+import type { SideTab } from "./db/Sidebar.tsx";
 import { Confirm, MenuButton, SqlPreview, errMsg } from "./db/ui.tsx";
+import type { DbCtx } from "./db/ui.tsx";
+import type { Session } from "../types/core.ts";
+import type { AppViewProps } from "../os/registry.tsx";
+import type { DbBuildArgs, DbBuildKind, DbConnectOpts, DbDatabase, DbDetectOut, DbEngine, DbObjectKind, DbSavedQuery, DbSessionInfo, DbTableKind } from "../types/db.ts";
 
-const NAMES = { mysql: "MySQL / MariaDB", postgres: "PostgreSQL" };
-const autoKey = (session, engine) => `edgepane.db.auto.${session.key}.${engine}`;
+const NAMES: Record<DbEngine, string> = { mysql: "MySQL / MariaDB", postgres: "PostgreSQL" };
+const autoKey = (session: Session, engine: DbEngine) => `edgepane.db.auto.${session.key}.${engine}`;
 
 // ----------------------------------------------------------------- connecting
 
-function CredsDialog({ engine, note, onSubmit, onClose }) {
-  const [f, setF] = useState({ engine, host: "127.0.0.1", port: engine === "postgres" ? 5432 : 3306, user: engine === "postgres" ? "postgres" : "root", password: "", remember: true });
-  const set = (k, v) => setF((p) => ({ ...p, [k]: v }));
+interface CredsForm {
+  engine: DbEngine;
+  host: string;
+  port: number;
+  user: string;
+  password: string;
+  remember: boolean;
+}
+
+interface CredsDialogProps {
+  engine: DbEngine;
+  note: string;
+  onSubmit: (f: CredsForm) => void;
+  onClose: () => void;
+}
+
+function CredsDialog({ engine, note, onSubmit, onClose }: CredsDialogProps) {
+  const [f, setF] = useState<CredsForm>({ engine, host: "127.0.0.1", port: engine === "postgres" ? 5432 : 3306, user: engine === "postgres" ? "postgres" : "root", password: "", remember: false });
+  const set = <K extends keyof CredsForm>(k: K, v: CredsForm[K]) => setF((p) => ({ ...p, [k]: v }));
   return (
     <Modal
       title="Sign in to a database"
@@ -41,7 +63,7 @@ function CredsDialog({ engine, note, onSubmit, onClose }) {
           <span>Engine</span>
           <select
             value={f.engine}
-            onChange={(e) => setF((p) => ({ ...p, engine: e.target.value, port: e.target.value === "postgres" ? 5432 : 3306, user: e.target.value === "postgres" ? "postgres" : "root" }))}
+            onChange={(e) => setF((p) => ({ ...p, engine: e.target.value as DbEngine, port: e.target.value === "postgres" ? 5432 : 3306, user: e.target.value === "postgres" ? "postgres" : "root" }))}
           >
             <option value="mysql">MySQL / MariaDB</option>
             <option value="postgres">PostgreSQL</option>
@@ -75,7 +97,14 @@ function CredsDialog({ engine, note, onSubmit, onClose }) {
   );
 }
 
-function SetupDialog({ engine, onEnable, onOwn, onClose }) {
+interface SetupDialogProps {
+  engine: DbEngine;
+  onEnable: () => void;
+  onOwn: () => void;
+  onClose: () => void;
+}
+
+function SetupDialog({ engine, onEnable, onOwn, onClose }: SetupDialogProps) {
   return (
     <Modal
       title={`Open ${NAMES[engine]} on this server`}
@@ -97,14 +126,24 @@ function SetupDialog({ engine, onEnable, onOwn, onClose }) {
   );
 }
 
-function Connect({ session, det, infos, onConnected, onRefresh }) {
+type Infos = Partial<Record<DbEngine, DbSessionInfo>>;
+
+interface ConnectProps {
+  session: Session;
+  det: DbDetectOut | null;
+  infos: Infos;
+  onConnected: (engine: DbEngine, info: DbSessionInfo) => void;
+  onRefresh: () => void;
+}
+
+function Connect({ session, det, infos, onConnected, onRefresh }: ConnectProps) {
   const toast = useToast();
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
-  const [setup, setSetup] = useState(null); // engine
-  const [creds, setCreds] = useState(null); // { engine, note }
+  const [setup, setSetup] = useState<DbEngine | null>(null);
+  const [creds, setCreds] = useState<{ engine: DbEngine; note: string } | null>(null);
 
-  const connect = async (engine, opts = {}) => {
+  const connect = async (engine: DbEngine, opts: DbConnectOpts = {}) => {
     setBusy(engine);
     setError("");
     try {
@@ -156,7 +195,10 @@ function Connect({ session, det, infos, onConnected, onRefresh }) {
             <span className={`pill ${e.running ? "ok" : "warn"}`}>{e.running ? "running" : "not running"}</span>
             {e.saved && <span className="pill">saved login</span>}
             {infos[e.engine] ? (
-              <button className="btn primary" onClick={() => onConnected(e.engine, infos[e.engine])}>
+              <button className="btn primary" onClick={() => {
+                  const inf = infos[e.engine];
+                  if (inf) onConnected(e.engine, inf);
+                }}>
                 Open
               </button>
             ) : (
@@ -171,7 +213,7 @@ function Connect({ session, det, infos, onConnected, onRefresh }) {
             <button className="btn ghost" onClick={() => setCreds({ engine: "mysql", note: "" })}>
               Connect to another database…
             </button>
-            {!det.canManage && engines.length > 0 && <span className="muted small">This SSH user has no sudo rights, so a database login is needed.</span>}
+            {!det.can_manage && engines.length > 0 && <span className="muted small">This SSH user has no sudo rights, so a database login is needed.</span>}
           </div>
         )}
       </div>
@@ -207,27 +249,87 @@ function Connect({ session, det, infos, onConnected, onRefresh }) {
 
 let tabSeq = 0;
 
-export default function Database({ session, active }) {
+type TableSub = "data" | "structure";
+interface TableTab {
+  kind: "table";
+  key: string;
+  title: string;
+  db: string;
+  schema: string;
+  table: string;
+  tkind: DbTableKind;
+  sub: TableSub;
+}
+interface QueryTab {
+  kind: "query";
+  key: string;
+  title: string;
+  id: string;
+  /** saved-query id once the tab is backed by a saved query */
+  qid?: string | null;
+  db: string;
+  schema: string;
+  sql: string;
+  /** the saved text, to tell whether the tab has unsaved changes */
+  base: string;
+}
+interface ObjectTab {
+  kind: "object";
+  key: string;
+  title: string;
+  db: string;
+  schema: string;
+  objKind: DbObjectKind;
+  name: string;
+}
+interface UsersTab {
+  kind: "users";
+  key: string;
+  title: string;
+}
+interface ToolsTab {
+  kind: "tools";
+  key: string;
+  title: string;
+  initial?: ToolsInitial;
+}
+type DbTab = TableTab | QueryTab | ObjectTab | UsersTab | ToolsTab;
+type WithOptionalKey<T> = T extends DbTab ? Omit<T, "key"> & { key?: string } : never;
+type NewTab = WithOptionalKey<DbTab>;
+type TabPatch = Partial<Omit<QueryTab, "kind" | "key">> & { sub?: TableSub };
+type TableActionKind = "rename" | "truncate" | "drop" | "dropview";
+
+type Dialog =
+  | { kind: "allow" }
+  | { kind: "closetab"; key: string; title: string }
+  | { kind: "delquery"; q: DbSavedQuery }
+  | { kind: "newdb" }
+  | { kind: "newtable"; db: string; schema: string }
+  | { kind: "sql"; stmts: string[]; title: string; danger: boolean; db: string; schema: string; after?: () => void }
+  | { kind: "rename"; db: string; schema: string; table: string }
+  | { kind: "remove" };
+
+export default function Database({ session, active }: AppViewProps) {
   const toast = useToast();
   const id = session.id;
-  const [det, setDet] = useState(null);
-  const [infos, setInfos] = useState({}); // engine -> info of an open database session
-  const [engine, setEngine] = useState(null); // the engine being worked on; null shows the connect page
-  const [dbs, setDbs] = useState([]);
+  const [det, setDet] = useState<DbDetectOut | null>(null);
+  const [infos, setInfos] = useState<Infos>({}); // engine -> info of an open database session
+  const [engine, setEngine] = useState<DbEngine | null>(null); // the engine being worked on; null shows the connect page
+  const [dbs, setDbs] = useState<DbDatabase[]>([]);
   const [rev, setRev] = useState(0);
-  const [tabs, setTabs] = useState([]);
-  const [cur, setCur] = useState(null);
-  const [dlg, setDlg] = useState(null);
+  const [tabs, setTabs] = useState<DbTab[]>([]);
+  const [cur, setCur] = useState<string | null>(null);
+  const [dlg, setDlg] = useState<Dialog | null>(null);
   const [error, setError] = useState("");
-  const [completion, setCompletion] = useState({}); // db -> { table: [] }
-  const [schemasOf, setSchemasOf] = useState({}); // db -> [schema]
-  const loadedTrees = useRef({});
-  const [side, setSide] = useState("databases"); // sidebar tab
+  const [completion, setCompletion] = useState<Record<string, Record<string, string[]>>>({}); // db -> { table: [] }
+  const [schemasOf, setSchemasOf] = useState<Record<string, string[]>>({}); // db -> [schema]
+  const loadedTrees = useRef<Record<string, boolean>>({});
+  const [side, setSide] = useState<SideTab>("databases"); // sidebar tab
   const [curDb, setCurDb] = useState(""); // the database being browsed
-  const [queries, setQueries] = useState([]); // saved queries of this server
+  const [queries, setQueries] = useState<DbSavedQuery[]>([]); // saved queries of this server
 
   const info = engine ? infos[engine] : null;
-  const ctx = useMemo(() => (info ? { id, engine, key: session.key, user: info.user, managed: info.managed, readonly: info.readonly } : null), [id, engine, info, session.key]);
+  const ctx = useMemo((): DbCtx | null => (info && engine ? { id, engine, key: session.key, user: info.user, managed: info.managed, readonly: info.readonly } : null), [id, engine, info, session.key]);
 
   const detect = useCallback(async () => {
     try {
@@ -271,7 +373,7 @@ export default function Database({ session, active }) {
   useEffect(() => {
     loadDbs();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [engine, rev, !!infos[engine]]);
+  }, [engine, rev, !!info]);
 
   const loadQueries = useCallback(async () => {
     if (!engine || !infos[engine]) return setQueries([]);
@@ -284,7 +386,7 @@ export default function Database({ session, active }) {
   useEffect(() => {
     loadQueries();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [engine, !!infos[engine]]);
+  }, [engine, !!info]);
 
   // A database that was dropped elsewhere stops being the current one.
   useEffect(() => {
@@ -299,7 +401,7 @@ export default function Database({ session, active }) {
     setRev((r) => r + 1);
   }, []);
 
-  const onConnected = (e, inf) => {
+  const onConnected = (e: DbEngine, inf: DbSessionInfo) => {
     setInfos((m) => ({ ...m, [e]: inf }));
     setEngine(e);
     setTabs([]);
@@ -311,6 +413,7 @@ export default function Database({ session, active }) {
   };
 
   const disconnect = async () => {
+    if (!engine) return;
     await api.dbDisconnect(id, engine).catch(() => {});
     setInfos((m) => ({ ...m, [engine]: undefined }));
     setEngine(null);
@@ -319,23 +422,27 @@ export default function Database({ session, active }) {
     detect();
   };
 
-  const setReadonly = async (ro) => {
+  const setReadonly = async (ro: boolean) => {
+    if (!engine) return;
     try {
       await api.dbSetReadonly(id, engine, ro);
-      setInfos((m) => ({ ...m, [engine]: { ...m[engine], readonly: ro } }));
+      setInfos((m) => {
+        const cur = m[engine];
+        return cur ? { ...m, [engine]: { ...cur, readonly: ro } } : m;
+      });
     } catch (e) {
       toast(errMsg(e), "error");
     }
   };
 
   // ---- tabs
-  const addTab = (t) => {
+  const addTab = (t: NewTab) => {
     const key = t.key || `t${++tabSeq}`;
     setTabs((l) => (l.some((x) => x.key === key) ? l : [...l, { ...t, key }]));
     setCur(key);
   };
-  const patchTab = useCallback((key, patch) => setTabs((l) => l.map((t) => (t.key === key ? { ...t, ...patch } : t))), []);
-  const closeTab = (key) => {
+  const patchTab = useCallback((key: string, patch: TabPatch) => setTabs((l) => l.map((t) => (t.key === key ? { ...t, ...patch } : t))), []);
+  const closeTab = (key: string) => {
     setTabs((l) => {
       const n = l.filter((t) => t.key !== key);
       setCur((c) => (c === key ? n[n.length - 1]?.key ?? null : c));
@@ -343,7 +450,8 @@ export default function Database({ session, active }) {
     });
   };
   const pg = engine === "postgres";
-  const openTable = (db, schema, table, kind, sub = "data") => {
+  const openTable = (db: string, schema: string, table: string, kind: DbTableKind, subName = "data") => {
+    const sub: TableSub = subName === "structure" ? "structure" : "data";
     const key = `tbl:${db}/${schema}/${table}`;
     if (tabs.some((t) => t.key === key)) {
       patchTab(key, { sub });
@@ -351,50 +459,51 @@ export default function Database({ session, active }) {
     }
     addTab({ key, kind: "table", title: table, db, schema, table, tkind: kind, sub });
   };
-  const openQuery = (db, schema = "", sql = "") => {
+  const openQuery = (db: string | undefined, schema = "", sql = "") => {
     const n = tabs.filter((t) => t.kind === "query").length + 1;
     addTab({ kind: "query", title: `Query ${n}`, id: `q${Date.now()}`, db: db ?? curDb ?? dbs[0]?.name ?? "", schema: schema || (pg ? "public" : ""), sql, base: "" });
   };
-  const openSaved = (q) => {
-    const open = tabs.find((t) => t.qid === q.id);
+  const openSaved = (q: DbSavedQuery) => {
+    const open = tabs.find((t) => t.kind === "query" && t.qid === q.id);
     if (open) return setCur(open.key);
-    addTab({ key: `sq:${q.id}`, kind: "query", title: q.name, id: `q${Date.now()}`, qid: q.id, db: q.db, schema: q.schema || (pg ? "public" : ""), sql: q.sql, base: q.sql });
+    addTab({ key: `sq:${q.id}`, kind: "query", title: q.name, id: `q${Date.now()}`, qid: q.id, db: q.db ?? "", schema: q.schema || (pg ? "public" : ""), sql: q.sql, base: q.sql });
   };
   // A query was saved from its tab: remember it and name the tab after it.
-  const querySaved = (tabKey, q) => {
+  const querySaved = (tabKey: string, q: DbSavedQuery) => {
     setQueries((l) => [...l.filter((x) => x.id !== q.id), q].sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase())));
     patchTab(tabKey, { qid: q.id, title: q.name, base: q.sql });
   };
-  const deleteSaved = async (q) => {
+  const deleteSaved = async (q: DbSavedQuery) => {
+    if (!engine) return;
     try {
       await api.dbQueryDelete(id, engine, q.id);
       setQueries((l) => l.filter((x) => x.id !== q.id));
-      setTabs((l) => l.map((t) => (t.qid === q.id ? { ...t, qid: null, base: "" } : t))); // an open tab stays, as an unsaved query
+      setTabs((l) => l.map((t) => (t.kind === "query" && t.qid === q.id ? { ...t, qid: null, base: "" } : t))); // an open tab stays, as an unsaved query
       toast(`Deleted “${q.name}”`);
     } catch (e) {
       toast(errMsg(e), "error");
     }
   };
-  const isDirty = (t) => t.kind === "query" && (t.sql || "") !== (t.base || "") && (!!t.qid || (t.sql || "").trim() !== "");
-  const askClose = (key) => {
+  const isDirty = (t: DbTab) => t.kind === "query" && (t.sql || "") !== (t.base || "") && (!!t.qid || (t.sql || "").trim() !== "");
+  const askClose = (key: string) => {
     const t = tabs.find((x) => x.key === key);
     if (t && isDirty(t)) setDlg({ kind: "closetab", key, title: t.title });
     else closeTab(key);
   };
-  const pickDb = (name) => {
+  const pickDb = (name: string) => {
     setCurDb(name);
     setSide("tables");
   };
-  const openObject = (db, schema, objKind, name) => addTab({ key: `obj:${db}/${schema}/${objKind}/${name}`, kind: "object", title: name, db, schema, objKind, name });
+  const openObject = (db: string, schema: string, objKind: DbObjectKind, name: string) => addTab({ key: `obj:${db}/${schema}/${objKind}/${name}`, kind: "object", title: name, db, schema, objKind, name });
 
   // Table names for completion in a query tab (loaded once per database).
   const wantCompletion = useCallback(
-    async (db) => {
+    async (db: string) => {
       if (!db || loadedTrees.current[db] || !engine) return;
       loadedTrees.current[db] = true;
       try {
         const t = await api.dbTree(id, engine, db);
-        const map = {};
+        const map: Record<string, string[]> = {};
         for (const s of t.schemas) for (const x of s.tables) map[x.name] = [];
         setCompletion((c) => ({ ...c, [db]: map }));
         setSchemasOf((c) => ({ ...c, [db]: t.schemas.map((s) => s.name) }));
@@ -405,20 +514,22 @@ export default function Database({ session, active }) {
     [id, engine]
   );
   const curTab = tabs.find((t) => t.key === cur);
+  const curQueryDb = curTab?.kind === "query" ? curTab.db : undefined;
   useEffect(() => {
     if (curTab?.kind === "query") wantCompletion(curTab.db);
-  }, [curTab?.kind, curTab?.db, wantCompletion, rev]);
+  }, [curTab?.kind, curQueryDb, wantCompletion, rev]);
 
   // ---- structure actions that start from the tree
-  const build = async (kind, args, title, danger, after) => {
+  const build = async (kind: DbBuildKind, args: DbBuildArgs, title: string, danger: boolean, after?: () => void) => {
+    if (!engine) return;
     try {
-      setDlg({ kind: "sql", stmts: await api.dbBuild(engine, kind, args), title, danger, db: args.db || "", schema: args.schema || "", after });
+      setDlg({ kind: "sql", stmts: await api.dbBuild(engine, kind, args), title, danger, db: typeof args.db === "string" ? args.db : "", schema: typeof args.schema === "string" ? args.schema : "", after });
     } catch (e) {
       toast(errMsg(e), "error");
     }
   };
-  const forgetTabs = (pred) => setTabs((l) => (setCur((c) => (l.find((t) => t.key === c && pred(t)) ? null : c)), l.filter((t) => !pred(t))));
-  const tableAction = (kind, db, schema, table) => {
+  const forgetTabs = (pred: (t: DbTab) => boolean) => setTabs((l) => (setCur((c) => (l.find((t) => t.key === c && pred(t)) ? null : c)), l.filter((t) => !pred(t))));
+  const tableAction = (kind: TableActionKind, db: string, schema: string, table: string) => {
     const gone = () => (forgetTabs((t) => t.kind === "table" && t.db === db && t.schema === schema && t.table === table), bump());
     if (kind === "rename") setDlg({ kind: "rename", db, schema, table });
     else if (kind === "truncate") build("truncate_table", { db, schema, table }, `Empty ${table}`, true, bump);
@@ -429,10 +540,10 @@ export default function Database({ session, active }) {
   if (!active && !det) return null;
 
   // ---- connect page
-  if (!engine || !info) return <Connect session={session} det={det} infos={infos} onConnected={onConnected} onRefresh={detect} />;
+  if (!engine || !info || !ctx) return <Connect session={session} det={det} infos={infos} onConnected={onConnected} onRefresh={detect} />;
 
-  const connectedEngines = Object.keys(infos).filter((k) => infos[k]);
-  const isUsers = (t) => t.kind === "users";
+  const connectedEngines = (Object.keys(infos) as DbEngine[]).filter((k) => infos[k]);
+  const isUsers = (t: DbTab) => t.kind === "users";
 
   return (
     <div className="db">
@@ -478,7 +589,7 @@ export default function Database({ session, active }) {
             { sep: true },
             { label: "Connect to another database…", run: () => setEngine(null) },
             { label: "Close this connection", run: disconnect },
-            ...(info.managed ? [{ sep: true }, { label: "Remove the automatic account…", run: () => setDlg({ kind: "remove" }), danger: true }] : []),
+            ...(info.managed ? [{ sep: true as const }, { label: "Remove the automatic account…", run: () => setDlg({ kind: "remove" }), danger: true }] : []),
             ...(det?.engines.find((e) => e.engine === engine)?.saved ? [{ label: "Forget the saved login", run: () => api.dbForgetSaved(id, engine).then(() => (toast("Saved login removed"), detect())) }] : []),
           ]}
         />
@@ -498,13 +609,13 @@ export default function Database({ session, active }) {
           onOpenQuery={openQuery}
           onNewDb={() => setDlg({ kind: "newdb" })}
           onNewTable={(db, schema) => setDlg({ kind: "newtable", db, schema })}
-          onDropDb={(name) => build("drop_database", { name }, `Drop database ${name}`, true, () => (forgetTabs((t) => t.db === name), bump()))}
+          onDropDb={(name) => build("drop_database", { name }, `Drop database ${name}`, true, () => (forgetTabs((t) => "db" in t && t.db === name), bump()))}
           onObject={openObject}
           onTableAction={tableAction}
           onBackup={(db) => addTab({ key: "tools", kind: "tools", title: "Server tools", initial: { tab: "backups", mode: "backup", db } })}
           onRestore={(db) => addTab({ key: "tools", kind: "tools", title: "Server tools", initial: { tab: "backups", mode: "restore", db } })}
           queries={queries}
-          activeQuery={curTab?.qid}
+          activeQuery={curTab?.kind === "query" ? curTab.qid ?? undefined : undefined}
           onOpenSaved={openSaved}
           onDeleteSaved={(q) => setDlg({ kind: "delquery", q })}
         />
@@ -513,7 +624,7 @@ export default function Database({ session, active }) {
             {tabs.map((t) => (
               <div key={t.key} className={`db-tab ${t.key === cur ? "on" : ""}`} onClick={() => setCur(t.key)} onAuxClick={(e) => e.button === 1 && askClose(t.key)}>
                 <UiIcon name={t.kind === "query" ? "terminal" : t.kind === "users" ? "users" : t.kind === "tools" ? "config" : "doc"} size={13} />
-                <span title={t.db ? `${t.db}${t.schema ? "." + t.schema : ""}` : ""}>{t.title}</span>
+                <span title={"db" in t && t.db ? `${t.db}${t.schema ? "." + t.schema : ""}` : ""}>{t.title}</span>
                 {isDirty(t) && <i className="db-dirty" title="Not saved" />}
                 <button
                   className="icon-btn"
@@ -617,7 +728,7 @@ export default function Database({ session, active }) {
   );
 }
 
-function ObjectSource({ ctx, t }) {
+function ObjectSource({ ctx, t }: { ctx: DbCtx; t: ObjectTab }) {
   const [text, setText] = useState("Loading…");
   useEffect(() => {
     api

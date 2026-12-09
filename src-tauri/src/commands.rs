@@ -78,6 +78,16 @@ fn guard_path(path: &str) -> Res<()> {
             "Refusing to modify '{path}': use an absolute path at least two levels deep"
         ));
     }
+    // System folders whose removal or move breaks the server; one level inside them is still blocked.
+    const PROTECTED: &[&str] = &[
+        "/usr/bin", "/usr/sbin", "/usr/lib", "/usr/lib64", "/usr/local", "/usr/share", "/usr/include",
+        "/var/lib", "/var/log", "/var/run", "/var/spool", "/var/cache", "/etc/ssh", "/etc/systemd",
+        "/etc/pam.d", "/etc/sudoers.d", "/etc/ssl", "/lib/modules", "/boot/grub", "/home/root",
+    ];
+    let clean = format!("/{}", path.split('/').filter(|p| !p.is_empty() && *p != ".").collect::<Vec<_>>().join("/"));
+    if PROTECTED.iter().any(|p| clean == *p) {
+        return Err(format!("Refusing to modify '{path}': it is a system folder the server needs"));
+    }
     Ok(())
 }
 
@@ -453,7 +463,7 @@ pub async fn write_text(
     // Keep the version being replaced so the edit can be reviewed and undone.
     store::capture(&state, &id, "file", &path, &format!("cat -- {}", sq(&path)), sudo, "before edit").await;
     let o = c
-        .run(&format!("cat > {}", sq(&path)), sudo, Some(content.into_bytes()))
+        .run(&crate::ssh::atomic_write_script(&path), sudo, Some(content.into_bytes()))
         .await?;
     if o.code == Some(0) {
         Ok(())

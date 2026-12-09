@@ -162,6 +162,43 @@ pub fn sq(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
 
+/// Shell script that writes stdin to `remote` all-or-nothing: the data goes to a temporary file next to the
+/// target and is moved into place only once it is complete, so a dropped connection or a full disk never leaves
+/// a truncated config behind. The existing owner and mode are kept and symlinks are followed. When the folder
+/// is not writable it falls back to writing the file in place (the old behaviour).
+pub fn atomic_write_script(remote: &str) -> String {
+    format!(
+        "p={p}; r=$(readlink -f -- \"$p\" 2>/dev/null) || r=; [ -n \"$r\" ] || r=$p\n\
+         t=\"$r.edgepane-$$.tmp\"\n\
+         if ( : > \"$t\" ) 2>/dev/null; then\n\
+         trap 'rm -f -- \"$t\"' EXIT\n\
+         cat > \"$t\" || exit 1\n\
+         if [ -e \"$r\" ]; then chmod --reference=\"$r\" -- \"$t\" 2>/dev/null; chown --reference=\"$r\" -- \"$t\" 2>/dev/null; fi\n\
+         mv -f -- \"$t\" \"$r\"\n\
+         else\n\
+         cat > \"$r\"\n\
+         fi",
+        p = sq(remote)
+    )
+}
+
+/// Turn a low-level connection failure into something a person can act on.
+fn explain_connect_error(host: &str, port: u16, raw: &str) -> String {
+    let l = raw.to_lowercase();
+    let hint = if l.contains("refused") {
+        "Nothing is accepting SSH connections there. Check the port and that the SSH service is running."
+    } else if l.contains("resolve") || l.contains("no such host") || l.contains("not known") || l.contains("dns") {
+        "The address could not be found. Check the spelling of the host name."
+    } else if l.contains("unreachable") || l.contains("no route") {
+        "The network cannot reach that address. Check your connection, VPN or the server's IP."
+    } else if l.contains("reset") || l.contains("closed") || l.contains("eof") {
+        "The server closed the connection. A firewall, fail2ban or a wrong port can cause this."
+    } else {
+        "Check the address, the port and that you are online."
+    };
+    format!("Could not connect to {host}:{port}. {hint} ({raw})")
+}
+
 pub fn expand_home(p: &str) -> PathBuf {
     if let Some(rest) = p.strip_prefix("~/").or_else(|| p.strip_prefix("~\\")) {
         if let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) {
@@ -198,7 +235,7 @@ impl Conn {
                     Some(HostKeyOutcome::Mismatch { expected, got }) => {
                         format!("HOSTKEY_MISMATCH|{expected}|{got}")
                     }
-                    None => format!("Could not connect to {}:{} ({e})", req.host, req.port),
+                    None => explain_connect_error(&req.host, req.port, &e.to_string()),
                 });
             }
         };
@@ -232,7 +269,10 @@ impl Conn {
             }
         };
         if !authed {
-            return Err("Authentication failed (check user, password or key)".into());
+            return Err(match &req.auth {
+                Auth::Password { .. } => "Sign-in failed: the user name or password was not accepted. The server may also have password sign-in turned off; try an SSH key.".into(),
+                _ => "Sign-in failed: the server did not accept this key for that user. Check the user name, the key file and its passphrase.".into(),
+            });
         }
 
         let mut conn = Conn {
@@ -356,7 +396,7 @@ impl Conn {
     /// Stream a local file to `remote` (via `cat`), optionally under sudo.
     pub async fn upload(&self, local: &str, remote: &str, sudo: bool) -> Result<(), String> {
         let file = tokio::fs::File::open(local).await.map_err(|e| e.to_string())?;
-        let (line, prefix) = self.wrap(&format!("cat > {}", sq(remote)), sudo);
+        let (line, prefix) = self.wrap(&atomic_write_script(remote), sudo);
         let mut ch = self.handle.channel_open_session().await.map_err(|e| e.to_string())?;
         ch.exec(true, line.as_str()).await.map_err(|e| e.to_string())?;
         if !prefix.is_empty() {
@@ -536,5 +576,42 @@ impl Conn {
             .handle
             .disconnect(Disconnect::ByApplication, "", "English")
             .await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn atomic_write_quotes_hostile_paths() {
+        let s = atomic_write_script("/etc/a b/it's;rm -rf x");
+        assert!(s.starts_with(r"p='/etc/a b/it'\''s;rm -rf x'"));
+        assert!(s.contains("mv -f -- \"$t\" \"$r\""));
+    }
+
+    #[test]
+    fn connect_errors_explain_the_fix() {
+        assert!(explain_connect_error("h", 22, "Connection refused").contains("SSH service"));
+        assert!(explain_connect_error("h", 22, "failed to lookup address").contains("Could not connect to h:22"));
+    }
+
+    /// Runs the generated script in a real POSIX shell: content lands, mode survives, no temp file is left.
+    #[cfg(unix)]
+    #[test]
+    fn atomic_write_replaces_file_and_keeps_mode() {
+        use std::{io::Write, os::unix::fs::PermissionsExt, process::{Command, Stdio}};
+        let dir = std::env::temp_dir().join(format!("edgepane-atomic-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("conf");
+        std::fs::write(&target, "old").unwrap();
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o640)).unwrap();
+        let mut child = Command::new("sh").arg("-c").arg(atomic_write_script(target.to_str().unwrap())).stdin(Stdio::piped()).spawn().unwrap();
+        child.stdin.take().unwrap().write_all(b"new contents").unwrap();
+        assert!(child.wait().unwrap().success());
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "new contents");
+        assert_eq!(std::fs::metadata(&target).unwrap().permissions().mode() & 0o777, 0o640);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

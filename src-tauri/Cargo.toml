@@ -1,6 +1,8 @@
 [package]
 name = "edgepane"
 version = "0.1.0"
+license = "MIT"
+authors = ["RTI Ritechoice Technology and Innovation <daramolatunde23@gmail.com>"]
 edition = "2024"
 
 [dependencies]

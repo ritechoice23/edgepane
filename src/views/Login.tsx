@@ -1,30 +1,53 @@
 import { useState } from "react";
+import type { ChangeEvent } from "react";
+import type { ConnectedReq } from "../App.tsx";
 import { api, errText, open, uid } from "../api.ts";
 import { BrandIcon, UiIcon } from "../components/Icons.tsx";
 import Modal from "../components/Modal.tsx";
 import { useToast } from "../components/Toast.tsx";
 import { useVault } from "../components/Vault.tsx";
 import { getMeta, osBrand } from "../lib/servermeta.ts";
+import type { ConnectReq, Connected, Profile, ProfileAuth } from "../types/core.ts";
 
-export const blankServer = () => ({ id: uid(), name: "", host: "", port: 22, user: "root", auth: "password", keyPath: "" });
+/** The editable fields of a server; the port stays text while it is being typed. */
+export interface ServerForm {
+  id: string;
+  name: string;
+  host: string;
+  port: number | string;
+  user: string;
+  auth: ProfileAuth;
+  keyPath: string;
+}
+
+export interface LoginProps {
+  initial?: Profile;
+  initialError?: string;
+  /** host key fingerprint the person is being asked to trust */
+  initialTrust?: string | null;
+  onConnected: (c: Connected, req: ConnectedReq, profile: Profile) => void;
+  onBack: () => void;
+}
+
+export const blankServer = (): ServerForm => ({ id: uid(), name: "", host: "", port: 22, user: "root", auth: "password", keyPath: "" });
 
 /** Sign in to a server (saved or new) on a page of its own. */
-export default function Login({ initial, initialError, initialTrust, onConnected, onBack }) {
+export default function Login({ initial, initialError, initialTrust, onConnected, onBack }: LoginProps) {
   const toast = useToast();
   const vault = useVault();
   const saved = !!(initial && initial.host);
-  const [form, setForm] = useState(initial ? { ...initial, keyPath: initial.keyPath || "" } : blankServer());
+  const [form, setForm] = useState<ServerForm>(initial ? { ...initial, keyPath: initial.keyPath || "" } : blankServer());
   const [secret, setSecret] = useState(""); // password or key passphrase
   const [sudoPw, setSudoPw] = useState("");
   const [save, setSave] = useState(true); // remember the server
-  const [saveLogin, setSaveLogin] = useState(true); // keep the password / key in the encrypted vault
+  const [saveLogin, setSaveLogin] = useState(false); // opt-in: keeping the password / key in the encrypted vault
   const [edit, setEdit] = useState(!saved);
   const [busy, setBusy] = useState(false);
-  const [trust, setTrust] = useState(initialTrust ? { fp: initialTrust, saved: true } : null); // { fp, saved? }
+  const [trust, setTrust] = useState<{ fp: string; saved?: boolean } | null>(initialTrust ? { fp: initialTrust, saved: true } : null);
   const [error, setError] = useState(initialError || "");
   const meta = saved ? getMeta(form.id) : null;
 
-  const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
+  const set = (k: "name" | "host" | "port" | "user" | "keyPath") => (e: ChangeEvent<HTMLInputElement>) => setForm({ ...form, [k]: e.target.value });
   const browseKey = async () => {
     const f = await open({ multiple: false, title: "Select private key" });
     if (typeof f === "string") setForm({ ...form, keyPath: f });
@@ -46,11 +69,11 @@ export default function Login({ initial, initialError, initialTrust, onConnected
   };
 
   /** Sign in with what the vault already holds (no typing). */
-  const viaVault = async (fp) => {
+  const viaVault = async (fp?: string) => {
     setBusy(true);
     setError("");
     try {
-      let c;
+      let c: Connected;
       try {
         c = await api.connectSaved(form.id, fp || null);
       } catch (e) {
@@ -58,20 +81,21 @@ export default function Login({ initial, initialError, initialTrust, onConnected
         if (!(await vault.require())) return;
         c = await api.connectSaved(form.id, fp || null);
       }
-      onConnected(c, { host: form.host, port: Number(form.port) || 22, user: form.user }, { id: form.id, name: form.name || `${form.user}@${form.host}` });
+      const port = Number(form.port) || 22;
+      onConnected(c, { host: form.host, port, user: form.user }, { id: form.id, name: form.name || `${form.user}@${form.host}`, host: form.host, port, user: form.user, auth: form.auth, keyPath: form.keyPath || null, meta: null });
     } catch (e) {
       const msg = errText(e);
       if (msg.startsWith("HOSTKEY_UNKNOWN|")) setTrust({ fp: msg.split("|")[1], saved: true });
-      else if (msg !== "NO_SECRET") setError(msg.startsWith("HOSTKEY_MISMATCH|") ? "The host key for this server CHANGED. This could be a man-in-the-middle attack, or the server was reinstalled. Remove its entry from known_hosts.json in the data folder if you are sure." : msg);
+      else if (msg !== "NO_SECRET") setError(msg.startsWith("HOSTKEY_MISMATCH|") ? "The host key for this server CHANGED. This could be a man-in-the-middle attack, or the server was reinstalled. Do not continue unless you know why it changed. If the server was reinstalled, remove this server from known_hosts.json in the data folder (Preferences shows where) and connect again." : msg);
     } finally {
       setBusy(false);
     }
   };
 
-  const connect = async (acceptFingerprint) => {
+  const connect = async (acceptFingerprint?: string) => {
     setBusy(true);
     setError("");
-    const req = {
+    const req: ConnectReq = {
       host: form.host.trim(),
       port: Number(form.port) || 22,
       user: form.user.trim(),
@@ -82,17 +106,18 @@ export default function Login({ initial, initialError, initialTrust, onConnected
     try {
       const c = await api.connect(req);
       const name = form.name.trim() || `${req.user}@${req.host}`;
+      const entry = { id: form.id, name, host: req.host, port: req.port, user: req.user, auth: form.auth, keyPath: form.auth === "key" ? form.keyPath : null };
       if (save || saved) {
-        await api.profileSave({ id: form.id, name, host: req.host, port: req.port, user: req.user, auth: form.auth, keyPath: form.auth === "key" ? form.keyPath : null });
+        await api.profileSave(entry);
         if (saveLogin) await keepLogin();
       }
-      onConnected(c, req, { id: form.id, name });
+      onConnected(c, req, { ...entry, meta: null });
     } catch (e) {
       const msg = errText(e);
       if (msg.startsWith("HOSTKEY_UNKNOWN|")) setTrust({ fp: msg.split("|")[1] });
       else if (msg.startsWith("HOSTKEY_MISMATCH|")) {
         const [, expected, got] = msg.split("|");
-        setError(`The host key for this server CHANGED. Expected ${expected} but got ${got}. This could be a man-in-the-middle attack, or the server was reinstalled. Remove its entry from known_hosts.json in the app data folder if you are sure.`);
+        setError(`The host key for this server CHANGED. Expected ${expected} but got ${got}. This could be a man-in-the-middle attack, or the server was reinstalled. Do not continue unless you know why it changed. If the server was reinstalled, remove this server from known_hosts.json in the data folder (Preferences shows where) and connect again.`);
       } else setError(msg);
     } finally {
       setBusy(false);
@@ -188,7 +213,7 @@ export default function Login({ initial, initialError, initialTrust, onConnected
           {(save || saved) && (
             <label className="check">
               <input type="checkbox" checked={saveLogin} onChange={(e) => setSaveLogin(e.target.checked)} />
-              Save the login so I don’t have to type it again (encrypted with your master password)
+              Save the login on this computer so I don’t have to type it again (stored encrypted in the vault, protected by a master password you choose)
             </label>
           )}
         </div>

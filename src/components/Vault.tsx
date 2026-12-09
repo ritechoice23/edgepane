@@ -1,29 +1,44 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import { api, errText } from "../api.ts";
+import type { VaultStatus } from "../types/core.ts";
 import Modal from "./Modal.tsx";
 
-const Ctx = createContext(null);
+export interface VaultApi {
+  /** Resolves true once the vault is unlocked (asking for the master password, or creating the vault the first time); false if the person cancelled. */
+  require: () => Promise<boolean>;
+}
+
+export interface VaultProviderProps {
+  children?: ReactNode;
+}
+
+const Ctx = createContext<VaultApi | null>(null);
 
 /** `const { require } = useVault()`: `await require()` resolves true once the vault is unlocked (asking for the
  *  master password, or creating the vault the first time), false if the person cancelled. */
-export const useVault = () => useContext(Ctx);
+export const useVault = (): VaultApi => {
+  const v = useContext(Ctx);
+  if (!v) throw new Error("useVault must be used inside <VaultProvider>");
+  return v;
+};
 
-export function VaultProvider({ children }) {
-  const [dlg, setDlg] = useState(null); // null | { resolve }
-  const pending = useRef(null);
+export function VaultProvider({ children }: VaultProviderProps) {
+  const [dlg, setDlg] = useState<{ resolve: (ok: boolean) => void } | null>(null);
+  const pending = useRef<Promise<boolean> | null>(null);
 
-  const require = useCallback(async () => {
+  const require = useCallback(async (): Promise<boolean> => {
     try {
       if ((await api.vaultStatus()).unlocked) return true;
     } catch {
       /* fall through to the dialog, which shows the error */
     }
     if (pending.current) return pending.current;
-    pending.current = new Promise((resolve) => setDlg({ resolve }));
+    pending.current = new Promise<boolean>((resolve) => setDlg({ resolve }));
     return pending.current;
   }, []);
 
-  const finish = (ok) => {
+  const finish = (ok: boolean) => {
     dlg?.resolve(ok);
     pending.current = null;
     setDlg(null);
@@ -40,16 +55,16 @@ export function VaultProvider({ children }) {
 
 const MIN = 8;
 
-function VaultDialog({ onDone }) {
-  const [st, setSt] = useState(null);
-  const [mode, setMode] = useState("auto"); // auto | recover
+function VaultDialog({ onDone }: { onDone: (ok: boolean) => void }) {
+  const [st, setSt] = useState<VaultStatus | null>(null);
+  const [mode, setMode] = useState<"auto" | "recover">("auto");
   const [pw, setPw] = useState("");
   const [pw2, setPw2] = useState("");
   const [rk, setRk] = useState("");
-  const [remember, setRemember] = useState(true);
+  const [remember, setRemember] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
-  const [recoveryKey, setRecoveryKey] = useState(null);
+  const [recoveryKey, setRecoveryKey] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
 
   useEffect(() => {
@@ -57,7 +72,7 @@ function VaultDialog({ onDone }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const run = async (fn) => {
+  const run = async (fn: () => Promise<void>) => {
     setBusy(true);
     setErr("");
     try {

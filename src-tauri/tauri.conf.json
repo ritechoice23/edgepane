@@ -12,7 +12,14 @@
   "app": {
     "withGlobalTauri": false,
     "windows": [
-      { "title": "EdgePane", "width": 1280, "height": 820, "minWidth": 960, "minHeight": 620, "decorations": false }
+      {
+        "title": "EdgePane",
+        "width": 1280,
+        "height": 820,
+        "minWidth": 960,
+        "minHeight": 620,
+        "decorations": false
+      }
     ],
     "security": {
       "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src ipc: http://ipc.localhost"
@@ -20,7 +27,9 @@
   },
   "bundle": {
     "active": true,
-    "targets": "all",
+    "targets": [
+      "nsis"
+    ],
     "icon": [
       "icons/icon.ico",
       "icons/icon.icns",
@@ -29,6 +38,19 @@
       "icons/128x128.png",
       "icons/128x128@2x.png",
       "icons/icon.png"
-    ]
+    ],
+    "publisher": "RTI Ritechoice Technology and Innovation",
+    "copyright": "Copyright © 2026 RTI Ritechoice Technology and Innovation",
+    "category": "DeveloperTool",
+    "shortDescription": "Manage Linux servers over SSH in a desktop workspace.",
+    "longDescription": "EdgePane connects to Linux servers over SSH and presents files, terminal, services, websites, firewall, users, certificates and databases as desktop apps.",
+    "windows": {
+      "nsis": {
+        "installMode": "both",
+        "languages": [
+          "English"
+        ]
+      }
+    }
   }
 }
