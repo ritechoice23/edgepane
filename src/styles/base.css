@@ -49,6 +49,24 @@ input:not([type="checkbox"]):not([type="radio"]), textarea, select {
 :where(input:not([type="checkbox"]):not([type="radio"]), select) { height: var(--h-ctl); }
 textarea { padding: 6px 10px; }
 input:focus, textarea:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent); }
+/* ---- checkbox and radio: one look across the app ---- */
+input[type="checkbox"], input[type="radio"] {
+  appearance: none; -webkit-appearance: none; flex: none; position: relative; display: inline-block; vertical-align: middle;
+  width: 16px; height: 16px; margin: 0; padding: 0; cursor: pointer;
+  background: var(--input-bg); border: 1.5px solid var(--hair-strong); border-radius: 5px;
+  transition: background 0.12s, border-color 0.12s, box-shadow 0.12s;
+}
+input[type="radio"] { border-radius: 50%; }
+input[type="checkbox"]:hover:not(:disabled), input[type="radio"]:hover:not(:disabled) { border-color: var(--accent); }
+input[type="checkbox"]:checked, input[type="radio"]:checked { background: var(--accent); border-color: var(--accent); }
+input[type="checkbox"]:checked::after {
+  content: ""; position: absolute; left: 4.5px; top: 1.5px; width: 4px; height: 8px;
+  border: solid var(--accent-fg); border-width: 0 2px 2px 0; transform: rotate(45deg);
+}
+input[type="radio"]:checked::after { content: ""; position: absolute; inset: 3px; border-radius: 50%; background: var(--accent-fg); }
+input[type="checkbox"]:focus-visible, input[type="radio"]:focus-visible { outline: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent); }
+input[type="checkbox"]:disabled, input[type="radio"]:disabled { opacity: 0.45; cursor: not-allowed; }
+
 input::placeholder { color: var(--text-3); }
 .search { width: 240px; }
 .full-input { width: 100%; }

@@ -90,15 +90,15 @@ fn dberr(e: sqlx::Error) -> String {
 
 #[derive(Serialize, Default, Clone)]
 pub struct Col {
-    name: String,
+    pub(crate) name: String,
     ty: String,
     binary: bool,
 }
 
 #[derive(Serialize, Default)]
 pub struct QSet {
-    columns: Vec<Col>,
-    rows: Vec<Vec<Option<String>>>,
+    pub(crate) columns: Vec<Col>,
+    pub(crate) rows: Vec<Vec<Option<String>>>,
     affected: u64,
     truncated: bool,
 }
@@ -266,7 +266,7 @@ impl DbSession {
         Ok(p)
     }
 
-    fn require_write(&self) -> Res<()> {
+    pub(crate) fn require_write(&self) -> Res<()> {
         if self.readonly.load(Ordering::Relaxed) {
             Err("READONLY|This connection is read-only. Turn off read-only mode to make changes.".into())
         } else {
@@ -276,7 +276,7 @@ impl DbSession {
 
     /// Run `sql` on a pooled connection with the right database / schema selected and read-only enforced
     /// by the server itself (not just by looking at the statement).
-    async fn exec(&self, db: &str, schema: &str, sql: String, limit: usize, tab: Option<&str>) -> Res<Vec<QSet>> {
+    pub(crate) async fn exec(&self, db: &str, schema: &str, sql: String, limit: usize, tab: Option<&str>) -> Res<Vec<QSet>> {
         let work = self.exec_inner(db, schema, sql, limit, tab);
         let out = tokio::time::timeout(Duration::from_secs(600), work).await.unwrap_or_else(|_| Err("The query ran for more than 10 minutes and was stopped".into()));
         if let Some(t) = tab {
@@ -328,7 +328,7 @@ impl DbSession {
     }
 
     /// Rows of the first result set (metadata queries).
-    async fn rows(&self, db: &str, sql: String) -> Res<Vec<Vec<Option<String>>>> {
+    pub(crate) async fn rows(&self, db: &str, sql: String) -> Res<Vec<Vec<Option<String>>>> {
         Ok(self.exec(db, "", sql, 200_000, None).await?.into_iter().next().map(|s| s.rows).unwrap_or_default())
     }
 
@@ -363,12 +363,12 @@ fn flag(v: &Option<String>) -> bool {
     matches!(v.as_deref(), Some("t") | Some("1") | Some("true") | Some("YES") | Some("yes"))
 }
 
-fn session(state: &AppState, id: &str, engine: &str) -> Res<(Arc<DbSession>, Engine)> {
+pub(crate) fn session(state: &AppState, id: &str, engine: &str) -> Res<(Arc<DbSession>, Engine)> {
     let e = Engine::parse(engine)?;
     Ok((state.db.get(id, e)?, e))
 }
 
-fn audit(state: &AppState, id: &str, action: &str, target: &str, ok: bool, detail: &str) {
+pub(crate) fn audit(state: &AppState, id: &str, action: &str, target: &str, ok: bool, detail: &str) {
     store::audit_for(state, id, "ui", "database", action, target, ok, detail, None);
 }
 
