@@ -46,7 +46,7 @@ export default function Home() {
               <h1 id="hero-title">A desktop for your Linux servers.</h1>
               <p className="lead">Manage your Linux servers from a desktop app. No terminal needed, whether the server is brand new or has been running for years. No agent or control panel to install on the server.</p>
               <div className="actions">
-                <a className="btn btn-primary" href="#download">Download for Windows</a>
+                <a className="btn btn-primary" href={DOWNLOAD_URL}>Download for Windows</a>
                 <a className="btn btn-secondary" href={REPO} target="_blank" rel="noopener">View source</a>
               </div>
               <p className="meta">v{VERSION} public preview. Windows only for now. Free and open source.</p>
