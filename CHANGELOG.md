@@ -2,6 +2,16 @@
 
 The text under each version heading is what the in-app update card shows (up to eight lines), so keep the first lines short and plain.
 
+## 0.6.0
+
+A new look, and help when package jobs fail.
+
+- Each server gets its own accent colour, shown in the top bar, dock, desktop icons and server cards.
+- Refreshed design with better contrast in light and dark mode, and a tidier top bar.
+- Failed install and update jobs explain known package problems and offer Fix and retry.
+- Repositories checks itself on open, flags broken entries, and lets you edit an entry's text.
+- Windows now follow the pointer for focus.
+
 ## 0.5.0
 
 A much more capable File Manager.

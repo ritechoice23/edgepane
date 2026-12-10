@@ -1,7 +1,7 @@
 {
   "name": "edgepane",
   "private": true,
-  "version": "0.5.0",
+  "version": "0.6.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -43,5 +43,5 @@
     "node": ">=22.13.0"
   },
   "author": "RTI Ritechoice Technology and Innovation <daramolatunde23@gmail.com>",
-  "homepage": "https://x.com/riteChoice23"
+  "homepage": "https://edgepane.zionstack.com"
 }
