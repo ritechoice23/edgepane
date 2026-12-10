@@ -5,9 +5,11 @@ mod certs;
 mod agent;
 mod connectors;
 mod backups;
+mod deploy;
 mod docker;
 mod fleet;
 mod kube;
+mod pm2;
 mod commands;
 mod db;
 mod dbqueries;
@@ -170,6 +172,19 @@ fn main() {
             docker::docker_swarm,
             docker::docker_service_action,
             docker::docker_service_logs,
+            pm2::pm2_status,
+            pm2::pm2_list,
+            pm2::pm2_action,
+            pm2::pm2_scale,
+            pm2::pm2_flush,
+            pm2::pm2_logs,
+            pm2::pm2_save,
+            pm2::pm2_resurrect,
+            pm2::pm2_startup,
+            pm2::pm2_project,
+            pm2::pm2_start,
+            pm2::pm2_redeploy,
+            pm2::pm2_install,
             kube::kube_status,
             kube::kube_namespaces,
             kube::kube_list,

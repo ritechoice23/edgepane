@@ -32,7 +32,7 @@ export const CATS = {
   files: ["Files", "#4aa3ff"], services: ["Services", "#a78bfa"], software: ["Packages", "#34d399"], sites: ["Websites", "#2dd4bf"], settings: ["Settings", "#94a3b8"],
   cron: ["Scheduled tasks", "#fb923c"], updates: ["Updates", "#60a5fa"], firewall: ["Firewall", "#fb7185"], users: ["Users", "#22d3ee"], power: ["Power", "#f87171"], time: ["Time", "#a78bfa"],
   process: ["Processes", "#fbbf24"], terminal: ["Terminal", "#9ca3af"], alert: ["Alerts", "#f59e0b"], session: ["Sessions", "#9ca3af"], restore: ["Restores", "#c084fc"],
-  baseline: ["Baselines", "#9ca3af"], agent: ["Agent", "#e879f9"], database: ["Databases", "#f59e0b"],
+  baseline: ["Baselines", "#9ca3af"], agent: ["Agent", "#e879f9"], database: ["Databases", "#f59e0b"], pm2: ["Node apps", "#4ade80"],
 } satisfies Record<string, readonly [label: string, color: string]>;
 export type CategoryId = keyof typeof CATS;
 const cat = (c: string): readonly [string, string] | undefined => (Object.hasOwn(CATS, c) ? CATS[c as CategoryId] : undefined);

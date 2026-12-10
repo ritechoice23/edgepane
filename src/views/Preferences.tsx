@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { api, errText, open } from "../api.ts";
 import { useToast } from "../components/Toast.tsx";
 import Modal from "../components/Modal.tsx";
-import { bytes } from "../lib/format.ts";
+import { bytes, pad2 } from "../lib/format.ts";
 import type { DataInfo, DataProbe, Prefs } from "../types/core.ts";
 
 const Row = ({ name, help, children }: { name: string; help?: string; children?: ReactNode }) => (
@@ -32,7 +32,7 @@ const Pick = ({ value, options, set }: { value: number; options: [number, string
   </select>
 );
 
-const HOURS: [number, string][] = Array.from({ length: 24 }, (_, h) => [h, `${String(h).padStart(2, "0")}:00`]);
+const HOURS: [number, string][] = Array.from({ length: 24 }, (_, h) => [h, `${pad2(h)}:00`]);
 
 /** section: "data" (where things are kept) or "monitoring" (background checks and alert limits). */
 export interface PreferencesProps {

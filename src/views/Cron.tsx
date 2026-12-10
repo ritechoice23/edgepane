@@ -3,6 +3,7 @@ import { api, errText } from "../api.ts";
 import { useToast } from "../components/Toast.tsx";
 import Modal from "../components/Modal.tsx";
 import { UiIcon, BrandIcon } from "../components/Icons.tsx";
+import { pad2 } from "../lib/format.ts";
 import { DOW, buildSched, describe, parseCron, serializeCron, validSched } from "./cron.ts";
 import type { AppViewProps } from "../os/registry.tsx";
 import type { CronInfo, CronScope } from "../types/manage.ts";
@@ -112,7 +113,7 @@ function JobForm({ initial, onClose, onSave }: JobFormProps) {
         {f.kind === "hour" && (
           <label className="field">
             <span>At minute</span>
-            <input value={f.time.split(":")[1]} inputMode="numeric" onChange={(e) => set("time", `00:${String(Math.min(59, +e.target.value.replace(/\D/g, "") || 0)).padStart(2, "0")}`)} />
+            <input value={f.time.split(":")[1]} inputMode="numeric" onChange={(e) => set("time", `00:${pad2(Math.min(59, +e.target.value.replace(/\D/g, "") || 0))}`)} />
           </label>
         )}
         {needsTime && (

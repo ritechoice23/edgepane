@@ -4,17 +4,16 @@ import { JobPanel, useJob } from "../components/Job.tsx";
 import { UiIcon } from "../components/Icons.tsx";
 import Modal from "../components/Modal.tsx";
 import { useToast } from "../components/Toast.tsx";
-import { ago, bytes } from "../lib/format.ts";
+import { ago, bytes, pad2 } from "../lib/format.ts";
 import type { AppViewProps } from "../os/registry.tsx";
 import type { BackupDb, BackupDiscovered, BackupItem, BackupJob, BackupView } from "../types/ops.ts";
 
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-const pad = (n: number) => String(n).padStart(2, "0");
 
 const blank = (): BackupJob => ({ id: "", name: "", paths: [], databases: [], volumes: [], dest: "/var/backups/edgepane", keep: 7, schedule: { kind: "daily", hour: 2, minute: 30, weekday: 0 } });
 
 const scheduleText = (s: BackupJob["schedule"]) =>
-  s.kind === "off" ? "Only when you press Run" : s.kind === "hourly" ? `Every hour at :${pad(s.minute)}` : s.kind === "daily" ? `Every day at ${pad(s.hour)}:${pad(s.minute)}` : `Every ${DAYS[s.weekday]} at ${pad(s.hour)}:${pad(s.minute)}`;
+  s.kind === "off" ? "Only when you press Run" : s.kind === "hourly" ? `Every hour at :${pad2(s.minute)}` : s.kind === "daily" ? `Every day at ${pad2(s.hour)}:${pad2(s.minute)}` : `Every ${DAYS[s.weekday]} at ${pad2(s.hour)}:${pad2(s.minute)}`;
 
 const dbKey = (d: BackupDb) => `${d.engine}:${d.name}`;
 
@@ -277,7 +276,7 @@ function EditBackup({ id, initial, onClose, onSaved }: { id: string; initial: Ba
                 <select value={f.schedule.hour} onChange={(e) => sched({ hour: Number(e.target.value) })}>
                   {Array.from({ length: 24 }, (_, h) => (
                     <option key={h} value={h}>
-                      {pad(h)}
+                      {pad2(h)}
                     </option>
                   ))}
                 </select>
@@ -285,7 +284,7 @@ function EditBackup({ id, initial, onClose, onSaved }: { id: string; initial: Ba
               <select value={f.schedule.minute} onChange={(e) => sched({ minute: Number(e.target.value) })}>
                 {[0, 15, 30, 45].map((m) => (
                   <option key={m} value={m}>
-                    :{pad(m)}
+                    :{pad2(m)}
                   </option>
                 ))}
               </select>

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { api, errText } from "../api.ts";
 import { UiIcon } from "../components/Icons.tsx";
+import LogsModal from "../components/LogsModal.tsx";
 import Modal from "../components/Modal.tsx";
 import { useToast } from "../components/Toast.tsx";
 import type { AppViewProps } from "../os/registry.tsx";
@@ -438,77 +439,38 @@ export default function Kubernetes({ session, active, openApp }: AppViewProps) {
 }
 
 function LogsDialog({ id, ctx, row, onClose }: { id: string; ctx: string; row: KubeRow; onClose: () => void }) {
-  const [text, setText] = useState("Loading…");
-  const [tail, setTail] = useState(300);
-  const [follow, setFollow] = useState(true);
   const [previous, setPrevious] = useState(false);
   const [containers, setContainers] = useState<string[]>([]);
   const [container, setContainer] = useState("");
-  const box = useRef<HTMLPreElement>(null);
 
   useEffect(() => {
     api.kubeContainers(id, ctx, row.ns, row.name).then((l) => (setContainers(l), l.length > 1 && setContainer(l[0]))).catch(() => {});
   }, [id, ctx, row]);
 
-  useEffect(() => {
-    let stop = false;
-    const load = () =>
-      api
-        .kubeLogs(id, ctx, row.ns, row.name, container, tail, previous)
-        .then((t) => {
-          if (stop) return;
-          setText(t.trim() || "(no output yet)");
-          requestAnimationFrame(() => box.current && (box.current.scrollTop = box.current.scrollHeight));
-        })
-        .catch((e) => !stop && setText(errText(e)));
-    void load();
-    const t = follow && !previous ? setInterval(load, 3000) : undefined;
-    return () => {
-      stop = true;
-      if (t) clearInterval(t);
-    };
-  }, [id, ctx, row, container, tail, previous, follow]);
-
   return (
-    <Modal
+    <LogsModal
       title={`Logs · ${row.name}`}
-      onClose={onClose}
-      wide
-      footer={
-        <>
-          {containers.length > 1 && (
-            <select className="dk-tail" value={container} onChange={(e) => setContainer(e.target.value)}>
-              {containers.map((c) => (
-                <option key={c} value={c}>
-                  {c}
-                </option>
-              ))}
-            </select>
-          )}
-          <label className="dk-opt">
-            <input type="checkbox" checked={follow} disabled={previous} onChange={(e) => setFollow(e.target.checked)} /> Keep updating
-          </label>
-          <label className="dk-opt" title="The log of the container before its last restart">
-            <input type="checkbox" checked={previous} onChange={(e) => setPrevious(e.target.checked)} /> Before restart
-          </label>
-          <select className="dk-tail" value={tail} onChange={(e) => setTail(Number(e.target.value))}>
-            {[100, 300, 1000, 2000].map((n) => (
-              <option key={n} value={n}>
-                last {n} lines
+      load={(tail) => api.kubeLogs(id, ctx, row.ns, row.name, container, tail, previous)}
+      deps={[id, ctx, row, container, previous]}
+      paused={previous}
+      leading={
+        containers.length > 1 && (
+          <select className="dk-tail" value={container} onChange={(e) => setContainer(e.target.value)}>
+            {containers.map((c) => (
+              <option key={c} value={c}>
+                {c}
               </option>
             ))}
           </select>
-          <span className="grow" />
-          <button className="btn" onClick={onClose}>
-            Close
-          </button>
-        </>
+        )
       }
-    >
-      <pre ref={box} className="dk-log">
-        {text}
-      </pre>
-    </Modal>
+      trailing={
+        <label className="dk-opt" title="The log of the container before its last restart">
+          <input type="checkbox" checked={previous} onChange={(e) => setPrevious(e.target.checked)} /> Before restart
+        </label>
+      }
+      onClose={onClose}
+    />
   );
 }
 

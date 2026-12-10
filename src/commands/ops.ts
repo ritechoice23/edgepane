@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { BackupDb, BackupDiscovered, BackupItem, BackupJob, BackupView, CleanupItem, DockerContainer, DockerImage, DockerInspect, DockerStat, DockerStatus, DockerStorage, DockerSwarm, KubeStatus, KubeTable, KubeUsage, RestoreReq } from "../types/ops.ts";
+import type { BackupDb, BackupDiscovered, BackupItem, BackupJob, BackupView, CleanupItem, DockerContainer, DockerImage, DockerInspect, DockerStat, DockerStatus, DockerStorage, DockerSwarm, KubeStatus, KubeTable, KubeUsage, Pm2Listing, Pm2Project, Pm2Status, AppSpec, RestoreReq } from "../types/ops.ts";
 
 export const opsCommands = {
   // backups
@@ -35,6 +35,20 @@ export const opsCommands = {
   dockerSwarm: (id: string) => invoke<DockerSwarm>("docker_swarm", { id }),
   dockerServiceAction: (id: string, name: string, action: string, replicas: number | null = null) => invoke<void>("docker_service_action", { id, name, action, replicas }),
   dockerServiceLogs: (id: string, name: string, tail: number) => invoke<string>("docker_service_logs", { id, name, tail }),
+  // node apps (PM2)
+  pm2Status: (id: string) => invoke<Pm2Status>("pm2_status", { id }),
+  pm2List: (id: string, user: string) => invoke<Pm2Listing>("pm2_list", { id, user }),
+  pm2Action: (id: string, user: string, ids: number[], action: string) => invoke<void>("pm2_action", { id, user, ids, action }),
+  pm2Scale: (id: string, user: string, name: string, count: number) => invoke<void>("pm2_scale", { id, user, name, count }),
+  pm2Flush: (id: string, user: string, ids: number[]) => invoke<void>("pm2_flush", { id, user, ids }),
+  pm2Logs: (id: string, user: string, pmId: number, path: string, tail: number) => invoke<string>("pm2_logs", { id, user, pmId, path, tail }),
+  pm2Save: (id: string, user: string) => invoke<void>("pm2_save", { id, user }),
+  pm2Resurrect: (id: string, user: string) => invoke<void>("pm2_resurrect", { id, user }),
+  pm2Startup: (id: string, user: string, enable: boolean) => invoke<string>("pm2_startup", { id, user, enable }),
+  pm2Project: (id: string, user: string, dir: string) => invoke<Pm2Project>("pm2_project", { id, user, dir }),
+  pm2Start: (id: string, job: string, user: string, dir: string, spec: AppSpec) => invoke<void>("pm2_start", { id, job, user, dir, spec }),
+  pm2Redeploy: (id: string, job: string, user: string, ids: number[], install: boolean, build: string | null) => invoke<void>("pm2_redeploy", { id, job, user, ids, install, build }),
+  pm2Install: (id: string, job: string, installNode: boolean) => invoke<void>("pm2_install", { id, job, installNode }),
   // kubernetes
   kubeStatus: (id: string) => invoke<KubeStatus>("kube_status", { id }),
   kubeNamespaces: (id: string, ctx: string) => invoke<string[]>("kube_namespaces", { id, ctx }),

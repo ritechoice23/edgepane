@@ -29,6 +29,7 @@ const APP_KEYS: [id: string, label: string, def: string][] = [
   ["activity", "Activity", "Ctrl+Alt+A"],
   ["logs", "Logs", "Ctrl+Alt+G"],
   ["security", "Security", "Ctrl+Alt+E"],
+  ["pm2", "Node (PM2)", "Ctrl+Alt+Y"],
 ];
 
 export const ACTIONS: Action[] = [

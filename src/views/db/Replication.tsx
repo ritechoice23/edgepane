@@ -3,7 +3,8 @@ import type { DbReplication, DbReplHealth, DbReplItem, DbReplLog, DbReplOp, DbRe
 import { api } from "../../api.ts";
 import { useToast } from "../../components/Toast.tsx";
 import { UiIcon } from "../../components/Icons.tsx";
-import { fmtNum } from "../../lib/dbutil.ts";
+import { fmtNum, fmtReplBytes } from "../../lib/dbutil.ts";
+import { clock } from "../../lib/format.ts";
 import { chartPath, observe, observeError, storeFor } from "../../lib/replhistory.ts";
 import type { ReplEvent, ReplSample } from "../../lib/replhistory.ts";
 import { Confirm, errMsg } from "./ui.tsx";
@@ -21,13 +22,6 @@ const HEALTH: Record<DbReplHealth, [string, string]> = {
   ok: ["ok", "Healthy"],
   warn: ["warn", "Needs attention"],
   error: ["bad", "Problem"],
-};
-
-export const fmtBytes = (n: number) => {
-  if (n >= 1 << 30) return `${(n / (1 << 30)).toFixed(1)} GB`;
-  if (n >= 1 << 20) return `${(n / (1 << 20)).toFixed(1)} MB`;
-  if (n >= 1 << 10) return `${(n / (1 << 10)).toFixed(1)} KB`;
-  return `${fmtNum(n)} bytes`;
 };
 
 const lag = (s: number | null) => (s == null ? "unknown" : s === 0 ? "none" : s >= 60 ? `${Math.round(s / 60)} min` : `${s} s`);
@@ -278,7 +272,7 @@ export function ReplicationPane({ ctx }: { ctx: DbCtx }) {
                     <td className="small">{d.state}</td>
                     {!mysql && <td className="small">{d.sync}</td>}
                     {!mysql && <td>{lag(d.lagSecs)}</td>}
-                    {!mysql && <td>{d.lagBytes == null ? "" : fmtBytes(d.lagBytes)}</td>}
+                    {!mysql && <td>{d.lagBytes == null ? "" : fmtReplBytes(d.lagBytes)}</td>}
                   </tr>
                 ))}
               </tbody>
@@ -307,7 +301,7 @@ export function ReplicationPane({ ctx }: { ctx: DbCtx }) {
                     <td className="mono">{s.name}</td>
                     <td className="small">{s.kind}</td>
                     <td>{s.active ? "yes" : "no"}</td>
-                    <td>{fmtBytes(s.retainedBytes)}</td>
+                    <td>{fmtReplBytes(s.retainedBytes)}</td>
                     <td className="actions">
                       {!s.active && (
                         <button
@@ -373,7 +367,7 @@ export function ReplicationPane({ ctx }: { ctx: DbCtx }) {
 
 // ---------------------------------------------------------------- activity
 
-const bytesOrCount = (n: number, unit: DbReplItem["unit"]) => (unit === "bytes" ? fmtBytes(n) : unit === "tables" ? `${fmtNum(n)}` : fmtNum(n));
+const bytesOrCount = (n: number, unit: DbReplItem["unit"]) => (unit === "bytes" ? fmtReplBytes(n) : fmtNum(n));
 
 function Progress({ item }: { item: DbReplItem }) {
   const known = item.done != null && item.total != null && item.total > 0;
@@ -415,7 +409,6 @@ function Chart({ samples, pick, title, fmt }: { samples: ReplSample[]; pick: "la
   );
 }
 
-const clock = (t: number) => new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 const levelPill = (l: ReplEvent["level"] | "info" | "warn" | "error") => (l === "error" ? "bad" : l === "warn" ? "warn" : l === "ok" ? "ok" : "");
 
 interface ActivityProps {
@@ -443,7 +436,7 @@ function ActivityView({ info, samples, events, log, logError }: ActivityProps) {
         <h4>History</h4>
         <div style={{ display: "flex", gap: 24, flexWrap: "wrap" }}>
           <Chart samples={samples} pick="lag" title="Behind (seconds)" fmt={(n) => `${fmtNum(n)} s`} />
-          <Chart samples={samples} pick="backlog" title="Waiting to be applied" fmt={fmtBytes} />
+          <Chart samples={samples} pick="backlog" title="Waiting to be applied" fmt={fmtReplBytes} />
         </div>
         <p className="muted small" style={{ marginTop: 8 }}>
           Recorded only while this tab is open{mins ? ` (about ${mins} min so far)` : ""}. Gaps in the line are times it was closed.
@@ -460,7 +453,7 @@ function ActivityView({ info, samples, events, log, logError }: ActivityProps) {
               {recent.map((e, i) => (
                 <tr key={i}>
                   <td className="muted small" style={{ whiteSpace: "nowrap" }}>
-                    {clock(e.t)}
+                    {clock(e.t / 1000)}
                   </td>
                   <td>
                     <span className={`pill ${levelPill(e.level)}`}>{e.level === "ok" ? "ok" : e.level}</span>

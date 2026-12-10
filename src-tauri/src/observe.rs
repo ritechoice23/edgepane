@@ -487,7 +487,7 @@ pub fn start(app: &AppHandle, id: &str) {
 async fn run(app: AppHandle, id: String) {
     let mut prev: Option<Prev> = None;
     let (mut fails, mut last_fp, mut last_cert, mut last_logins, mut last_prune) = (0u32, 0i64, 0i64, 0i64, 0i64);
-    let (mut last_backup, mut last_docker, mut last_kube) = (0i64, 0i64, 0i64);
+    let (mut last_backup, mut last_docker, mut last_kube, mut last_pm2) = (0i64, 0i64, 0i64, 0i64);
     tokio::time::sleep(Duration::from_secs(2)).await;
     loop {
         let st = app.state::<AppState>();
@@ -551,6 +551,25 @@ async fn run(app: AppHandle, id: String) {
                 // a removed container, or Docker going away, ends its alert
                 if found.is_some() {
                     let stale: Vec<String> = alert_map().lock().unwrap().values().filter(|a| a.conn == id && a.kind.starts_with("docker:") && !live.contains(&a.kind)).map(|a| a.kind.clone()).collect();
+                    for kind in stale {
+                        set_alert(&app, &st, &id, &meta, &Want::new(&kind, None, false));
+                    }
+                }
+            }
+            // PM2: alert on an app that crashed for good or keeps crashing and restarting.
+            if t - last_pm2 > 120 {
+                last_pm2 = t;
+                let meta = store::meta(&st, &id);
+                if let Some(found) = crate::pm2::poll(&id, &c).await {
+                    let mut live: Vec<String> = Vec::new();
+                    for (name, fire) in crate::pm2::alerts(&found) {
+                        let kind = format!("pm2:{name}");
+                        live.push(kind.clone());
+                        let hold = fire.is_some();
+                        set_alert(&app, &st, &id, &meta, &Want::new(&kind, fire, hold));
+                    }
+                    // a deleted app ends its alert
+                    let stale: Vec<String> = alert_map().lock().unwrap().values().filter(|a| a.conn == id && a.kind.starts_with("pm2:") && !live.contains(&a.kind)).map(|a| a.kind.clone()).collect();
                     for kind in stale {
                         set_alert(&app, &st, &id, &meta, &Want::new(&kind, None, false));
                     }

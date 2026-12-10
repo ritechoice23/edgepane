@@ -321,3 +321,19 @@ textarea.mono { font: 11px var(--font-mono); min-height: 96px; resize: vertical;
 .kb-table .kb-name { color: var(--text); }
 .kb-table td.kb-actions { max-width: none; text-align: right; }
 .kb-actions .btn { margin-left: 4px; }
+
+/* Node apps (PM2) */
+.pm .svc-actions { width: auto; flex-wrap: wrap; }
+.pm .svc-name { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.pm-banner { display: flex; align-items: center; gap: 12px; padding: 9px 12px; margin-bottom: 10px; border-radius: var(--r-md); background: var(--warn-bg); border: 1px solid color-mix(in srgb, var(--warn) 30%, transparent); font-size: var(--fs-sm); }
+.pm-user { display: inline-flex; align-items: center; gap: 8px; }
+.pm-site { cursor: pointer; font-family: inherit; }
+.pm-bad { color: var(--bad) !important; }
+.pm-port { margin-right: 8px; }
+.pm-envfilter { width: 100%; margin-bottom: 6px; }
+.pm-env { max-height: 220px; overflow: auto; display: flex; flex-direction: column; gap: 2px; font-size: var(--fs-sm); }
+.app-toggle { display: flex; align-items: center; gap: 10px; }
+.app-toggle em { font-style: normal; font-size: var(--fs-xs); color: var(--text-3); }
+.app-env { display: flex; flex-direction: column; gap: 6px; }
+.app-env-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto; gap: 6px; align-items: center; }
+.app-env-actions { display: flex; gap: 6px; margin-top: 6px; }

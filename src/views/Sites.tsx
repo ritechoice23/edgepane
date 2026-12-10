@@ -6,13 +6,16 @@ import { BrandIcon, UiIcon } from "../components/Icons.tsx";
 import { JobPanel, useJob } from "../components/Job.tsx";
 import AddHttps from "./AddHttps.tsx";
 import { certOfSite, certState, daysText } from "../lib/certs.ts";
+import { cleanSpec, defaultSpec, specProblem } from "../lib/pm2.ts";
 import type { AppViewProps } from "../os/registry.tsx";
 import type { Cert, NewSite as NewSiteReq, Site, SiteKind, Sites as SitesInfo } from "../types/manage.ts";
+import type { AppSpec } from "../types/ops.ts";
+import AppSpecForm from "./AppSpecForm.tsx";
 
 const KINDS: [SiteKind, string, string][] = [
   ["static", "Static site", "HTML, CSS and JS files"],
   ["php", "PHP", "Laravel, WordPress, plain PHP"],
-  ["proxy", "App proxy", "Node, Python or any local port"],
+  ["proxy", "Node app", "Run with PM2, or proxy any local port"],
 ];
 const KIND_LABEL: Record<string, string> = { php: "PHP", proxy: "App proxy", static: "Static", other: "Custom" };
 const serverId = (s: string) => (s === "nginx" ? "nginx" : "apache");
@@ -27,6 +30,8 @@ function SiteIcon({ site }: { site: Site }) {
 
 interface NewSiteProps {
   info: SitesInfo;
+  /** start from an app that already runs on this port */
+  initial?: { name?: string; port?: number } | null;
   onClose: () => void;
   onCreate: (site: NewSiteReq) => void;
 }
@@ -42,21 +47,27 @@ interface SiteForm {
   port: string;
 }
 
-function NewSite({ info, onClose, onCreate }: NewSiteProps) {
+function NewSite({ info, initial, onClose, onCreate }: NewSiteProps) {
   const servers = info.servers.filter((s) => s.name === "nginx" || s.name === "apache");
   const hasGit = info.tools.includes("git");
-  const [mode, setMode] = useState<"git" | "blank">(hasGit ? "git" : "blank");
+  const [mode, setMode] = useState<"git" | "blank">(initial ? "blank" : hasGit ? "git" : "blank");
   const [f, setF] = useState<SiteForm>({
     server: servers[0]?.name === "apache" ? "apache" : "nginx",
-    name: "",
+    name: initial?.name ?? "",
     domain: "",
-    kind: "static",
+    kind: initial ? "proxy" : "static",
     repo: "",
     branch: "",
     subdir: "",
-    port: "3000",
+    port: String(initial?.port ?? 3000),
   });
-  const [touched, setTouched] = useState(false);
+  // A Node app is deployed by PM2 from a repository. With PM2 off the site only forwards to a port something else serves.
+  const [pm2, setPm2] = useState(!initial);
+  const [installRuntime, setInstallRuntime] = useState(true);
+  const [spec, setSpec] = useState<AppSpec>(defaultSpec());
+  const [touched, setTouched] = useState(!!initial);
+  const node = f.kind === "proxy" && pm2;
+  const gitMode = node || (f.kind !== "proxy" && mode === "git");
   const set = <K extends keyof SiteForm>(k: K, v: SiteForm[K]) => setF((p) => ({ ...p, [k]: v }));
 
   const onRepo = (v: string) =>
@@ -67,9 +78,11 @@ function NewSite({ info, onClose, onCreate }: NewSiteProps) {
 
   const nameOk = /^[A-Za-z0-9_-]+$/.test(f.name);
   const domainOk = /^[A-Za-z0-9*._-]+$/.test(f.domain.trim());
-  const repoOk = mode === "blank" || /^(https:\/\/|http:\/\/|ssh:\/\/|git@)\S+$/.test(f.repo.trim());
+  const repoOk = !gitMode || /^(https:\/\/|http:\/\/|ssh:\/\/|git@)\S+$/.test(f.repo.trim());
   const portOk = f.kind !== "proxy" || (+f.port > 0 && +f.port < 65536);
-  const ok = nameOk && domainOk && repoOk && portOk && servers.length > 0 && (mode === "blank" || hasGit);
+  const appSpec = (): AppSpec => cleanSpec({ ...spec, name: f.name.trim(), port: +f.port });
+  const appProblem = node ? specProblem(appSpec()) : null;
+  const ok = nameOk && domainOk && repoOk && portOk && servers.length > 0 && (!gitMode || hasGit) && !appProblem;
 
   const submit = () =>
     onCreate({
@@ -77,10 +90,12 @@ function NewSite({ info, onClose, onCreate }: NewSiteProps) {
       name: f.name.trim(),
       domain: f.domain.trim(),
       kind: f.kind,
-      repo: mode === "git" ? f.repo.trim() : null,
-      branch: mode === "git" && f.branch.trim() ? f.branch.trim() : null,
+      repo: gitMode ? f.repo.trim() : null,
+      branch: gitMode && f.branch.trim() ? f.branch.trim() : null,
       subdir: f.kind === "proxy" ? null : f.subdir.trim() || null,
       port: f.kind === "proxy" ? +f.port : null,
+      app: node ? appSpec() : null,
+      installRuntime: node ? installRuntime : undefined,
     });
 
   return (
@@ -94,28 +109,30 @@ function NewSite({ info, onClose, onCreate }: NewSiteProps) {
             Cancel
           </button>
           <button className="btn primary" disabled={!ok} onClick={submit}>
-            {mode === "git" ? "Clone & create" : "Create website"}
+            {node ? "Clone & deploy" : gitMode ? "Clone & create" : "Create website"}
           </button>
         </>
       }
     >
-      <div className="seg" style={{ alignSelf: "flex-start", marginBottom: 14 }}>
-        <button className={mode === "git" ? "on" : ""} onClick={() => setMode("git")}>
-          From Git
-        </button>
-        <button className={mode === "blank" ? "on" : ""} onClick={() => setMode("blank")}>
-          Blank site
-        </button>
-      </div>
+      {f.kind !== "proxy" && (
+        <div className="seg" style={{ alignSelf: "flex-start", marginBottom: 14 }}>
+          <button className={mode === "git" ? "on" : ""} onClick={() => setMode("git")}>
+            From Git
+          </button>
+          <button className={mode === "blank" ? "on" : ""} onClick={() => setMode("blank")}>
+            Blank site
+          </button>
+        </div>
+      )}
 
-      {mode === "git" && !hasGit && (
+      {gitMode && !hasGit && (
         <div className="error-box">
           Git is not installed on this server. Install it from Packages, then come back.
         </div>
       )}
 
       <div className="form-grid">
-        {mode === "git" && (
+        {gitMode && (
           <>
             <label className="field span2">
               <span>Repository URL</span>
@@ -135,7 +152,7 @@ function NewSite({ info, onClose, onCreate }: NewSiteProps) {
             placeholder="my-site"
             value={f.name}
             onChange={(e) => (setTouched(true), set("name", e.target.value))}
-            autoFocus={mode === "blank"}
+            autoFocus={!gitMode}
           />
           <em>Folder: /var/www/{f.name || "name"}</em>
         </label>
@@ -160,7 +177,7 @@ function NewSite({ info, onClose, onCreate }: NewSiteProps) {
           <label className="field">
             <span>App port</span>
             <input value={f.port} inputMode="numeric" onChange={(e) => set("port", e.target.value.replace(/\D/g, ""))} />
-            <em>Forwards the domain to 127.0.0.1:{f.port || "…"}</em>
+            <em>{node ? "The app is given this as PORT, and the domain forwards to it." : `Forwards the domain to 127.0.0.1:${f.port || "…"}`}</em>
           </label>
         ) : (
           <label className="field">
@@ -184,11 +201,45 @@ function NewSite({ info, onClose, onCreate }: NewSiteProps) {
           <div />
         )}
       </div>
+
+      {f.kind === "proxy" && (
+        <div className="form-grid" style={{ marginTop: 14 }}>
+          <div className="field span2">
+            <span>Run the app with PM2</span>
+            <div className="app-toggle">
+              <button type="button" className={`switch ${pm2 ? "on" : ""}`} aria-pressed={pm2} aria-label="Run the app with PM2" onClick={() => setPm2(!pm2)}>
+                <i />
+              </button>
+              <em>{pm2 ? "The repository is cloned, built and started, and kept running across crashes and reboots." : "Only the domain is set up. Something else must already serve the port."}</em>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {node && (
+        <>
+          <div className="form-grid" style={{ marginTop: 14 }}>
+            <div className="field span2">
+              <span>Install Node.js and PM2 if the server has none</span>
+              <div className="app-toggle">
+                <button type="button" className={`switch ${installRuntime ? "on" : ""}`} aria-pressed={installRuntime} aria-label="Install Node.js and PM2 if the server has none" onClick={() => setInstallRuntime(!installRuntime)}>
+                  <i />
+                </button>
+                <em>{info.tools.includes("node") ? "Node.js was found. Only PM2 is installed when it is missing." : "Node.js was not found in the usual places. It is installed with the package manager of the server, using administrator rights."}</em>
+              </div>
+            </div>
+          </div>
+          <div style={{ marginTop: 14 }}>
+            <AppSpecForm spec={spec} onChange={setSpec} hideNamePort />
+          </div>
+          {appProblem && f.name && <p className="muted small">{appProblem}</p>}
+        </>
+      )}
     </Modal>
   );
 }
 
-export default function Sites({ session, openApp, elevated }: AppViewProps) {
+export default function Sites({ session, openApp, elevated, newSite, n }: AppViewProps) {
   const toast = useToast();
   const id = session.id;
   const [info, setInfo] = useState<SitesInfo | null>(null);
@@ -198,6 +249,7 @@ export default function Sites({ session, openApp, elevated }: AppViewProps) {
   const [busy, setBusy] = useState<string | null>(null);
   const [certs, setCerts] = useState<Cert[]>([]);
   const [securing, setSecuring] = useState<Site | null>(null);
+  const [prefill, setPrefill] = useState<{ name?: string; port?: number } | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -213,6 +265,13 @@ export default function Sites({ session, openApp, elevated }: AppViewProps) {
   useEffect(() => {
     load();
   }, [load]);
+
+  // The PM2 app opens this window with an app to put a domain in front of.
+  useEffect(() => {
+    if (!newSite) return;
+    setPrefill(newSite);
+    setAdding(true);
+  }, [newSite, n]);
 
   const { job, running, start, dismiss } = useJob((ok: boolean) => {
     toast(ok ? "Done" : "That did not finish. See the details below.", ok ? "info" : "error");
@@ -263,7 +322,7 @@ export default function Sites({ session, openApp, elevated }: AppViewProps) {
             <UiIcon name="search" size={14} />
             <input className="search" placeholder="Search websites" value={q} onChange={(e) => setQ(e.target.value)} />
           </div>
-          <button className="btn primary" disabled={!info || webServers.length === 0} onClick={() => setAdding(true)}>
+          <button className="btn primary" disabled={!info || webServers.length === 0} onClick={() => (setPrefill(null), setAdding(true))}>
             <UiIcon name="plus" size={14} stroke={2.2} /> New website
           </button>
         </div>
@@ -288,7 +347,7 @@ export default function Sites({ session, openApp, elevated }: AppViewProps) {
           <h3>{q ? "No matching websites" : "No websites configured"}</h3>
           <p className="muted">{q ? "Try a different search." : "Create one from a Git repository or start with a blank site."}</p>
           {!q && (
-            <button className="btn primary" onClick={() => setAdding(true)}>
+            <button className="btn primary" onClick={() => (setPrefill(null), setAdding(true))}>
               New website
             </button>
           )}
@@ -356,6 +415,11 @@ export default function Sites({ session, openApp, elevated }: AppViewProps) {
               <button className="btn sm" onClick={() => openApp("terminal", { cwd: s.root || "/var/www" })}>
                 <UiIcon name="terminal" size={13} /> Terminal
               </button>
+              {s.kind === "proxy" && (
+                <button className="btn sm" onClick={() => openApp("pm2")} title="See the Node apps PM2 runs on this server">
+                  <UiIcon name="services" size={13} /> Node apps
+                </button>
+              )}
             </div>
           </div>
         ))}
@@ -377,7 +441,14 @@ export default function Sites({ session, openApp, elevated }: AppViewProps) {
         />
       )}
 
-      {adding && info && <NewSite info={info} onClose={() => setAdding(false)} onCreate={create} />}
+      {adding && info && (
+        <NewSite
+          info={info}
+          initial={prefill}
+          onClose={() => (setAdding(false), setPrefill(null))}
+          onCreate={(site) => (setPrefill(null), create(site))}
+        />
+      )}
     </div>
   );
 }
