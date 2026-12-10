@@ -90,7 +90,13 @@ export default function UpdatePrompt() {
             <button type="button" className="icon-btn" aria-label="Hide update details" title={status.phase === "downloading" ? "Hide details and keep downloading" : "Hide update details"} onClick={hide}>×</button>
           </header>
           <div className="update-body">
-            {status.phase === "available" && <p>A new version of EdgePane is ready to download. Your servers stay connected.</p>}
+            {status.phase === "available" && (
+              <p>
+                {update.manualOnly
+                  ? "A new version of EdgePane is available. This install can’t update itself, so download the new package from GitHub."
+                  : "A new version of EdgePane is ready to download. Your servers stay connected."}
+              </p>
+            )}
             {status.phase === "downloading" && <Progress status={status} />}
             {status.phase === "ready" && <p>EdgePane will install the update when you quit, or you can restart now. Open server connections will close.</p>}
             {status.phase === "installing" && <p>EdgePane will reopen after the update is installed.</p>}
@@ -110,7 +116,9 @@ export default function UpdatePrompt() {
           {status.phase === "available" && (
             <footer className="update-actions">
               <button type="button" className="update-link" title="Hide this version until you check again or a newer one appears" onClick={update.skipVersion}>Skip this version</button>
-              <button type="button" className="btn primary" onClick={() => void update.download()}>Download update</button>
+              {update.manualOnly
+                ? <button type="button" className="btn primary" onClick={openReleasePage}>Download from GitHub</button>
+                : <button type="button" className="btn primary" onClick={() => void update.download()}>Download update</button>}
             </footer>
           )}
           {status.phase === "ready" && (

@@ -2,8 +2,13 @@
 
 ## Set up
 
-Prerequisites: Node `^20.19 || >=22.12` (CI uses 22), the stable Rust toolchain (verified with 1.95), and on Windows the
-[WebView2 runtime](https://developer.microsoft.com/microsoft-edge/webview2/) and the MSVC build tools.
+Prerequisites: Node `^20.19 || >=22.12` (CI uses 22), the stable Rust toolchain (verified with 1.95), and per platform:
+
+- **Windows**: the [WebView2 runtime](https://developer.microsoft.com/microsoft-edge/webview2/) and the MSVC build tools.
+- **macOS**: the Xcode command line tools (`xcode-select --install`).
+- **Linux** (Debian / Ubuntu): `sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev pkg-config patchelf`.
+
+Releases are built for all three by `.github/workflows/release.yml`; see [in-app updates](docs/in-app-updates.md).
 
 ```powershell
 npm ci

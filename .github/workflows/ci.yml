@@ -32,6 +32,24 @@ jobs:
       - run: cargo test
         working-directory: src-tauri
 
+  rust-macos:
+    # macOS has its own keychain, SSH agent and WebKit paths; compile and test them before a release finds out.
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      - run: npm run build
+      - run: cargo test
+        working-directory: src-tauri
+
   rust-unix:
     # The generated remote shell scripts target POSIX; run their tests on a POSIX host too.
     runs-on: ubuntu-latest

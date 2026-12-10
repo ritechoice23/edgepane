@@ -164,7 +164,7 @@ export function describeUpdateError(detail: string, stage: 'download' | 'install
   }
   if (/access is denied|permission|in use|being used|os error 5\b|os error 32|elevat/.test(text)) {
     return stage === 'install'
-      ? 'Windows wouldn’t let the installer replace EdgePane. Close other copies of the app and try again, or install the new version by hand.'
+      ? 'Your system wouldn’t let the installer replace EdgePane. Close other copies of the app and try again, or install the new version by hand.'
       : 'EdgePane couldn’t save the download. Check free disk space and that nothing blocks your temporary folder, then try again.'
   }
   if (/no space|disk full|os error 112/.test(text)) {
