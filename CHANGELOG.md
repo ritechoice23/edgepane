@@ -2,6 +2,17 @@
 
 The text under each version heading is what the in-app update card shows (up to eight lines), so keep the first lines short and plain.
 
+## Unreleased
+
+Run Node apps with PM2.
+
+- New Node (PM2) app: finds the apps PM2 already runs, for every account on the server
+- Restart, reload, stop, scale and delete apps; read their logs, environment and memory use
+- Start an app from a folder, redeploy it from Git, and save the list so a reboot brings it back
+- Turn PM2 start at boot on or off, and get an alert when an app crashes for good
+- Websites: a Node app type that clones, builds and starts the repository under PM2 behind your domain
+- Websites: adding a domain to an app that already runs no longer needs an empty folder
+
 ## 0.3.0
 
 Look after your databases, and several servers at once.

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import type { DbDatabase, DbEngine, DbObjectKind, DbSavedQuery, DbTableKind, DbTree, DbTreeSchema } from "../../types/db.ts";
 import { api } from "../../api.ts";
-import { fmtBytes, fmtNum } from "../../lib/dbutil.ts";
+import { fmtBytes, fmtNum, qIdent } from "../../lib/dbutil.ts";
 import { UiIcon } from "../../components/Icons.tsx";
 import { MenuRow, MenuButton, errMsg } from "./ui.tsx";
 import type { DbCtx, MenuEntry } from "./ui.tsx";
@@ -16,8 +16,7 @@ type OpenQueryFn = (db: string | undefined, schema: string, sql: string) => void
 
 const Chev = ({ open }: { open: boolean }) => <span className={`tr-chev ${open ? "open" : ""}`}>›</span>;
 
-const quote = (e: DbEngine, n: string) => (e === "postgres" ? `"${n.replace(/"/g, '""')}"` : `\`${n.replace(/`/g, "``")}\``);
-const qn = (e: DbEngine, db: string, schema: string, table: string) => (e === "postgres" ? `${quote(e, schema || "public")}.${quote(e, table)}` : `${quote(e, db)}.${quote(e, table)}`);
+const qn = (e: DbEngine, db: string, schema: string, table: string) => (e === "postgres" ? `${qIdent(e, schema || "public")}.${qIdent(e, table)}` : `${qIdent(e, db)}.${qIdent(e, table)}`);
 
 /**
  * The left column: three tabs.

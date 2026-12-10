@@ -1,5 +1,6 @@
 // Crontab <-> structured items, and plain-English schedules.
 // Unknown lines (comments, env vars) are kept verbatim so saving never destroys anything.
+import { pad2 } from "../lib/format.ts";
 
 /** A scheduled command; `off` means it is kept in the file but commented out with the edgepane marker. */
 export interface CronJob {
@@ -65,7 +66,6 @@ export function serializeCron(items: CronItem[]) {
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const DAY_ABBR: Record<string, number> = { sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6 };
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-const pad = (n: number | string) => String(n).padStart(2, "0");
 const num = (s: string) => (/^\d+$/.test(s) ? +s : null);
 
 function dayName(tok: string) {
@@ -90,14 +90,14 @@ export function describe(sched: string) {
   if (f.length !== 5) return sched;
   const [mi, h, dom, mon, dow] = f;
   const step = (s: string) => /^\*\/(\d+)$/.exec(s)?.[1];
-  const time = num(mi) !== null && num(h) !== null ? `${pad(h)}:${pad(mi)}` : null;
+  const time = num(mi) !== null && num(h) !== null ? `${pad2(h)}:${pad2(mi)}` : null;
   const tail: string[] = [];
 
   let when: string;
   if (mi === "*" && h === "*") when = "Every minute";
   else if (step(mi) && h === "*") when = `Every ${step(mi)} minutes`;
-  else if (num(mi) !== null && h === "*") when = `Every hour at :${pad(mi)}`;
-  else if (num(mi) !== null && step(h)) when = `Every ${step(h)} hours at :${pad(mi)}`;
+  else if (num(mi) !== null && h === "*") when = `Every hour at :${pad2(mi)}`;
+  else if (num(mi) !== null && step(h)) when = `Every ${step(h)} hours at :${pad2(mi)}`;
   else if (time) when = `At ${time}`;
   else return sched;
 

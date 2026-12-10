@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { api, errText } from "../api.ts";
 import { JobPanel, useJob } from "../components/Job.tsx";
 import { UiIcon } from "../components/Icons.tsx";
+import LogsModal from "../components/LogsModal.tsx";
 import Modal from "../components/Modal.tsx";
 import { useToast } from "../components/Toast.tsx";
 import type { AppViewProps } from "../os/registry.tsx";
@@ -550,58 +551,7 @@ export default function Docker({ session, active, openApp }: AppViewProps) {
 }
 
 function LogsDialog({ id, name, service, onClose }: { id: string; name: string; service?: boolean; onClose: () => void }) {
-  const [text, setText] = useState("Loading…");
-  const [tail, setTail] = useState(300);
-  const [follow, setFollow] = useState(true);
-  const box = useRef<HTMLPreElement>(null);
-
-  useEffect(() => {
-    let stop = false;
-    const load = () =>
-      (service ? api.dockerServiceLogs(id, name, tail) : api.dockerLogs(id, name, tail))
-        .then((t) => {
-          if (stop) return;
-          setText(t.trim() || "(no output yet)");
-          requestAnimationFrame(() => box.current && (box.current.scrollTop = box.current.scrollHeight));
-        })
-        .catch((e) => !stop && setText(errText(e)));
-    load();
-    const t = follow ? setInterval(load, 3000) : undefined;
-    return () => {
-      stop = true;
-      if (t) clearInterval(t);
-    };
-  }, [id, name, service, tail, follow]);
-
-  return (
-    <Modal
-      title={`Logs · ${name}`}
-      onClose={onClose}
-      wide
-      footer={
-        <>
-          <label className="dk-opt">
-            <input type="checkbox" checked={follow} onChange={(e) => setFollow(e.target.checked)} /> Keep updating
-          </label>
-          <select className="dk-tail" value={tail} onChange={(e) => setTail(Number(e.target.value))}>
-            {[100, 300, 1000, 2000].map((n) => (
-              <option key={n} value={n}>
-                last {n} lines
-              </option>
-            ))}
-          </select>
-          <span className="grow" />
-          <button className="btn" onClick={onClose}>
-            Close
-          </button>
-        </>
-      }
-    >
-      <pre ref={box} className="dk-log">
-        {text}
-      </pre>
-    </Modal>
-  );
+  return <LogsModal title={`Logs · ${name}`} load={(tail) => (service ? api.dockerServiceLogs(id, name, tail) : api.dockerLogs(id, name, tail))} deps={[id, name, service]} onClose={onClose} />;
 }
 
 function DetailsDialog({ id, name, onClose }: { id: string; name: string; onClose: () => void }) {

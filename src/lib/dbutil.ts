@@ -1,6 +1,7 @@
 // Small, pure helpers for the Database app: error codes from the backend, cell and key building,
 // and turning result rows into CSV / JSON / SQL text. Quoting here only ever shapes *exported text*;
 // every statement that runs on a server is built (and quoted) in the backend.
+import { scaleBytes } from "./format.ts";
 import type { api as backendApi } from "../api.ts";
 import type { DbCell, DbColumnInfo, DbCol, DbEngine, DbExportFormat, DbKeyVal, DbValue } from "../types/db.ts";
 
@@ -23,19 +24,24 @@ export function parseErr(e: unknown): { code: DbErrCode; msg: string } {
   return { code: "", msg: text };
 }
 
+const DB_BYTE_UNITS = ["B", "KB", "MB", "GB", "TB"];
+
+/** Sizes in the database tools: whole numbers from 100 up, one decimal below that. */
 export const fmtBytes = (value: number | string | null | undefined) => {
-  let n = Number(value) || 0;
-  if (n < 1024) return `${n} B`;
-  const u = ["KB", "MB", "GB", "TB"];
-  let i = -1;
-  do {
-    n /= 1024;
-    i++;
-  } while (n >= 1024 && i < u.length - 1);
-  return `${n >= 100 ? n.toFixed(0) : n.toFixed(1)} ${u[i]}`;
+  const { value: n, unit, index } = scaleBytes(Number(value) || 0, DB_BYTE_UNITS);
+  if (index === 0) return `${n} B`;
+  return `${n >= 100 ? n.toFixed(0) : n.toFixed(1)} ${unit}`;
 };
 
 export const fmtNum = (n: number | string | null | undefined) => (n == null ? "" : Number(n).toLocaleString("en-US"));
+
+const REPL_BYTE_UNITS = ["bytes", "KB", "MB", "GB"];
+
+/** Replication sizes: always one decimal, stops at GB, and small counts read "1,023 bytes". */
+export const fmtReplBytes = (n: number) => {
+  const { value, unit, index } = scaleBytes(n, REPL_BYTE_UNITS);
+  return index === 0 ? `${fmtNum(n)} bytes` : `${value.toFixed(1)} ${unit}`;
+};
 
 export const qIdent = (engine: DbEngine, name: string) => (engine === "postgres" ? `"${String(name).replace(/"/g, '""')}"` : `\`${String(name).replace(/`/g, "``")}\``);
 const BS = String.fromCharCode(92);

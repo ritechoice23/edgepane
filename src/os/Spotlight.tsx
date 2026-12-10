@@ -4,6 +4,7 @@ import { APP_LIST, AppIcon } from "./registry.tsx";
 import type { AppId, OpenApp } from "./registry.tsx";
 import type { Service, Session } from "../types/core.ts";
 import type { Site } from "../types/manage.ts";
+import type { Pm2Proc } from "../types/ops.ts";
 import type { UserRow } from "../types/security.ts";
 import { api } from "../api.ts";
 
@@ -15,6 +16,7 @@ interface Lists {
   services: Service[];
   sites: Site[];
   users: UserRow[];
+  apps: Pm2Proc[];
 }
 interface CachedLists extends Lists {
   at: number;
@@ -32,18 +34,26 @@ interface Row {
 
 const cache = new Map<string, CachedLists>(); // server id -> { at, services, sites, users }
 
-async function loadLists(id: string): Promise<CachedLists> {
+async function loadLists(id: string, user: string): Promise<CachedLists> {
   const hit = cache.get(id);
   if (hit && Date.now() - hit.at < CACHE_MS) return hit;
-  const [services, sites, users] = await Promise.allSettled([api.servicesList(id), api.sitesList(id), api.usersList(id)]);
+  // PM2 apps of the signed-in account; a server without PM2 just has none
+  const [services, sites, users, apps] = await Promise.allSettled([api.servicesList(id), api.sitesList(id), api.usersList(id), api.pm2List(id, user)]);
   const v: CachedLists = {
     at: Date.now(),
     services: services.status === "fulfilled" ? services.value : [],
     sites: sites.status === "fulfilled" ? sites.value.sites : [],
     users: users.status === "fulfilled" ? users.value.users || [] : [],
+    apps: apps.status === "fulfilled" ? apps.value.procs : [],
   };
   cache.set(id, v);
   return v;
+}
+
+/** One entry per app: a cluster app is several PM2 processes under one name. */
+function nodeApps(procs: Pm2Proc[]): Pm2Proc[] {
+  const seen = new Set<string>();
+  return procs.filter((p) => !seen.has(p.name) && seen.add(p.name));
 }
 
 const has = (t: string, ...fields: unknown[]) => fields.some((f) => f && String(f).toLowerCase().includes(t));
@@ -77,7 +87,7 @@ export interface SpotlightProps {
 export default function Spotlight({ session, elevated, openApp, onHome, onSettings, onDisconnect, onClose }: SpotlightProps) {
   const [q, setQ] = useState("");
   const [i, setI] = useState(0);
-  const [lists, setLists] = useState<Lists>({ services: [], sites: [], users: [] });
+  const [lists, setLists] = useState<Lists>({ services: [], sites: [], users: [], apps: [] });
   const [files, setFiles] = useState<string[]>([]);
   const [logs, setLogs] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
@@ -89,7 +99,7 @@ export default function Spotlight({ session, elevated, openApp, onHome, onSettin
   useEffect(() => input.current?.focus(), []);
   useEffect(() => {
     let live = true;
-    loadLists(session.id).then((v) => live && setLists(v));
+    loadLists(session.id, session.user).then((v) => live && setLists(v));
     return () => {
       live = false;
     };
@@ -154,6 +164,10 @@ export default function Spotlight({ session, elevated, openApp, onHome, onSettin
       .filter((s) => has(t, s.name, s.root, s.upstream, ...(s.domains || [])))
       .slice(0, 5)
       .forEach((s) => out.push({ key: "w" + s.id, group: "Websites", label: s.domains?.[0] || s.name, sub: `${s.enabled ? "Enabled" : "Disabled"} · ${s.kind || s.server}${s.root ? ` · ${s.root}` : ""}`, app: "websites", run: () => openApp("websites") }));
+    nodeApps(lists.apps)
+      .filter((a) => has(t, a.name, a.cwd, a.script, ...a.ports.map((p) => `:${p}`)))
+      .slice(0, 5)
+      .forEach((a) => out.push({ key: "n" + a.name, group: "Node apps", label: a.name, sub: [a.status, a.ports.length ? a.ports.map((p) => `:${p}`).join(" ") : "", a.cwd].filter(Boolean).join(" · "), app: "pm2", run: () => openApp("pm2") }));
     lists.users
       .filter((u) => word(u.name) || has(t, u.fullName, u.home))
       .slice(0, 4)

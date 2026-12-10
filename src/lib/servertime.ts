@@ -1,5 +1,7 @@
 // The server's clock as the top bar shows it. Pure helpers, so they can be tested without a window.
 
+import { pad2 } from "./format.ts";
+
 /** Minutes east of UTC for an offset like "+0100" or "-0530"; 0 when it cannot be read. */
 export function offsetMinutes(offset: string): number {
   const m = /^([+-])(\d{2}):?(\d{2})$/.exec(offset.trim());
@@ -11,7 +13,7 @@ export function offsetMinutes(offset: string): number {
 export function fmtOffset(offset: string): string {
   const mins = offsetMinutes(offset);
   const a = Math.abs(mins);
-  return `UTC${mins < 0 ? "-" : "+"}${String(Math.floor(a / 60)).padStart(2, "0")}:${String(a % 60).padStart(2, "0")}`;
+  return `UTC${mins < 0 ? "-" : "+"}${pad2(Math.floor(a / 60))}:${pad2(a % 60)}`;
 }
 
 /**
@@ -23,11 +25,9 @@ export function serverWall(now: Date, skew: number, offset: string): Date {
   return new Date(w.getUTCFullYear(), w.getUTCMonth(), w.getUTCDate(), w.getUTCHours(), w.getUTCMinutes(), w.getUTCSeconds());
 }
 
-const p2 = (n: number) => String(n).padStart(2, "0");
-
 /** "2026-12-09 14:30:05", the form the backend accepts. */
 export function toServerStamp(wall: Date): string {
-  return `${wall.getFullYear()}-${p2(wall.getMonth() + 1)}-${p2(wall.getDate())} ${p2(wall.getHours())}:${p2(wall.getMinutes())}:${p2(wall.getSeconds())}`;
+  return `${wall.getFullYear()}-${pad2(wall.getMonth() + 1)}-${pad2(wall.getDate())} ${pad2(wall.getHours())}:${pad2(wall.getMinutes())}:${pad2(wall.getSeconds())}`;
 }
 
 /** Value for an <input type="datetime-local" step="1">. */

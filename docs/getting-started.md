@@ -20,7 +20,7 @@ Apps that change the server show what will change first. Without root or a sudo 
 
 ## Apps
 
-Files, Logs, Terminal, Services, Software store, Websites, Server Settings, Scheduled Tasks, Software Update, Firewall, Users & Groups, Certificates, Database, Docker, Backups, Tunnels and System Monitor. From Home you can tag servers and run actions on several at once.
+Files, Logs, Terminal, Services, Software store, Websites, Server Settings, Scheduled Tasks, Software Update, Firewall, Users & Groups, Certificates, Database, Docker, Node apps (PM2), Backups, Tunnels and System Monitor. From Home you can tag servers and run actions on several at once. [Node apps](node-apps.md) explains the PM2 app.
 
 ## Where your data lives
 

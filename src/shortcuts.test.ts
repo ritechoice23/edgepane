@@ -13,6 +13,9 @@ assert.equal(m.comboFromEvent(ev("KeyF", { ctrl: true, alt: true })), "Ctrl+Alt+
 assert.equal(m.comboFromEvent(ev("ControlLeft", { ctrl: true })), null); // modifier alone
 assert.equal(m.actionForEvent(ev("KeyT", { ctrl: true, alt: true })), "open:terminal");
 assert.equal(m.actionForEvent(ev("Digit2", { alt: true })), "server:2");
+assert.equal(m.actionForEvent(ev("KeyY", { ctrl: true, alt: true })), "open:pm2");
+const combos = Object.values(m.bindings()).filter(Boolean);
+assert.equal(new Set(combos).size, combos.length); // no two actions share a default key
 assert.ok(m.checkCombo("KeyA")); // bare letter rejected
 assert.ok(m.checkCombo("Ctrl+C")); // reserved
 assert.equal(m.checkCombo("Ctrl+Alt+K"), null);

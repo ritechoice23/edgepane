@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State};
 
 use crate::commands::{conn, safe_name, AppState, Res};
+use crate::deploy::{self, AppSpec};
 use crate::ssh::sq;
 
 // ------------------------------------------------------------------ helpers
@@ -302,6 +303,10 @@ pub struct NewSite {
     branch: Option<String>,
     subdir: Option<String>,
     port: Option<u16>,
+    /// run the app from the repository under PM2 and put the domain in front of it (an app proxy site only)
+    app: Option<AppSpec>,
+    /// install Node.js and PM2 when the server has none
+    install_runtime: Option<bool>,
 }
 
 fn nginx_conf(s: &NewSite, root: &str) -> String {
@@ -348,21 +353,25 @@ pub async fn site_create(app: AppHandle, state: State<'_, AppState>, id: String,
     if !["nginx", "apache"].contains(&site.server.as_str()) || !["static", "php", "proxy"].contains(&site.kind.as_str()) {
         return Err("Unsupported server or site type".into());
     }
-    let sub = site.subdir.clone().unwrap_or_default().trim().trim_matches('/').to_string();
-    if !sub.is_empty() && !valid_path(&format!("/{sub}")) {
-        return Err("Web root folder has invalid characters".into());
-    }
+    let sub = deploy::check_subdir(site.subdir.as_deref().unwrap_or(""))?;
     let repo = site.repo.clone().unwrap_or_default().trim().to_string();
     if !repo.is_empty() {
-        let ok = ["https://", "http://", "ssh://", "git@"].iter().any(|p| repo.starts_with(p));
-        if !ok || repo.contains(char::is_whitespace) {
-            return Err("Repository must be an https://, ssh:// or git@ URL".into());
-        }
+        deploy::check_repo(&repo)?;
     }
     let branch = site.branch.clone().unwrap_or_default().trim().to_string();
-    if !branch.is_empty() && !safe_name(&branch.replace('/', "_")) {
-        return Err("Invalid branch name".into());
-    }
+    deploy::check_branch(&branch)?;
+    let node_app = match (&site.app, site.kind.as_str()) {
+        (None, _) => None,
+        (Some(a), "proxy") => {
+            if repo.is_empty() {
+                return Err("A Node app is deployed from a Git repository: enter its address".into());
+            }
+            let port = site.port.ok_or("Enter the port the app listens on")?;
+            Some(deploy::check_app(AppSpec { name: name.clone(), port: Some(port), ..a.clone() })?)
+        }
+        _ => return Err("Only an app proxy site can run an app".into()),
+    };
+    let c = conn(&state, &id)?;
 
     let dir = format!("/var/www/{name}");
     let root = if sub.is_empty() { dir.clone() } else { format!("{dir}/{sub}") };
@@ -371,22 +380,10 @@ pub async fn site_create(app: AppHandle, state: State<'_, AppState>, id: String,
 
     let mut s = String::from("set -e\n");
     s += &format!("D={}\n", sq(&dir));
-    s += "if [ -e \"$D\" ] && [ -n \"$(ls -A \"$D\" 2>/dev/null)\" ]; then echo \"$D already exists and is not empty\"; exit 1; fi\n";
-    s += "mkdir -p /var/www\n";
-    if site.kind != "proxy" {
-        if repo.is_empty() {
-            s += &format!(
-                "echo 'Creating site folder...'; mkdir -p \"$D\"; printf '<!doctype html><title>{name}</title><h1>{name}</h1><p>Your site is live.</p>' > \"$D/index.html\"\n"
-            );
-        } else {
-            let b = if branch.is_empty() { String::new() } else { format!("-b {} ", sq(&branch)) };
-            s += &format!("echo 'Cloning repository...'; GIT_TERMINAL_PROMPT=0 git clone --depth 1 {b}-- {} \"$D\"\n", sq(&repo));
-        }
-        s += "U=$(ps -eo user:20,args | awk '/(nginx: worker|apache2|httpd)/ && $1!=\"root\" {print $1; exit}'); [ -n \"$U\" ] && chown -R \"$U\" \"$D\" || true\n";
-    }
-    if site.kind == "php" {
-        s += "SOCK=$(ls /run/php/php*-fpm.sock 2>/dev/null | sort -V | tail -1); [ -z \"$SOCK\" ] && SOCK=/run/php-fpm/www.sock\n";
-        s += "[ -S \"$SOCK\" ] || { echo 'PHP-FPM socket not found. Install PHP (Packages) first.'; exit 1; }\n";
+    // A plain proxy site has no folder of its own (the app already lives somewhere), so only the others need it empty.
+    if site.kind != "proxy" || node_app.is_some() {
+        s += "if [ -e \"$D\" ] && [ -n \"$(ls -A \"$D\" 2>/dev/null)\" ]; then echo \"$D already exists and is not empty\"; exit 1; fi\n";
+        s += "mkdir -p /var/www\n";
     }
     let nginx = site.server == "nginx";
     let locate = if nginx {
@@ -396,6 +393,28 @@ pub async fn site_create(app: AppHandle, state: State<'_, AppState>, id: String,
         "if [ -d /etc/apache2/sites-available ]; then C=/etc/apache2/sites-available/NAME.conf; L=1; else C=/etc/httpd/conf.d/NAME.conf; L=; fi
 "
     };
+    if node_app.is_some() {
+        // a Node app takes a while to deploy: find out now whether the web server config can be written
+        s += &locate.replace("NAME", &name);
+        s += "[ -e \"$C\" ] && { echo \"$C already exists\"; exit 1; }\n";
+    }
+    if let Some(a) = &node_app {
+        let me = deploy::me(&id, &c).await?;
+        s += &deploy::node_app_job(&me.user, &dir, &repo, &branch, a, site.install_runtime.unwrap_or(false))?;
+    } else if site.kind != "proxy" {
+        if repo.is_empty() {
+            s += &format!(
+                "echo 'Creating site folder...'; mkdir -p \"$D\"; printf '<!doctype html><title>{name}</title><h1>{name}</h1><p>Your site is live.</p>' > \"$D/index.html\"\n"
+            );
+        } else {
+            s += &format!("echo 'Cloning repository...'; {}\n", deploy::clone_cmd(&repo, &branch, "\"$D\""));
+        }
+        s += "U=$(ps -eo user:20,args | awk '/(nginx: worker|apache2|httpd)/ && $1!=\"root\" {print $1; exit}'); [ -n \"$U\" ] && chown -R \"$U\" \"$D\" || true\n";
+    }
+    if site.kind == "php" {
+        s += "SOCK=$(ls /run/php/php*-fpm.sock 2>/dev/null | sort -V | tail -1); [ -z \"$SOCK\" ] && SOCK=/run/php-fpm/www.sock\n";
+        s += "[ -S \"$SOCK\" ] || { echo 'PHP-FPM socket not found. Install PHP (Packages) first.'; exit 1; }\n";
+    }
     s += &locate.replace("NAME", &name);
     s += "[ -e \"$C\" ] && { echo \"$C already exists\"; exit 1; }\n";
     s += &format!("echo {} | base64 -d > \"$C\"\n", sq(&b64(&conf)));
@@ -419,7 +438,6 @@ pub async fn site_create(app: AppHandle, state: State<'_, AppState>, id: String,
     }
     s += &format!("echo; echo 'Done. {} is configured at {}'\n", name, site.domain);
 
-    let c = conn(&state, &id)?;
     tokio::spawn(async move { c.run_job(&app, &job, &s, true).await });
     Ok(())
 }

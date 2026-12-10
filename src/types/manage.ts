@@ -1,3 +1,5 @@
+import type { AppSpec } from "./ops.ts";
+
 export type SiteKind = "static" | "php" | "proxy";
 
 export interface Site {
@@ -37,6 +39,10 @@ export interface NewSite {
   branch?: string | null;
   subdir?: string | null;
   port?: number | null;
+  /** run the repository as a Node app under PM2 behind this site (an app proxy site) */
+  app?: AppSpec | null;
+  /** install Node.js and PM2 when the server has none */
+  installRuntime?: boolean;
 }
 
 /** ini: `key = value` with [sections]; eq: same, `#` comments; space: `key value`; directive: `key value;` */

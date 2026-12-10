@@ -6,7 +6,7 @@ Manage your Linux servers from a desktop app. No terminal needed, whether the se
 
 ![EdgePane's System Monitor showing per-core CPU, memory and a live process list for a server, next to the app icons for Files, Firewall, Terminal, Websites and more](docs/assets/05-system-monitor.png)
 
-Connect over SSH and use the server like a desktop: Files, Logs, Terminal, Services, Software, Websites, Firewall, Certificates, Database, Docker, Kubernetes, Backups and more, with actions on several servers at once.
+Connect over SSH and use the server like a desktop: Files, Logs, Terminal, Services, Software, Websites, Firewall, Certificates, Database, Docker, Kubernetes, Node apps (PM2), Backups and more, with actions on several servers at once.
 
 > **Status: v0.3 public preview, Windows only for now.** Expect rough edges and test on a non-production server first.
 
