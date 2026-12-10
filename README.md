@@ -10,13 +10,13 @@ Connect over SSH and use the server like a desktop: Files, Logs, Terminal, Servi
 
 ## Download
 
-EdgePane 0.4.0 is a public preview for Windows, macOS, and Linux. Test on a non-production server first.
+EdgePane 0.5.0 is a public preview for Windows, macOS, and Linux. Test on a non-production server first.
 
 | Platform | Download |
 |---|---|
-| Windows 10 and 11 (x64) | [↗](https://github.com/ritechoice23/edgepane/releases/download/v0.4.0/EdgePane_0.4.0_x64-setup.exe) **Installer (.exe)** |
-| macOS (Apple silicon and Intel) | [↗](https://github.com/ritechoice23/edgepane/releases/download/v0.4.0/EdgePane_0.4.0_universal.dmg) **Disk image (.dmg)** |
-| Linux (x64) | [↗](https://github.com/ritechoice23/edgepane/releases/download/v0.4.0/EdgePane_0.4.0_amd64.AppImage) **AppImage** · [↗](https://github.com/ritechoice23/edgepane/releases/download/v0.4.0/EdgePane_0.4.0_amd64.deb) **.deb** · [↗](https://github.com/ritechoice23/edgepane/releases/download/v0.4.0/EdgePane-0.4.0-1.x86_64.rpm) **.rpm** |
+| Windows 10 and 11 (x64) | [↗](https://github.com/ritechoice23/edgepane/releases/download/v0.5.0/EdgePane_0.5.0_x64-setup.exe) **Installer (.exe)** |
+| macOS (Apple silicon and Intel) | [↗](https://github.com/ritechoice23/edgepane/releases/download/v0.5.0/EdgePane_0.5.0_universal.dmg) **Disk image (.dmg)** |
+| Linux (x64) | [↗](https://github.com/ritechoice23/edgepane/releases/download/v0.5.0/EdgePane_0.5.0_amd64.AppImage) **AppImage** · [↗](https://github.com/ritechoice23/edgepane/releases/download/v0.5.0/EdgePane_0.5.0_amd64.deb) **.deb** · [↗](https://github.com/ritechoice23/edgepane/releases/download/v0.5.0/EdgePane-0.5.0-1.x86_64.rpm) **.rpm** |
 
 [↗](https://github.com/ritechoice23/edgepane/releases/latest) **Latest release and notes**
 

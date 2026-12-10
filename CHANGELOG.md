@@ -2,6 +2,18 @@
 
 The text under each version heading is what the in-app update card shows (up to eight lines), so keep the first lines short and plain.
 
+## 0.5.0
+
+A much more capable File Manager.
+
+- Select several files at once, then copy, cut, paste, move, download, or delete them together.
+- Paste files copied in Windows Explorer with Ctrl+V to upload them to the current server folder.
+- Drag and drop files and folders to upload, with a transfer queue, progress, cancel, and retry.
+- Replace, Keep both, or Cancel when a name already exists; interrupted uploads never damage the existing file.
+- Search, tabs, bookmarks, and a second pane for moving files between your computer and the server, or between two server folders.
+- Preview images and PDFs, and create or extract archives.
+- Deleted files go to a recoverable trash.
+
 ## 0.4.0
 
 Manage Docker, Kubernetes, and Node apps from EdgePane.
