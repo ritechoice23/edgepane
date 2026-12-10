@@ -2,6 +2,9 @@
 
 **A desktop for your Linux servers.**
 
+[![Downloads](https://img.shields.io/github/downloads/ritechoice23/edgepane/total?style=for-the-badge&logo=github&label=downloads&color=0a66d8)](https://github.com/ritechoice23/edgepane/releases)
+[![Latest release](https://img.shields.io/github/v/release/ritechoice23/edgepane?style=for-the-badge&label=release&color=0f766e)](https://github.com/ritechoice23/edgepane/releases/latest)
+
 Manage your Linux servers from a desktop app. No terminal needed, whether the server is brand new or has been running for years. No agent or control panel to install on the server.
 
 ![EdgePane's System Monitor showing per-core CPU, memory and a live process list for a server, next to the app icons for Files, Firewall, Terminal, Websites and more](docs/assets/05-system-monitor.png)
