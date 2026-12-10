@@ -1,19 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import type { AppId, NotifAction, WinState } from "./registry.tsx";
+import type { AppId, NotifAction } from "./registry.tsx";
 import type { Profile, Session, SystemInfo } from "../types/core.ts";
 import { api as backend, errText } from "../api.ts";
 import { formatCombo, useBindings } from "../shortcuts.ts";
 import { useToast } from "../components/Toast.tsx";
 import Modal from "../components/Modal.tsx";
 import { UiIcon } from "../components/Icons.tsx";
-import { useAlerts, useNotifications } from "../notifications.ts";
+import { useNotifications } from "../notifications.ts";
 import Notifications from "../components/Notifications.tsx";
-import { createPortal } from "react-dom";
-import ServerTime, { type TimeChange } from "./ServerTime.tsx";
-import { fmtOffset, serverWall, toServerStamp } from "../lib/servertime.ts";
-import type { TimeInfo } from "../types/manage.ts";
+import { serverWall } from "../lib/servertime.ts";
 import { CloseIcon, MaxIcon, MinIcon, RestoreIcon, useWindowControls } from "../components/SysButtons.tsx";
+import { ServerSwitcher } from "./topbar/ServerSwitcher.tsx";
+import { ClockCalendar } from "./topbar/ClockCalendar.tsx";
+import type { ServerClock } from "./topbar/ClockCalendar.tsx";
 
 const PowerIcon = () => (
   <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round">
@@ -27,121 +27,6 @@ const LockIcon = ({ open }: { open: boolean }) => (
     <path d={open ? "M5.5 7V5a2.5 2.5 0 0 1 4.9-.7" : "M5.5 7V5a2.5 2.5 0 0 1 5 0v2"} />
   </svg>
 );
-const Chevron = () => (
-  <svg width="9" height="9" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-    <path d="M2 3.5 5 6.5 8 3.5" />
-  </svg>
-);
-const PlusIcon = () => (
-  <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
-    <path d="M6 2v8M2 6h8" />
-  </svg>
-);
-
-/** Centered server pill + dropdown: switch between open servers, reopen saved ones, add another. */
-interface ServerSwitcherProps {
-  session: Session;
-  servers: Session[];
-  activeId: string | null;
-  active: boolean;
-  onSwitch: (id: string) => void;
-  onAdd: (profile: Profile | null) => void;
-  onClose: (id: string) => void;
-}
-
-function ServerSwitcher({ session, servers, activeId, active, onSwitch, onAdd, onClose }: ServerSwitcherProps) {
-  const keys = useBindings();
-  const allAlerts = useAlerts();
-  const [open, setOpen] = useState(false);
-  const [saved, setSaved] = useState<Profile[]>([]);
-  const state = (id: string) => {
-    const a = allAlerts.filter((x) => x.conn === id);
-    return a.some((x) => x.severity === "crit") ? "bad" : a.length ? "warn" : "";
-  };
-  const ref = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    backend.profilesList().then(setSaved).catch(() => {});
-    const off = (e: Event) => !ref.current?.contains(e.target as Node) && !(e.target as Element | null)?.closest?.(".overlay") && setOpen(false);
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
-    window.addEventListener("pointerdown", off);
-    window.addEventListener("keydown", esc);
-    return () => {
-      window.removeEventListener("pointerdown", off);
-      window.removeEventListener("keydown", esc);
-    };
-  }, [open]);
-
-  useEffect(() => {
-    if (!active) return;
-    const on = (e: Event) => (e as CustomEvent<string>).detail === "serverMenu" && setOpen((o) => !o);
-    window.addEventListener("edgepane:action", on);
-    return () => window.removeEventListener("edgepane:action", on);
-  }, [active]);
-
-  const openIds = new Set(servers.map((x) => x.profileId));
-  const others = saved.filter((p) => !openIds.has(p.id));
-  const pick = (fn: () => void) => () => {
-    setOpen(false);
-    fn();
-  };
-
-  return (
-    <div className="tb-center" ref={ref}>
-      <button className={`server-pill ${open ? "open" : ""}`} onClick={() => setOpen(!open)} title={`Switch server (${formatCombo(keys.serverMenu)})`}>
-        <i className={`dot ${state(session.id)}`} />
-        <span className="srv-name">{session.label}</span>
-        {servers.length > 1 && <span className="srv-count">{servers.length}</span>}
-        <Chevron />
-      </button>
-      {open && (
-        <div className="menu-pop srv-pop">
-          <div className="srv-head">Open servers</div>
-          {servers.map((x, i) => (
-            <div key={x.id} className={`srv-row ${x.id === activeId ? "cur" : ""}`}>
-              <button className="srv-main" onClick={pick(() => onSwitch(x.id))}>
-                <i className={`dot ${state(x.id)}`} />
-                <span className="srv-lbl">
-                  <b>{x.label}</b>
-                  <small>
-                    {x.user}@{x.host}
-                  </small>
-                </span>
-                {i < 9 && <kbd>{formatCombo(keys[`server:${i + 1}`])}</kbd>}
-              </button>
-              <button className="srv-x" title="Disconnect this server" onClick={() => (setOpen(false), onClose(x.id))}>
-                <UiIcon name="close" size={11} />
-              </button>
-            </div>
-          ))}
-          {others.length > 0 && <div className="srv-head">Saved</div>}
-          {others.map((p) => (
-            <div key={p.id} className="srv-row">
-              <button className="srv-main" onClick={pick(() => onAdd(p))}>
-                <i className="dot off" />
-                <span className="srv-lbl">
-                  <b>{p.name}</b>
-                  <small>
-                    {p.user}@{p.host}
-                  </small>
-                </span>
-              </button>
-            </div>
-          ))}
-          <div className="ctx-sep" />
-          <button className="srv-new" onClick={pick(() => onAdd(null))}>
-            <span>
-              <PlusIcon /> Connect to a server…
-            </span>
-            <span className="hint">{formatCombo(keys.newServer)}</span>
-          </button>
-        </div>
-      )}
-    </div>
-  );
-}
-
 /** The bell: a list of what needs attention, each with a short explanation and a button that goes straight to the fix. */
 export function Bell({ onAction }: { onAction: (a: NotifAction) => void }) {
   const { count, crit } = useNotifications();
@@ -237,132 +122,6 @@ function Menu({ label, items, className = "", title }: { label: ReactNode; items
   );
 }
 
-/** Date and time in the middle of the bar; click for a month calendar. */
-/** What the server's clock reads, and how far it is from this computer (measured when it was read). */
-export interface ServerClock {
-  info: TimeInfo;
-  skew: number;
-}
-
-function describeChange(c: TimeChange, name: string, info: TimeInfo, current: string): { title: string; lines: string[] } {
-  if (c.kind === "zone") {
-    return { title: "Change the time zone?", lines: [`Server: ${name}`, `Time zone: ${info.zone} → ${c.zone}`, "Logs, scheduled tasks and timestamps on the server will use the new zone."] };
-  }
-  if (c.kind === "ntp") {
-    return c.on
-      ? { title: "Turn on automatic time?", lines: [`Server: ${name}`, "The server will set its clock from the internet and keep it correct."] }
-      : { title: "Turn off automatic time?", lines: [`Server: ${name}`, "The clock will no longer be corrected and can drift over time."] };
-  }
-  return {
-    title: "Set the server clock?",
-    lines: [`Server: ${name}`, `Clock: ${current} → ${c.stamp}`, "Automatic time sync will be turned off so the new time stays.", "Changing the clock can affect scheduled tasks, certificates and logins that depend on accurate time."],
-  };
-}
-
-function ClockCalendar({ now, date, time, server, clock, onChanged }: { now: Date; date: string; time: string; server: { id: string; name: string }; clock: ServerClock | null; onChanged: () => void }) {
-  const toast = useToast();
-  const [zones, setZones] = useState<string[] | null>(null);
-  const [pending, setPending] = useState<TimeChange | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [open, setOpen] = useState(false);
-
-  // The zone list is only fetched when the popup is first opened.
-  useEffect(() => {
-    if (open && clock?.info.canSet && !zones) backend.timeZones(server.id).then(setZones).catch(() => setZones([]));
-  }, [open, clock?.info.canSet, zones, server.id]);
-
-  const apply = async () => {
-    if (!pending) return;
-    setBusy(true);
-    try {
-      if (pending.kind === "zone") await backend.timeSetZone(server.id, pending.zone);
-      else if (pending.kind === "ntp") await backend.timeSetNtp(server.id, pending.on);
-      else await backend.timeSetClock(server.id, pending.stamp);
-      toast(pending.kind === "zone" ? "Time zone changed" : pending.kind === "ntp" ? (pending.on ? "Automatic time is on" : "Automatic time is off") : "Server clock set");
-      setPending(null);
-      onChanged();
-    } catch (e) {
-      toast(errText(e), "error");
-    } finally {
-      setBusy(false);
-    }
-  };
-  const [view, setView] = useState(() => new Date(now.getFullYear(), now.getMonth(), 1));
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const off = (e: Event) => !ref.current?.contains(e.target as Node) && setOpen(false);
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
-    window.addEventListener("pointerdown", off, true);
-    window.addEventListener("keydown", esc);
-    window.addEventListener("blur", off);
-    return () => {
-      window.removeEventListener("pointerdown", off, true);
-      window.removeEventListener("keydown", esc);
-      window.removeEventListener("blur", off);
-    };
-  }, [open]);
-
-  const toggle = () => {
-    if (!open) setView(new Date(now.getFullYear(), now.getMonth(), 1));
-    setOpen(!open);
-  };
-  const first = new Date(view.getFullYear(), view.getMonth(), 1);
-  const days = new Date(view.getFullYear(), view.getMonth() + 1, 0).getDate();
-  const cells: (number | null)[] = [...Array(first.getDay()).fill(null), ...Array.from({ length: days }, (_, i) => i + 1)];
-  const isToday = (d: number) => d === now.getDate() && view.getMonth() === now.getMonth() && view.getFullYear() === now.getFullYear();
-  const step = (n: number) => setView(new Date(view.getFullYear(), view.getMonth() + n, 1));
-  const weekdays = Array.from({ length: 7 }, (_, i) => new Date(2023, 0, 1 + i).toLocaleDateString([], { weekday: "narrow" }));
-
-  return (
-    <div className="clock-wrap" ref={ref}>
-      <button className={`clock ${open ? "open" : ""}`} onClick={toggle} title={clock ? `${server.name} time · ${clock.info.zone} (${fmtOffset(clock.info.offset)})` : "Calendar"}>
-        <span className="clock-date">{date}</span> <span>{time}</span>
-      </button>
-      {open && (
-        <div className="menu-pop cal-pop">
-          <div className="cal-head">
-            <button onClick={() => step(-1)} aria-label="Previous month">‹</button>
-            <b>{view.toLocaleDateString([], { month: "long", year: "numeric" })}</b>
-            <button onClick={() => step(1)} aria-label="Next month">›</button>
-          </div>
-          <div className="cal-grid">
-            {weekdays.map((w, i) => (
-              <span key={i} className="cal-dow">{w}</span>
-            ))}
-            {cells.map((d, i) => (
-              <span key={i} className={`cal-day ${d && isToday(d) ? "today" : ""}`}>{d}</span>
-            ))}
-          </div>
-          <button className="cal-today" onClick={() => setView(new Date(now.getFullYear(), now.getMonth(), 1))}>Today</button>
-          {clock && <ServerTime name={server.name} info={clock.info} wall={now} zones={zones} onChange={setPending} />}
-        </div>
-      )}
-      {pending && clock &&
-        createPortal(
-          (() => {
-            const d = describeChange(pending, server.name, clock.info, toServerStamp(now));
-            return (
-              <Modal
-                title={d.title}
-                onClose={() => !busy && setPending(null)}
-                footer={
-                  <>
-                    <button className="btn ghost" disabled={busy} onClick={() => setPending(null)}>Cancel</button>
-                    <button className="btn primary" disabled={busy} onClick={apply}>{busy ? "Applying…" : "Apply"}</button>
-                  </>
-                }
-              >
-                {d.lines.map((l, i) => <p key={i}>{l}</p>)}
-              </Modal>
-            );
-          })(),
-          document.body
-        )}
-    </div>
-  );
-}
-
 /** 3d 4h / 5h 12m / 8m */
 export function fmtUptime(secs: string | number | undefined): string {
   const s = Number(secs);
@@ -377,8 +136,6 @@ export function fmtUptime(secs: string | number | undefined): string {
 
 export interface TopBarProps {
   session: Session;
-  wins: WinState[];
-  focusId: string | null;
   elevated: boolean;
   setElevated: (v: boolean) => void;
   onDisconnect: () => void;
@@ -396,7 +153,7 @@ export interface TopBarProps {
   openApp?: (app: AppId) => void;
 }
 
-export default function TopBar({ session, wins, focusId, elevated, setElevated, onDisconnect, showDesktop, toggleMc, active, servers, activeId, onSwitch, onAddServer, onCloseServer, onHome, onAction, openApp }: TopBarProps) {
+export default function TopBar({ session, elevated, setElevated, onDisconnect, showDesktop, toggleMc, active, servers, activeId, onSwitch, onAddServer, onCloseServer, onHome, onAction, openApp }: TopBarProps) {
   const keys = useBindings();
   const toast = useToast();
   const [info, setInfo] = useState<SystemInfo | null>(null);
@@ -404,7 +161,6 @@ export default function TopBar({ session, wins, focusId, elevated, setElevated, 
   const [clock, setClock] = useState<ServerClock | null>(null);
   const [power, setPower] = useState<"reboot" | "poweroff" | null>(null); // "reboot" | "poweroff"
   const [busy, setBusy] = useState(false);
-  const cur = wins.find((w) => w.id === focusId && !w.min);
 
   useEffect(() => {
     let stop = false;
