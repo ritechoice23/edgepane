@@ -18,24 +18,24 @@ export const NAV = [
   { href: "#faq", label: "FAQ" },
 ];
 
-export const APPS: { name: string; blurb: string; color: string }[] = [
-  { name: "Files", blurb: "Browse and edit, with history", color: "#3b8bff" },
-  { name: "Logs", blurb: "Tail and search live", color: "#34c78a" },
-  { name: "Terminal", blurb: "Full shell when you want one", color: "#8f8f9a" },
-  { name: "Services", blurb: "Start, stop, keep running", color: "#a672ff" },
-  { name: "Software", blurb: "Packages and updates", color: "#3ec9a7" },
-  { name: "Websites", blurb: "Sites, HTTPS, configs", color: "#2fbf8a" },
-  { name: "Server Settings", blurb: "Validated before applied", color: "#7e7e8a" },
-  { name: "Scheduled Tasks", blurb: "Cron without the syntax", color: "#ff8a3d" },
-  { name: "Firewall", blurb: "Lockout protection built in", color: "#ff5b6e" },
-  { name: "Users & Groups", blurb: "Accounts and sudo", color: "#37b6d9" },
-  { name: "Certificates", blurb: "Issue and renew SSL", color: "#3ec97a" },
-  { name: "Database", blurb: "MySQL, MariaDB, PostgreSQL", color: "#c76bff" },
-  { name: "Docker", blurb: "Containers and images", color: "#3b8bff" },
-  { name: "Kubernetes", blurb: "Clusters at a glance", color: "#5b7cff" },
-  { name: "Backups", blurb: "Scheduled, with retention", color: "#2fbf8a" },
-  { name: "Tunnels", blurb: "Saved port forwards", color: "#4d9bff" },
-  { name: "System Monitor", blurb: "Every core, live", color: "#ffb020" },
+export const APPS: { name: string; blurb: string; }[] = [
+  { name: "Files", blurb: "Browse and edit, with history" },
+  { name: "Logs", blurb: "Tail and search live" },
+  { name: "Terminal", blurb: "Full shell when you want one" },
+  { name: "Services", blurb: "Start, stop, keep running" },
+  { name: "Software", blurb: "Packages and updates" },
+  { name: "Websites", blurb: "Sites, HTTPS, configs" },
+  { name: "Server Settings", blurb: "Validated before applied" },
+  { name: "Scheduled Tasks", blurb: "Cron jobs in a form" },
+  { name: "Firewall", blurb: "Lockout protection" },
+  { name: "Users & Groups", blurb: "Accounts and sudo" },
+  { name: "Certificates", blurb: "Issue and renew SSL" },
+  { name: "Database", blurb: "MySQL, MariaDB, PostgreSQL" },
+  { name: "Docker", blurb: "Containers and images" },
+  { name: "Kubernetes", blurb: "Clusters at a glance" },
+  { name: "Backups", blurb: "Scheduled, with retention" },
+  { name: "Tunnels", blurb: "Saved port forwards" },
+  { name: "System Monitor", blurb: "Every core, live" },
 ];
 
 export const FAQS: { q: string; a: string }[] = [
