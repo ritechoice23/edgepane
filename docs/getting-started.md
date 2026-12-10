@@ -25,6 +25,7 @@ Files, Logs, Terminal, Services, Software store, Websites, Server Settings, Sche
 ## Working with files
 
 - Use Ctrl-click or Shift-click to select multiple items. Copy or cut them and paste into another folder, tab, or remote pane.
+- On Windows, copy files or folders in File Explorer, then press Ctrl+V in the target server folder in Files to upload them.
 - Drop files or folders into the remote list to upload. Open **Transfers** to see progress, cancel queued work, or retry an item. Use **Local + remote** to browse a local destination alongside the server.
 - Use **Search subfolders** to find a name below the current folder. Click a match to reveal it. Bookmarks and the last visited folder are saved per server.
 - Open **Trash in this folder** to restore items moved there. From an item's menu, you can also inspect permissions, see previous versions, or create a tar.gz archive. ZIP and supported TAR extraction need Python 3 on the server. Extraction accepts regular files and directories.

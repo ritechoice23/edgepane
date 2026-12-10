@@ -18,6 +18,15 @@ export interface LocalListing {
   entries: LocalEntry[];
 }
 
+export interface FileClipboardSnapshot {
+  revision: number | null;
+  paths: string[];
+}
+
+export type LocalUploadItem =
+  | { status: "ready"; path: string; name: string; directory: boolean; size: number }
+  | { status: "failed"; path: string; error: string };
+
 export interface FileTransfer {
   job: string;
   local: string;

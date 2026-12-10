@@ -45,8 +45,9 @@ export function useFileTransfers(id: string, destination: ResolveDestination, re
   }, [update]);
 
   const next = items.find((item) => item.state === "Queued");
+  const running = items.some((item) => item.state === "Running");
   useEffect(() => {
-    if (started.current || !next) return;
+    if (running || started.current || !next) return;
     started.current = next.job;
     update(next.job, { state: "Running" });
     const isCanceled = () => canceled.current.has(next.job);
@@ -82,18 +83,16 @@ export function useFileTransfers(id: string, destination: ResolveDestination, re
       return true;
     };
 
-    void transfer().then((done) => {
-      changed.current ||= done;
-      update(next.job, { state: done ? "Done" : "Canceled" });
-    }).catch((error) => {
-      update(next.job, isCanceled() ? { state: "Canceled" } : { state: "Failed", error: errText(error) });
-    }).finally(() => {
+    const finish = (result: Partial<TransferItem>) => {
       canceled.current.delete(next.job);
       started.current = null;
-      // Flush the lock change even when React rendered the completed item before finally ran.
-      setItems((all) => [...all]);
-    });
-  }, [add, destination, id, next, update]);
+      update(next.job, result);
+    };
+    void transfer().then((done) => {
+      changed.current ||= done;
+      finish({ state: done ? "Done" : "Canceled" });
+    }, (error) => finish(isCanceled() ? { state: "Canceled" } : { state: "Failed", error: errText(error) }));
+  }, [add, destination, id, next, running, update]);
 
   const cancel = (item: TransferItem) => {
     if (item.state === "Queued") update(item.job, { state: "Canceled" });
@@ -106,7 +105,7 @@ export function useFileTransfers(id: string, destination: ResolveDestination, re
     if (item.error?.includes("symbolic links") || item.error?.includes("local filename")) return;
     update(item.job, { state: "Queued", error: undefined, bytes: 0 });
   };
-  const busy = items.some((item) => item.state === "Running" || item.state === "Queued");
+  const busy = running || !!next;
   const outstanding = items.filter((item) => item.state === "Queued" || item.state === "Running").length;
   useEffect(() => {
     if (!busy && changed.current) {

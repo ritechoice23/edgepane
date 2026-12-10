@@ -81,6 +81,8 @@ fn main() {
             commands::file_search,
             commands::file_inspect,
             commands::local_files,
+            commands::clipboard_files,
+            commands::local_upload_items,
             commands::file_transfer,
             commands::cancel_file_transfer,
             commands::services_list,
