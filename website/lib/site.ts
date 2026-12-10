@@ -1,6 +1,6 @@
 export const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL ?? "https://edgepane.zionstack.com").replace(/\/$/, "");
 export const SITE_NAME = "EdgePane";
-export const VERSION = "0.5.0";
+export const VERSION = "0.6.0";
 export const REPO = "https://github.com/ritechoice23/edgepane";
 export const RELEASE_URL = `${REPO}/releases/latest`;
 const ASSET_URL = `${REPO}/releases/download/v${VERSION}`;
@@ -27,7 +27,7 @@ export const DOWNLOADS = [
   },
 ];
 export const AUTHOR = "RTI Ritechoice Technology and Innovation";
-export const AUTHOR_URL = "https://x.com/riteChoice23";
+export const AUTHOR_URL = "https://edgepane.zionstack.com";
 
 export const TITLE = "EdgePane: A desktop for your Linux servers";
 export const DESCRIPTION =

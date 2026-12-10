@@ -1,8 +1,8 @@
 [package]
 name = "edgepane"
-version = "0.5.0"
+version = "0.6.0"
 license = "MIT"
-homepage = "https://x.com/riteChoice23"
+homepage = "https://edgepane.zionstack.com"
 authors = ["RTI Ritechoice Technology and Innovation <daramolatunde23@gmail.com>"]
 edition = "2024"
 
