@@ -1,7 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { GeistSans } from "geist/font/sans";
 import { GeistMono } from "geist/font/mono";
-import { AUTHOR, AUTHOR_URL, DESCRIPTION, REPO, SITE_NAME, SITE_URL, TITLE } from "@/lib/site";
+import { AUTHOR, AUTHOR_URL, DESCRIPTION, REPO, SITE_NAME, SITE_URL, TITLE, VERSION } from "@/lib/site";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -18,12 +18,11 @@ export const metadata: Metadata = {
     "SSH client for Windows",
     "manage Linux servers from desktop",
     "agentless server management",
-    "AI agent server access",
-    "MCP server management",
+    "MCP server for AI agents",
     "SSH file manager",
     "server firewall manager",
     "Docker and Kubernetes manager",
-    "open source server panel",
+    "open source server manager",
   ],
   category: "technology",
   alternates: { canonical: "/" },
@@ -31,14 +30,14 @@ export const metadata: Metadata = {
     type: "website",
     siteName: SITE_NAME,
     title: TITLE,
-    description: "A desktop for your Linux servers. Connect over SSH, nothing to install on the server, and you stay in control of every change.",
+    description: "Manage your Linux servers from a desktop app. No terminal needed, and no agent or control panel to install on the server.",
     url: "/",
     locale: "en_US",
   },
   twitter: {
     card: "summary_large_image",
     title: TITLE,
-    description: "A desktop for your Linux servers. Connect over SSH, nothing to install on the server, and you stay in control.",
+    description: "Manage your Linux servers from a desktop app. No terminal needed, and no agent or control panel to install on the server.",
     creator: "@riteChoice23",
   },
   robots: {
@@ -66,7 +65,7 @@ const jsonLd = {
       applicationCategory: "DeveloperApplication",
       operatingSystem: "Windows 10, Windows 11",
       description: DESCRIPTION,
-      softwareVersion: "0.3.0",
+      softwareVersion: VERSION,
       license: "https://opensource.org/licenses/MIT",
       url: SITE_URL,
       image: `${SITE_URL}/opengraph-image.png`,

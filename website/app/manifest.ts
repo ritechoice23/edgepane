@@ -4,7 +4,7 @@ export default function manifest(): MetadataRoute.Manifest {
   return {
     name: "EdgePane",
     short_name: "EdgePane",
-    description: "Server management for you and your AI agent.",
+    description: "A desktop for your Linux servers.",
     start_url: "/",
     display: "browser",
     background_color: "#000000",
