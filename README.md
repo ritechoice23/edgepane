@@ -1,12 +1,12 @@
 # EdgePane
 
-**Server management for you and your AI agent, with you in control.**
+**A desktop for your Linux servers.**
 
 Manage your Linux servers from a desktop app. No terminal needed, whether the server is brand new or has been running for years. No agent or control panel to install on the server.
 
-Connect over SSH and use the server like a desktop: Files, Logs, Terminal, Services, Software, Websites, Firewall, Certificates, Database, Docker, Kubernetes, Backups and more, with actions on several servers at once.
+![EdgePane's System Monitor showing per-core CPU, memory and a live process list for a server, next to the app icons for Files, Firewall, Terminal, Websites and more](docs/assets/05-system-monitor.png)
 
-![EdgePane showing a server's overview with CPU, memory, load, network and storage, next to the app icons for Files, Firewall, Terminal, Websites and more](docs/assets/02-server-overview.png)
+Connect over SSH and use the server like a desktop: Files, Logs, Terminal, Services, Software, Websites, Firewall, Certificates, Database, Docker, Kubernetes, Backups and more, with actions on several servers at once.
 
 > **Status: v0.3 public preview, Windows only for now.** Expect rough edges and test on a non-production server first.
 
