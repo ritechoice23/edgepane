@@ -145,6 +145,7 @@ pub(crate) fn safe_name(s: &str) -> bool {
 }
 
 mod files;
+mod file_clipboard;
 mod file_manager;
 mod services;
 mod packages;
@@ -152,6 +153,7 @@ mod profiles;
 mod sudo;
 
 pub use files::*;
+pub use file_clipboard::*;
 pub use file_manager::*;
 pub use services::*;
 pub use packages::*;

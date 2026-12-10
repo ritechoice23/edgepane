@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { joinLocal, keepBothName, rangeSelection, validName } from "./fileManager.ts";
+import { joinLocal, keepBothName, pasteSource, rangeSelection, validName } from "./fileManager.ts";
 
 test("local downloads reject path traversal and reserved Windows names", () => {
   assert.throws(() => joinLocal("C:\\Downloads", ".."));
@@ -22,4 +22,15 @@ test("keep both preserves extensions and does not split dotfiles or folders", ()
 test("shift selection follows the visible list in either direction", () => {
   assert.deepEqual(rangeSelection(["a", "c", "d"], "d", "a"), ["a", "c", "d"]);
   assert.deepEqual(rangeSelection(["c", "d"], "a", "d"), ["d"]);
+});
+
+test("file paste follows the most recent Windows clipboard operation", () => {
+  const local = { revision: 12, paths: ["C:\\test\\one.txt", "C:\\test\\folder"] };
+  assert.equal(pasteSource(local, undefined), "local");
+  assert.equal(pasteSource(local, 11), "local");
+  assert.equal(pasteSource(local, 12), "remote");
+  assert.equal(pasteSource({ revision: 13, paths: [] }, 12), null);
+  assert.equal(pasteSource({ revision: 12, paths: [] }, 12), "remote");
+  assert.equal(pasteSource({ revision: null, paths: [] }, null), "remote");
+  assert.equal(pasteSource({ revision: null, paths: [] }, undefined), null);
 });

@@ -15,7 +15,7 @@ import { FileDetails, FileVersions } from "./FileDetails.tsx";
 import { FileSecondPane, FileTrash } from "./FilePanes.tsx";
 import { useFileTransfers } from "./FileTransfers.tsx";
 import type { ResolveDestination } from "./FileTransfers.tsx";
-import { conflictError, joinLocal, joinRemote as join, keepBothName, localName, parentRemote as parent, previewType, rangeSelection, remoteName, trashName, validName } from "./fileManager.ts";
+import { conflictError, joinLocal, joinRemote as join, keepBothName, localName, parentRemote as parent, pasteSource, previewType, rangeSelection, remoteName, trashName, validName } from "./fileManager.ts";
 
 type SortKey = "name" | "mtime" | "size" | "mode" | "owner";
 const columns: [SortKey, string][] = [["name", "Name"], ["mtime", "Date modified"], ["size", "Size"], ["mode", "Mode"], ["owner", "Owner"]];
@@ -24,6 +24,7 @@ interface Conflict { name: string; replace: boolean; answer: (choice: Choice) =>
 interface Tab { id: number; path: string; entries: FileEntry[]; history: string[]; index: number; error: string; loading: boolean }
 interface Prompt { title: string; value?: string; text?: string; danger?: boolean; run: (value: string) => void }
 interface Clipboard { paths: { from: string; entry: Pick<FileEntry, "name" | "is_dir"> }[]; move: boolean }
+interface RemoteClipboard extends Clipboard { revision: Promise<number | null> }
 const newTab = (id: number, path: string): Tab => ({ id, path, entries: [], history: [], index: -1, error: "", loading: false });
 const visible = (name: string) => name !== trashName && !name.startsWith(".edgepane-stage.");
 const archiveSuffix = /\.(zip|tar(\.(gz|bz2|xz))?|tgz|tbz2|txz)$/i;
@@ -48,7 +49,7 @@ function savedBookmarks(key: string): string[] {
   } catch { return []; }
 }
 
-export default function Files({ session, elevated, runAs, startPath, revealName, openApp, setTitle, guard, focused }: AppViewProps) {
+export default function Files({ session, elevated, runAs, startPath, revealName, openApp, setTitle, guard, active, focused }: AppViewProps) {
   const id = session.id;
   const sudo = elevated || session.isRoot;
   const toast = useToast();
@@ -72,7 +73,8 @@ export default function Files({ session, elevated, runAs, startPath, revealName,
   const searching = useRef(0);
   const [prompt, setPrompt] = useState<Prompt>();
   const [conflicts, setConflicts] = useState<Conflict[]>([]);
-  const [clipboard, setClipboard] = useState<Clipboard>();
+  const [clipboard, setClipboard] = useState<RemoteClipboard>();
+  const readingClipboard = useRef(false);
   const [perm, setPerm] = useState<{ path: string; name: string }>();
   const [detail, setDetail] = useState<{ path: string; mode: "preview" | "link" | "versions"; entry: FileEntry }>();
   const [ctx, setCtx] = useState<{ x: number; y: number; entries: FileEntry[] }>();
@@ -88,6 +90,12 @@ export default function Files({ session, elevated, runAs, startPath, revealName,
   titleSetter.current = setTitle;
   const closing = useRef(false);
   const pending = useRef(0);
+
+  useEffect(() => {
+    if (active && focused && !root.current?.contains(document.activeElement)) {
+      root.current?.focus({ preventScroll: true });
+    }
+  }, [active, focused]);
 
   const clear = () => {
     setSelected([]);
@@ -145,6 +153,7 @@ export default function Files({ session, elevated, runAs, startPath, revealName,
 
   const navigate = (target: string, index?: number, reveal?: string) => {
     clear();
+    root.current?.focus({ preventScroll: true });
     void load(target, tabId, index, reveal);
   };
   const refresh = useCallback(() => {
@@ -184,7 +193,7 @@ export default function Files({ session, elevated, runAs, startPath, revealName,
   }, []);
   useEffect(() => {
     guard(() => {
-      if (!busy.current && !pending.current) return true;
+      if (!busy.current && !pending.current && !readingClipboard.current) return true;
       toast("Wait for file operations to finish, or cancel transfers before closing.", "error");
       return false;
     });
@@ -241,49 +250,60 @@ export default function Files({ session, elevated, runAs, startPath, revealName,
       queue.add(transfers, failures);
     } catch (error) { toast(errText(error), "error"); }
   };
+  const queueUploads = async (paths: string[], folder: string) => {
+    if (!paths.length) return;
+    const items = await api.localUploadItems([...new Set(paths)]);
+    if (closing.current) return;
+    const transfers = [];
+    const failures: string[] = [];
+    for (const item of items) {
+      if (item.status === "failed") failures.push(`${localName(item.path)}: ${item.error}`);
+      else if (!validName(item.name)) failures.push(`Cannot upload “${item.name}” with that name`);
+      else transfers.push({ local: item.path, remote: join(folder, item.name), upload: true, directory: item.directory, size: item.size, sudo });
+    }
+    if (transfers.length) queue.add(transfers);
+    if (failures.length) {
+      toast(failures.length === 1 ? failures[0] : `${failures.length} items could not be queued. ${failures[0]}`, "error");
+    }
+  };
   const upload = async (directory: boolean) => {
     try {
       const picked = await open({ directory, multiple: true, title: directory ? "Upload folders" : "Upload files" });
       const paths = typeof picked === "string" ? [picked] : picked ?? [];
-      if (paths.length) queue.add(paths.map((local) => ({ local, remote: join(path, localName(local)), upload: true, directory, size: 0, sudo })));
+      await queueUploads(paths, path);
     } catch (error) { toast(errText(error), "error"); }
   };
   const drop = useRef<(paths: string[]) => void>(() => {});
   drop.current = (paths) => {
-    void Promise.allSettled(paths.map(async (local) => {
-      const name = localName(local);
-      const listing = await api.localFiles(local.slice(0, local.length - name.length));
-      const entry = listing.entries.find((item) => item.name === name);
-      if (!entry?.transferable) throw new Error(`Cannot upload ${name}`);
-      return { local, remote: join(path, name), upload: true, directory: entry.is_dir, size: entry.size, sudo };
-    })).then((results) => {
-      for (const item of results) if (item.status === "rejected") toast(errText(item.reason), "error");
-      const input = results.flatMap((item) => item.status === "fulfilled" ? [item.value] : []);
-      if (input.length) queue.add(input);
-    });
+    if (tab.index >= 0) void queueUploads(paths, path).catch((error) => toast(errText(error), "error"));
   };
   useEffect(() => {
-    if (!focused) return;
-    let active = true;
+    if (!active || !focused) return;
+    let listening = true;
     const listener = getCurrentWindow().onDragDropEvent(({ payload }) => {
-      if (!active || payload.type !== "drop" || !remoteList.current) return;
+      if (!listening || payload.type !== "drop" || !remoteList.current) return;
       const rect = remoteList.current.getBoundingClientRect();
       const { x, y } = payload.position.toLogical(window.devicePixelRatio);
       if (x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom) drop.current(payload.paths);
     });
     void listener.catch(() => {});
-    return () => { active = false; void listener.then((off) => off()).catch(() => {}); };
-  }, [focused]);
+    return () => { listening = false; void listener.then((off) => off()).catch(() => {}); };
+  }, [active, focused]);
 
   const clipFor = (items: Pick<FileEntry, "name" | "is_dir">[], move: boolean, folder = path): Clipboard =>
     ({ paths: items.map((entry) => ({ entry, from: join(folder, entry.name) })), move });
-  const copy = (items: FileEntry[], move: boolean) => { if (items.length) setClipboard(clipFor(items, move)); };
+  const copy = (items: FileEntry[], move: boolean) => {
+    if (!items.length) return;
+    const revision = api.clipboardFiles(false).then((snapshot) => snapshot.revision, () => null);
+    setClipboard({ ...clipFor(items, move), revision });
+    root.current?.focus({ preventScroll: true });
+  };
   const showFailures = (errors: string[]) => {
     if (errors.length) setPrompt({ title: "Some items could not be processed", text: errors.join("\n"), run: () => {} });
   };
-  const paste = (folder: string, clip = clipboard) => {
+  const pasteRemote = async (folder: string, clip?: Clipboard) => {
     if (!clip?.paths.length || !folder) return;
-    void run(async () => {
+    await run(async () => {
       const errors: string[] = [];
       const remaining: Clipboard["paths"] = [];
       for (const item of clip.paths) {
@@ -295,9 +315,23 @@ export default function Files({ session, elevated, runAs, startPath, revealName,
           if (!await destination(to, entry.is_dir, (dst, replace) => api.fileAction(id, { kind: clip.move ? "move" : "copy", from, to: dst, replace }, sudo))) remaining.push(item);
         } catch (error) { remaining.push(item); errors.push(`${entry.name}: ${errText(error)}`); }
       }
-      if (clip.move) setClipboard((current) => current === clip ? remaining.length ? { ...clip, paths: remaining } : undefined : current);
+      if (clip.move) setClipboard((current) => current === clip ? remaining.length ? { ...current, paths: remaining } : undefined : current);
       showFailures(errors);
     });
+  };
+  const pasteClipboard = async (folder: string) => {
+    if (!folder || tab.index < 0 || readingClipboard.current) return;
+    readingClipboard.current = true;
+    try {
+      const remoteRevision = await clipboard?.revision;
+      const local = await api.clipboardFiles(true);
+      if (closing.current) return;
+      const source = pasteSource(local, remoteRevision);
+      if (source === "local") await queueUploads(local.paths, folder);
+      else if (source === "remote") await pasteRemote(folder, clipboard);
+      else toast("The clipboard has no files to paste.");
+    } catch (error) { toast(errText(error), "error"); }
+    finally { readingClipboard.current = false; }
   };
   const editName = (title: string, value: string, work: (name: string) => Promise<unknown>) =>
     setPrompt({ title, value, run: (name) => void run(() => work(name)) });
@@ -363,6 +397,7 @@ export default function Files({ session, elevated, runAs, startPath, revealName,
     clear();
     setTabId(other.id);
     setAddr(other.path);
+    root.current?.focus({ preventScroll: true });
     void load(other.path, other.id, other.index < 0 ? undefined : other.index);
   };
   const addTab = (target = path) => {
@@ -382,14 +417,23 @@ export default function Files({ session, elevated, runAs, startPath, revealName,
     setBookmarks(next);
   };
   const onKey = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.defaultPrevented || (event.target as HTMLElement).closest("input, select, button, a, [contenteditable], .f-pane, .f-transfers, .overlay")) return;
+    const target = event.target as HTMLElement;
+    if (event.defaultPrevented || target.closest("input, textarea, select, [contenteditable], .f-transfers, .overlay, .ctx")) return;
     const mod = event.ctrlKey || event.metaKey;
     const pressed = event.key.toLowerCase();
+    const secondPane = target.closest(".f-pane");
+    if (mod && !event.altKey && pressed === "v") {
+      if (!secondPane || pane === "remote") {
+        event.preventDefault();
+        if (!event.repeat) void pasteClipboard(secondPane ? panePath : path);
+      }
+      return;
+    }
+    if (secondPane || target.closest("button, a")) return;
     const entry = rows.find((item) => item.name === cursor.current) ?? chosen[0];
     if (mod && pressed === "a") setSelected(rows.map((item) => item.name));
     else if (mod && pressed === "c") copy(chosen, false);
     else if (mod && pressed === "x") copy(chosen, true);
-    else if (mod && pressed === "v") paste(path);
     else if (mod && pressed === "t") addTab();
     else if (mod && pressed === "f") filterRef.current?.focus();
     else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
@@ -422,10 +466,13 @@ export default function Files({ session, elevated, runAs, startPath, revealName,
       entry && !entry.is_dir && { label: "Open in Text Editor", run: () => openApp("editor", { path: full }) },
       entry && /\.log$/i.test(entry.name) && { label: "Open in Logs", run: () => openApp("logs", { query: { file: full } }) },
       { label: "Download…", run: () => void download(items) },
+      pane === "local" && !!panePath && { label: "Download to Local Pane", run: () => void download(items, panePath) },
       { sep: true },
       { label: "Copy", hint: "Ctrl+C", run: () => copy(items, false) },
       { label: "Cut", hint: "Ctrl+X", run: () => copy(items, true) },
-      entry?.is_dir && clipboard && { label: "Paste into Folder", run: () => paste(full) },
+      entry?.is_dir && { label: "Paste into Folder", run: () => void pasteClipboard(full) },
+      pane === "remote" && !!panePath && panePath !== path && { label: "Copy to Other Pane", run: () => void pasteRemote(panePath, clipFor(items, false)) },
+      pane === "remote" && !!panePath && panePath !== path && { label: "Move to Other Pane", run: () => void pasteRemote(panePath, clipFor(items, true)) },
       { label: "Copy Path", run: () => void navigator.clipboard.writeText(items.map((item) => join(path, item.name)).join("\n")).catch((error) => toast(errText(error), "error")) },
       entry && { label: "Rename…", hint: "F2", run: () => rename(entry) },
       entry && { label: "Permissions…", run: () => setPerm({ path: full, name: entry.name }) },
@@ -441,7 +488,7 @@ export default function Files({ session, elevated, runAs, startPath, revealName,
       { label: "New File…", run: () => create(false) },
       { label: "Upload Files…", run: () => void upload(false) },
       { label: "Upload Folders…", run: () => void upload(true) },
-      clipboard && { label: "Paste", hint: "Ctrl+V", run: () => paste(path) },
+      { label: "Paste", hint: "Ctrl+V", run: () => void pasteClipboard(path) },
       { sep: true },
       { label: "Open Terminal Here", run: () => openApp("terminal", { cwd: path }) },
       { label: "Folder Permissions…", run: () => setPerm({ path, name: remoteName(path) }) },
@@ -505,22 +552,11 @@ export default function Files({ session, elevated, runAs, startPath, revealName,
           }} />
           <button className="btn sm" type="submit" disabled={!filter.trim() || tab.loading}>Search subfolders</button>
         </form>
-        {(chosen.length > 0 || clipboard) && <div className="f-tools" aria-label="File actions">
-          {chosen.length > 0 && <>
-            <button className="btn sm" onClick={() => copy(chosen, false)}>Copy</button>
-            <button className="btn sm" onClick={() => copy(chosen, true)}>Cut</button>
-            <button className="btn sm" onClick={() => void download(chosen, pane === "local" ? panePath || undefined : undefined)}>Download{pane === "local" && panePath ? " to local pane" : "…"}</button>
-            <button className="btn sm" onClick={() => remove(chosen)}>Trash</button>
-            {pane === "remote" && panePath && panePath !== path && <>
-              <button className="btn sm" onClick={() => paste(panePath, clipFor(chosen, false))}>Copy to other pane →</button>
-              <button className="btn sm" onClick={() => paste(panePath, clipFor(chosen, true))}>Move to other pane →</button>
-            </>}
-          </>}
-          {clipboard && <button className="btn sm" onClick={() => paste(path)}>Paste {clipboard.paths.length}</button>}
-        </div>}
         {tab.error && <div className="error-box f-err" role="alert">{tab.error}</div>}
         <div className="f-panes">
-          <div className="f-list" ref={remoteList} aria-busy={tab.loading} onContextMenu={(event) => context(event, [])}>
+          <div className="f-list" ref={remoteList} aria-busy={tab.loading} onClick={(event) => {
+            if (!(event.target as HTMLElement).closest("button, a")) root.current?.focus({ preventScroll: true });
+          }} onContextMenu={(event) => context(event, [])}>
             {result ? <div className="f-results">
               <header><b>Results for “{result.query}”</b><span className="grow" /><button className="btn sm" onClick={() => { searching.current++; setResult(undefined); }}>Close results</button></header>
               {result.error ? <p className="error-box">{result.error}</p> : !result.paths ? <p className="muted">Searching…</p> : result.paths.length === 0 ? <p className="muted">No matches found.</p> : <>
@@ -554,7 +590,7 @@ export default function Files({ session, elevated, runAs, startPath, revealName,
           </div>
           {pane && <FileSecondPane key={pane} id={id} sudo={sudo} local={pane === "local"} initial={pane === "remote" ? path : ""} revision={revision}
             onDestination={setPanePath} onUpload={(local, directory, size) => queue.add([{ local, directory, size, remote: join(path, localName(local)), upload: true, sudo }])}
-            onRemoteTransfer={(folder, entry, move) => paste(path, clipFor([entry], move, folder))} />}
+            onRemoteTransfer={(folder, entry, move) => void pasteRemote(path, clipFor([entry], move, folder))} />}
         </div>
         {queue.view}
         <div className="f-status muted small">

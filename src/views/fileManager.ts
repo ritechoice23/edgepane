@@ -1,3 +1,5 @@
+import type { FileClipboardSnapshot } from "../types/files.ts";
+
 export const joinRemote = (dir: string, name: string) => dir.replace(/\/$/, "") + "/" + name;
 export const parentRemote = (path: string) => path.replace(/\/[^/]+\/?$/, "") || "/";
 export const remoteName = (path: string) => path.split("/").filter(Boolean).at(-1) || "/";
@@ -29,6 +31,11 @@ export function keepBothName(name: string, attempt: number, directory: boolean) 
 export function rangeSelection(names: string[], anchor: string, target: string) {
   const start = names.indexOf(anchor), end = names.indexOf(target);
   return start < 0 || end < 0 ? [target] : names.slice(Math.min(start, end), Math.max(start, end) + 1);
+}
+
+export function pasteSource(local: FileClipboardSnapshot, remoteRevision: number | null | undefined) {
+  if (remoteRevision !== undefined && (local.revision === remoteRevision || local.revision === null)) return "remote";
+  return local.paths.length ? "local" : null;
 }
 
 export function conflictError(error: string) {

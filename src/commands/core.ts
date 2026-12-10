@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { FileAction, FileTransfer, LocalListing } from "../types/files.ts";
+import type { FileAction, FileClipboardSnapshot, FileTransfer, LocalListing, LocalUploadItem } from "../types/files.ts";
 import type {
   AgentInfo,
   AgentLevel,
@@ -54,6 +54,8 @@ export const coreCommands = {
   fileSearch: (id: string, path: string, query: string, hidden: boolean, sudo: boolean) => invoke<string[]>("file_search", { id, path, query, hidden, sudo }),
   fileInspect: (id: string, path: string, preview: boolean, sudo: boolean) => invoke<string>("file_inspect", { id, path, preview, sudo }),
   localFiles: (path: string) => invoke<LocalListing>("local_files", { path }),
+  clipboardFiles: (includePaths: boolean) => invoke<FileClipboardSnapshot>("clipboard_files", { includePaths }),
+  localUploadItems: (paths: string[]) => invoke<LocalUploadItem[]>("local_upload_items", { paths }),
   fileTransfer: (id: string, request: FileTransfer, sudo: boolean) => invoke<void>("file_transfer", { id, request, sudo }),
   cancelFileTransfer: (job: string) => invoke<void>("cancel_file_transfer", { job }),
   servicesList: (id: string) => invoke<Service[]>("services_list", { id }),
