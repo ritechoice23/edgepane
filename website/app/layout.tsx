@@ -63,7 +63,7 @@ const jsonLd = {
       "@id": `${SITE_URL}/#app`,
       name: SITE_NAME,
       applicationCategory: "DeveloperApplication",
-      operatingSystem: "Windows 10, Windows 11",
+      operatingSystem: "Windows 10, Windows 11, macOS, Linux",
       description: DESCRIPTION,
       softwareVersion: VERSION,
       license: "https://opensource.org/licenses/MIT",

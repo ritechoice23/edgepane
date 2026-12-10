@@ -8,7 +8,9 @@ Manage your Linux servers from a desktop app. No terminal needed, whether the se
 
 Connect over SSH and use the server like a desktop: Files, Logs, Terminal, Services, Software, Websites, Firewall, Certificates, Database, Docker, Kubernetes, Node apps (PM2), Backups and more, with actions on several servers at once.
 
-> **Status: v0.3 public preview, Windows only for now.** Expect rough edges and test on a non-production server first.
+> **Status: v0.4 public preview.** Windows x64 is the tested desktop platform. macOS and Linux installers are available for preview. Test on a non-production server first.
+
+[↗](https://github.com/ritechoice23/edgepane/releases/latest) **Download EdgePane**
 
 ## Documentation
 

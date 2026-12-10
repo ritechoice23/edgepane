@@ -1,6 +1,6 @@
 export const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL ?? "https://edgepane.zionstack.com").replace(/\/$/, "");
 export const SITE_NAME = "EdgePane";
-export const VERSION = "0.3.0";
+export const VERSION = "0.4.0";
 export const REPO = "https://github.com/ritechoice23/edgepane";
 export const DOWNLOAD_URL = `${REPO}/releases/download/v${VERSION}/EdgePane_${VERSION}_x64-setup.exe`;
 export const AUTHOR = "RTI Ritechoice Technology and Innovation";
@@ -8,7 +8,7 @@ export const AUTHOR_URL = "https://x.com/riteChoice23";
 
 export const TITLE = "EdgePane: A desktop for your Linux servers";
 export const DESCRIPTION =
-  "Manage Linux servers from a Windows desktop app over SSH. Files, logs, terminal, firewall, databases, Docker and Kubernetes, with nothing to install on the server.";
+  "Manage Linux servers from a desktop app over SSH. Files, logs, terminal, firewall, databases, Docker and Kubernetes, with nothing to install on the server.";
 
 export const NAV = [
   { href: "#apps", label: "Apps" },
@@ -45,10 +45,10 @@ export const APPS: { name: string; blurb: string }[] = [
 export const FAQS: { q: string; a: string }[] = [
   { q: "Do I need to install anything on my server?", a: "No. EdgePane connects over SSH and runs ordinary commands. There is no agent or control panel to install on the server." },
   { q: "Is it free?", a: "Yes. EdgePane is open source under the MIT license, and there is no account to create." },
-  { q: "Does it run on macOS or Linux?", a: "Not yet. Windows 10 and 11 on x64 is the tested target. macOS and Linux builds are not yet tested or published." },
+  { q: "Does it run on macOS or Linux?", a: "Yes. GitHub Releases offers preview installers for macOS (Apple silicon and Intel) and Linux x64. Windows 10 and 11 on x64 is the tested target." },
   { q: "Which servers can it manage?", a: "Linux servers with systemd and GNU userland, over SSH. The tested paths are Ubuntu and Debian (apt, UFW) and the Fedora and RHEL family (dnf, firewalld)." },
   { q: "Where are my passwords stored?", a: "Only if you tick \"Save the login\", and then in an encrypted vault protected by a master password you choose. Nothing is saved by default." },
   { q: "What can an AI agent do on my servers?", a: "Nothing until you turn agents on. They start at Look only, which cannot change anything. At every level, running a shell command asks first, private keys, /etc/shadow and .env files cannot be read, and every action is logged." },
   { q: "How do updates work?", a: "EdgePane finds new versions automatically and downloads them in the background. Every update is signed and verified, and installs when you quit or choose Restart now." },
-  { q: "Is it ready for production servers?", a: "It is a v0.3 public preview. Expect rough edges and test it on a non-production server first." },
+  { q: "Is it ready for production servers?", a: "EdgePane is a public preview. Expect rough edges and test it on a non-production server first." },
 ];
