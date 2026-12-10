@@ -53,5 +53,5 @@ test("labels, sizes and notes read plainly", () => {
 test("errors say what to do", () => {
   assert.match(describeUpdateError("signature verification failed", "download"), /security check/);
   assert.match(describeUpdateError("error sending request", "download"), /GitHub/);
-  assert.match(describeUpdateError("os error 5", "install"), /Windows/);
+  assert.match(describeUpdateError("os error 5", "install"), /replace EdgePane/);
 });

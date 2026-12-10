@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { useAppUpdate } from "../appUpdate.tsx";
+import { api } from "../api.ts";
 import type { UpdateStatus } from "../updates.ts";
 
 const Row = ({ name, help, children }: { name: string; help?: string; children?: ReactNode }) => (
@@ -31,7 +32,11 @@ export default function AppUpdates() {
   const { status } = u;
   const idle = status.phase === "idle" || status.phase === "current";
   const action =
-    status.phase === "available" ? <button className="btn primary" onClick={() => void u.download()}>Download update</button>
+    status.phase === "available" ? (
+      u.manualOnly
+        ? <button className="btn primary" onClick={() => void api.openReleasePage().catch(() => {})}>Download from GitHub</button>
+        : <button className="btn primary" onClick={() => void u.download()}>Download update</button>
+    )
     : status.phase === "ready" ? <button className="btn primary" onClick={() => void u.install()}>Restart to update</button>
     : status.phase === "error" ? <button className="btn" onClick={() => void u.retry()}>Try again</button>
     : status.phase === "downloading" ? <button className="btn" onClick={() => u.setDetailsOpen(true)}>View progress</button>
@@ -43,11 +48,13 @@ export default function AppUpdates() {
         <h3>EdgePane updates</h3>
         <div className="pref-box">
           <Row name={summary(status)} help={u.version ? `Installed version ${u.version}` : undefined}>{action}</Row>
-          <Row name="Download updates in the background" help="New versions download quietly. EdgePane installs one when you quit, or when you choose Restart now. Your server connections are never closed without that.">
-            <button className={`switch ${u.background ? "on" : ""}`} aria-pressed={u.background} aria-label="Download updates in the background" onClick={() => u.setBackground(!u.background)}>
-              <i />
-            </button>
-          </Row>
+          {!u.manualOnly && (
+            <Row name="Download updates in the background" help="New versions download quietly. EdgePane installs one when you quit, or when you choose Restart now. Your server connections are never closed without that.">
+              <button className={`switch ${u.background ? "on" : ""}`} aria-pressed={u.background} aria-label="Download updates in the background" onClick={() => u.setBackground(!u.background)}>
+                <i />
+              </button>
+            </Row>
+          )}
         </div>
         <p className="set-help" style={{ marginTop: 10 }}>
           Every update is signed. EdgePane refuses any download that does not match the publisher’s key.
