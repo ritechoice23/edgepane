@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { FileAction, FileTransfer, LocalListing } from "../types/files.ts";
 import type {
   AgentInfo,
   AgentLevel,
@@ -48,11 +49,13 @@ export const coreCommands = {
   listDir: (id: string, path: string, sudo: boolean) => invoke<Listing>("list_dir", { id, path, sudo }),
   readText: (id: string, path: string, sudo: boolean) => invoke<string>("read_text", { id, path, sudo }),
   writeText: (id: string, path: string, content: string, sudo: boolean) => invoke<void>("write_text", { id, path, content, sudo }),
-  makeDir: (id: string, path: string, sudo: boolean) => invoke<void>("make_dir", { id, path, sudo }),
   deletePath: (id: string, path: string, sudo: boolean) => invoke<void>("delete_path", { id, path, sudo }),
-  renamePath: (id: string, from: string, to: string, sudo: boolean) => invoke<void>("rename_path", { id, from, to, sudo }),
-  upload: (id: string, local: string, remote: string, sudo: boolean) => invoke<void>("upload", { id, local, remote, sudo }),
-  download: (id: string, remote: string, local: string, sudo: boolean) => invoke<void>("download", { id, remote, local, sudo }),
+  fileAction: (id: string, action: FileAction, sudo: boolean) => invoke<void>("file_action", { id, action, sudo }),
+  fileSearch: (id: string, path: string, query: string, hidden: boolean, sudo: boolean) => invoke<string[]>("file_search", { id, path, query, hidden, sudo }),
+  fileInspect: (id: string, path: string, preview: boolean, sudo: boolean) => invoke<string>("file_inspect", { id, path, preview, sudo }),
+  localFiles: (path: string) => invoke<LocalListing>("local_files", { path }),
+  fileTransfer: (id: string, request: FileTransfer, sudo: boolean) => invoke<void>("file_transfer", { id, request, sudo }),
+  cancelFileTransfer: (job: string) => invoke<void>("cancel_file_transfer", { job }),
   servicesList: (id: string) => invoke<Service[]>("services_list", { id }),
   serviceAction: (id: string, unit: string, action: ServiceAction) => invoke<void>("service_action", { id, unit, action }),
   serviceLogs: (id: string, unit: string) => invoke<string>("service_logs", { id, unit }),
