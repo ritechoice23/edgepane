@@ -63,3 +63,38 @@ textarea { resize: vertical; }
 .perm-sum { display: flex; flex-direction: column; gap: 2px; background: var(--fill); border-radius: var(--r-md); padding: 10px 12px; }
 .perm-sum b { font-size: var(--fs-lg); }
 .perm-presets { display: flex; flex-wrap: wrap; gap: 6px; }
+
+/* ---- top-bar user menu ---- */
+.user-wrap { position: relative; }
+.user-pop { position: absolute; top: 28px; right: 0; width: 350px; max-width: 92vw; max-height: 78vh; overflow: auto; background: var(--glass); background-image: var(--sheen); -webkit-backdrop-filter: blur(30px) saturate(1.8); backdrop-filter: blur(30px) saturate(1.8); border: 1px solid var(--hair); border-radius: var(--r-md); box-shadow: var(--shadow-pop); z-index: 1000001; animation: pop 0.12s ease-out; color: var(--text); white-space: normal; padding: 4px; }
+.topbar .user-pop, .topbar .user-pop * { white-space: normal; }
+.user-head { display: flex; align-items: center; gap: 11px; padding: 10px 10px 12px; }
+.user-sec { display: flex; flex-direction: column; gap: 8px; padding: 10px; border-top: 1px solid var(--hair); }
+.user-sec.last { padding: 4px; }
+.user-line { display: flex; align-items: center; gap: 10px; }
+.user-title { font-weight: 650; }
+.user-link { display: flex; align-items: center; gap: 8px; width: 100%; background: none; border: 0; padding: 7px 8px; border-radius: 6px; cursor: pointer; color: inherit; font-size: var(--fs-md); text-align: left; }
+.user-link:hover { background: var(--fill-hover); }
+
+/* ---- user list (top-bar menu and the terminal's "switch user") ---- */
+.user-list { display: flex; flex-direction: column; gap: 6px; }
+.user-list .search { width: 100%; }
+.user-rows { overflow: auto; display: flex; flex-direction: column; gap: 1px; border: 1px solid var(--hair); border-radius: var(--r-md); padding: 3px; background: var(--surface); }
+.user-row { display: flex; align-items: center; gap: 2px; border-radius: 6px; }
+.user-row:hover { background: var(--fill-hover); }
+.user-row.on { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.user-pick { flex: 1; min-width: 0; display: flex; align-items: center; gap: 9px; background: none; border: 0; padding: 4px 6px; cursor: pointer; color: inherit; font-size: var(--fs-md); text-align: left; }
+.user-name { font-weight: 600; }
+.user-sub { color: var(--text-3); font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
+.user-check { color: var(--accent); font-weight: 700; }
+.user-none { padding: 8px; }
+.user-pop .switch { display: block; }
+
+/* ---- terminal: sudo password prompt ---- */
+.term-wrap { position: relative; }
+.term-sudo { position: absolute; right: 18px; bottom: 16px; width: 330px; max-width: calc(100% - 36px); display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; background: var(--glass); background-image: var(--sheen); -webkit-backdrop-filter: blur(24px) saturate(1.6); backdrop-filter: blur(24px) saturate(1.6); border: 1px solid var(--hair-strong, var(--hair)); border-radius: var(--r-md); box-shadow: var(--shadow-pop); color: var(--text); z-index: 5; animation: pop 0.12s ease-out; }
+.term-sudo-head { display: flex; align-items: center; gap: 8px; }
+.term-sudo-head b { flex: 1; font-weight: 650; }
+.term-sudo-row { display: flex; align-items: center; gap: 8px; }
+.term-sudo-row input { flex: 1; min-width: 0; }
+.term-sudo kbd { margin-left: 6px; }

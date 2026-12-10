@@ -22,6 +22,7 @@ const APP_KEYS: [id: string, label: string, def: string][] = [
   ["updates", "Package Updates", "Ctrl+Alt+U"],
   ["services", "Services", "Ctrl+Alt+V"],
   ["firewall", "Firewall", "Ctrl+Alt+R"],
+  ["fail2ban", "Fail2ban", "Ctrl+Alt+B"],
   ["users", "Users & Groups", "Ctrl+Alt+P"],
   ["software", "Packages", "Ctrl+Alt+S"],
   ["monitor", "System Monitor", "Ctrl+Alt+M"],
@@ -32,7 +33,15 @@ const APP_KEYS: [id: string, label: string, def: string][] = [
   ["pm2", "Node (PM2)", "Ctrl+Alt+Y"],
 ];
 
-export const ACTIONS: Action[] = [
+const mac = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
+
+// macOS keeps Ctrl+Space (input source) and Ctrl+↑ (Mission Control) for itself, so the app would never see them.
+const MAC_DEFAULTS: Record<string, string> = { spotlight: "Meta+K", missionControl: "Ctrl+Alt+ArrowUp" };
+
+/** The key an action starts with on this computer: the Windows / Linux default, or the macOS one. */
+export const platformDefault = (a: Action, onMac: boolean) => (onMac && MAC_DEFAULTS[a.id]) || a.def;
+
+const BASE_ACTIONS: Action[] = [
   { id: "spotlight", group: "General", label: "Search (Spotlight)", def: "Ctrl+Space" },
   { id: "missionControl", group: "General", label: "Show all windows", def: "Ctrl+ArrowUp" },
   { id: "showDesktop", group: "General", label: "Show desktop", def: "Ctrl+Alt+D" },
@@ -58,6 +67,8 @@ export const ACTIONS: Action[] = [
 
   ...APP_KEYS.map(([id, label, def]) => ({ id: `open:${id}`, group: "Open app", label, def })),
 ];
+
+export const ACTIONS: Action[] = BASE_ACTIONS.map((a) => ({ ...a, def: platformDefault(a, mac) }));
 
 const KEY = "edgepane.keys";
 const read = (): Record<string, string> => {
@@ -134,8 +145,6 @@ const PRETTY: Record<string, string> = {
   ArrowUp: "↑", ArrowDown: "↓", ArrowLeft: "←", ArrowRight: "→", Comma: ",", Period: ".", Slash: "/", Backslash: "\\",
   Semicolon: ";", Quote: "'", BracketLeft: "[", BracketRight: "]", Backquote: "`", Minus: "-", Equal: "=",
 };
-const mac = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
-
 export function formatCombo(combo: string) {
   if (!combo) return "Not set";
   return combo

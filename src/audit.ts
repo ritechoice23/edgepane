@@ -2,7 +2,7 @@
 // Passwords, file contents and key material are never copied into an entry.
 import type { AuditIn } from "./types/core.ts";
 import type { ConfChange } from "./types/manage.ts";
-import type { NewRule, RuleRef } from "./types/security.ts";
+import type { F2bAction, F2bJailCfg, NewRule, RuleRef } from "./types/security.ts";
 
 const cap = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : "");
 const list = (a: string[] | null | undefined, n = 4) => (Array.isArray(a) ? (a.length > n ? `${a.slice(0, n).join(", ")} +${a.length - n}` : a.join(", ")) : "");
@@ -52,6 +52,10 @@ export const AUDITED: Record<string, AuditSpec> = {
   fwEnable: spec("firewall", (_backend: string, _zone: string, enable: boolean) => [onOff(enable, "Turned the firewall on", "Turned the firewall off")]),
   fwDefault: spec("firewall", (direction: string, policy: string) => [`Default ${direction} policy: ${policy}`]),
   fail2banUnban: spec("firewall", (jail: string, ip: string) => ["Unbanned an address", ip, jail]),
+  f2bBan: spec("firewall", (jail: string, ip: string) => ["Banned an address", ip, jail]),
+  f2bUnbanAll: spec("firewall", (jail?: string | null) => [jail ? "Unbanned everyone" : "Unbanned everyone in every jail", jail || ""]),
+  f2bJailSave: spec("firewall", (jail: string, cfg?: F2bJailCfg) => [cfg?.enabled === false ? "Turned a Fail2ban jail off" : "Changed a Fail2ban jail", jail, cfg ? `ban ${cfg.banTime}s, ${cfg.maxRetry} tries in ${cfg.findTime}s, ${(cfg.ignore || []).length} allowed` : ""]),
+  f2bService: spec("firewall", (action: F2bAction) => [`${cap(action === "enable" ? "start at boot" : action === "disable" ? "don't start at boot" : action)} Fail2ban`]),
   userCreate: spec("users", (req?: { name?: string }) => ["Created user", req?.name]),
   userUpdate: spec("users", (name: string) => ["Edited user", name]),
   userSetGroups: spec("users", (name: string, groups: string[]) => ["Changed groups", name, list(groups, 8)]),
@@ -63,6 +67,10 @@ export const AUDITED: Record<string, AuditSpec> = {
   groupDelete: spec("users", (name: string) => ["Deleted group", name]),
   groupMembers: spec("users", (name: string, members: string[]) => ["Changed group members", name, list(members, 8)]),
   sshKeysWrite: spec("users", (name: string, text: string) => ["Edited SSH keys", name, `${(String(text).match(/^(ssh-|ecdsa-|sk-)/gm) || []).length} key(s)`]),
+  // the password itself is never part of an entry
+  sudoSetPassword: spec("users", () => ["Saved the sudo password for this session"]),
+  sudoForgetPassword: spec("users", () => ["Forgot the sudo password"]),
+  runAsSet: spec("users", (user?: string | null) => [user ? `Files and the Editor now act as ${user}` : "Files and the Editor act as root again", user || ""]),
   shellOpen: spec("terminal", () => ["Opened a terminal"], "terminal"),
 };
 

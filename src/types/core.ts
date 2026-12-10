@@ -43,6 +43,31 @@ export interface Session {
   label: string;
 }
 
+/** What the connection holds about sudo (asked locally, nothing goes to the server). */
+export interface SudoInfo {
+  user: string;
+  isRoot: boolean;
+  /** a sudo password is held for this connection (it is never sent to the page) */
+  hasPassword: boolean;
+  /** the user Files and the Editor act as when sudo is on; null is root */
+  runAs: string | null;
+}
+
+/** What the server says about this account's sudo: works, needs a password, the one held is wrong, not allowed, not installed. */
+export type SudoState = "ok" | "password" | "wrong" | "denied" | "missing" | "error";
+
+/** An account on the server, for "Run as" and "Open a terminal as". */
+export interface LoginUser {
+  name: string;
+  uid: number;
+  home: string;
+  shell: string;
+  /** can sign in (has a real shell) */
+  login: boolean;
+  /** a service account rather than a person */
+  system: boolean;
+}
+
 /** Output of the `system_info` script; any key can be missing when the server lacks the tool. */
 export interface SystemInfo {
   os?: string;

@@ -16,6 +16,13 @@ assert.equal(m.actionForEvent(ev("Digit2", { alt: true })), "server:2");
 assert.equal(m.actionForEvent(ev("KeyY", { ctrl: true, alt: true })), "open:pm2");
 const combos = Object.values(m.bindings()).filter(Boolean);
 assert.equal(new Set(combos).size, combos.length); // no two actions share a default key
+for (const onMac of [false, true]) {
+  const defaults = m.ACTIONS.map((a) => m.platformDefault(a, onMac));
+  assert.equal(new Set(defaults).size, defaults.length); // no clash on either platform
+}
+const spotlight = { id: "spotlight", group: "General", label: "Search", def: "Ctrl+Space" };
+assert.equal(m.platformDefault(spotlight, true), "Meta+K"); // Ctrl+Space belongs to macOS
+assert.equal(m.platformDefault(spotlight, false), "Ctrl+Space");
 assert.ok(m.checkCombo("KeyA")); // bare letter rejected
 assert.ok(m.checkCombo("Ctrl+C")); // reserved
 assert.equal(m.checkCombo("Ctrl+Alt+K"), null);

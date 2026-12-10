@@ -14,11 +14,13 @@ use crate::commands::{conn, safe_name, AppState, Res};
 use crate::ssh::{sq, Conn};
 
 mod activity;
+mod fail2ban;
 mod firewall;
 mod permissions;
 mod users;
 
 pub use activity::*;
+pub use fail2ban::*;
 pub use firewall::*;
 pub use permissions::*;
 pub use users::*;

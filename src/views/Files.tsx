@@ -66,7 +66,7 @@ const COLS: { k: SortKey; label: string }[] = [
   { k: "owner", label: "Owner" },
 ];
 
-export default function Files({ session, elevated, startPath, openApp, setTitle }: AppViewProps) {
+export default function Files({ session, elevated, runAs, startPath, openApp, setTitle }: AppViewProps) {
   const toast = useToast();
   const id = session.id;
   const root = useRef<HTMLDivElement>(null);
@@ -294,7 +294,7 @@ export default function Files({ session, elevated, startPath, openApp, setTitle 
           <button className="tbtn" title="Open Terminal here" onClick={() => openApp("terminal", { cwd: path })}>
             <UiIcon name="terminal" size={14} />
           </button>
-          {elevated && !session.isRoot && <span className="pill warn">sudo</span>}
+          {elevated && (!session.isRoot || runAs) && <span className="pill warn">{runAs ? `as ${runAs}` : "sudo"}</span>}
         </div>
 
         {error && (

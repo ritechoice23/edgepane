@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import type { AppId, NotifAction } from "./registry.tsx";
+import type { AppId, NotifAction, OpenApp } from "./registry.tsx";
 import type { Profile, Session, SystemInfo } from "../types/core.ts";
 import { api as backend, errText } from "../api.ts";
 import { formatCombo, useBindings } from "../shortcuts.ts";
@@ -13,6 +13,7 @@ import { serverWall } from "../lib/servertime.ts";
 import { CloseIcon, MaxIcon, MinIcon, RestoreIcon, useWindowControls } from "../components/SysButtons.tsx";
 import { ServerSwitcher } from "./topbar/ServerSwitcher.tsx";
 import { ClockCalendar } from "./topbar/ClockCalendar.tsx";
+import { UserMenu } from "./topbar/UserMenu.tsx";
 import type { ServerClock } from "./topbar/ClockCalendar.tsx";
 
 const PowerIcon = () => (
@@ -138,6 +139,9 @@ export interface TopBarProps {
   session: Session;
   elevated: boolean;
   setElevated: (v: boolean) => void;
+  /** the user Files and the Editor act as while sudo is on; null is root */
+  runAs: string | null;
+  setRunAs: (user: string | null) => void;
   onDisconnect: () => void;
   showDesktop: () => void;
   toggleMc: () => void;
@@ -150,10 +154,10 @@ export interface TopBarProps {
   onHome: () => void;
   onAction: (a: NotifAction) => void;
   onSettings: (section?: string) => void;
-  openApp?: (app: AppId) => void;
+  openApp: OpenApp;
 }
 
-export default function TopBar({ session, elevated, setElevated, onDisconnect, showDesktop, toggleMc, active, servers, activeId, onSwitch, onAddServer, onCloseServer, onHome, onAction, openApp }: TopBarProps) {
+export default function TopBar({ session, elevated, setElevated, runAs, setRunAs, onDisconnect, showDesktop, toggleMc, active, servers, activeId, onSwitch, onAddServer, onCloseServer, onHome, onAction, openApp }: TopBarProps) {
   const keys = useBindings();
   const toast = useToast();
   const [info, setInfo] = useState<SystemInfo | null>(null);
@@ -200,9 +204,6 @@ export default function TopBar({ session, elevated, setElevated, onDisconnect, s
 
   const win = useWindowControls();
   const powerMenu: MenuItem[] = [
-    { label: `Signed in as ${session.user}`, disabled: true },
-    ...(session.isRoot ? [] : [{ label: "Run Files and Editor with sudo", checked: elevated, hint: formatCombo(keys.toggleSudo), run: () => setElevated(!elevated) }]),
-    { sep: true },
     { label: "Reboot…", run: () => (setBusy(false), setPower("reboot")) },
     { label: "Shut Down…", run: () => (setBusy(false), setPower("poweroff")) },
     { sep: true },
@@ -263,13 +264,18 @@ export default function TopBar({ session, elevated, setElevated, onDisconnect, s
             Uptime <b>{info ? fmtUptime(info.upsecs) : "–"}</b>
           </span>
         </button>
-        {!session.isRoot && elevated && (
-          <button className={`sudo ${elevated ? "on" : ""}`} onClick={() => setElevated(!elevated)} title={`When on, Files and the Editor run with sudo (${formatCombo(keys.toggleSudo)})`}>
-            <LockIcon open={elevated} />
-            Sudo
+        {((!session.isRoot && elevated) || runAs) && (
+          <button
+            className="sudo on"
+            onClick={() => (session.isRoot ? setRunAs(null) : setElevated(false))}
+            title={session.isRoot ? `Files and the Editor are acting as ${runAs}. Click to go back to root.` : `Files and the Editor run with sudo${runAs ? ` as ${runAs}` : ""}. Click to turn it off (${formatCombo(keys.toggleSudo)})`}
+          >
+            <LockIcon open />
+            {runAs ? `Sudo · ${runAs}` : "Sudo"}
           </button>
         )}
         <Bell onAction={onAction} />
+        <UserMenu session={session} elevated={elevated} setElevated={setElevated} runAs={runAs} setRunAs={setRunAs} openApp={openApp} />
         <Menu label={<PowerIcon />} items={powerMenu} className="power" title="Power" />
         {win.quitDialog}
       </div>

@@ -24,9 +24,9 @@ type FwTab = "rules" | "ports" | "banned";
 
 // -------------------------------------------------------------------- app
 
-export interface FirewallProps extends Pick<AppViewProps, "session" | "active"> {}
+export interface FirewallProps extends Pick<AppViewProps, "session" | "active" | "openApp"> {}
 
-export default function Firewall({ session, active }: FirewallProps) {
+export default function Firewall({ session, active, openApp }: FirewallProps) {
   const toast = useToast();
   const id = session.id;
   const [fw, setFw] = useState<FwStatus | null>(null);
@@ -321,6 +321,14 @@ export default function Firewall({ session, active }: FirewallProps) {
 
           {tab === "banned" && (
             <div className="cron-list">
+              {openApp && (
+                <div className="warn-box row">
+                  <span>Ban or allow addresses, change how strict each jail is, and read the log in the Fail2ban app.</span>
+                  <button className="btn" onClick={() => openApp("fail2ban")}>
+                    Open Fail2ban
+                  </button>
+                </div>
+              )}
               {fw.jails.map((j) => (
                 <div key={j.name} className="fw-jail">
                   <div className="cron-when">
