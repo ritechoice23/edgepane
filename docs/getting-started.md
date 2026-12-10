@@ -1,0 +1,27 @@
+# Getting started
+
+## Where it runs
+
+| | Supported |
+|---|---|
+| **Computer running EdgePane** | Windows 10/11 x64 (the tested target). macOS and Linux builds are not yet tested or published. |
+| **Servers it manages** | Linux over SSH with `systemd` and GNU userland. Tested paths: Ubuntu/Debian (`apt`, UFW) and Fedora/RHEL family (`dnf`, firewalld). |
+
+## First connection
+
+1. Build EdgePane from source (see the [README](../README.md#build-from-source)). There is no published installer yet.
+2. **Add a server:** host, port, user, and a password, SSH key or your SSH agent.
+   - A server behind a bastion can be reached "through" another saved server.
+   - `Import servers` finds the hosts in your `~/.ssh/config`, PuTTY and FileZilla, or reads a CSV/JSON file. Saved passwords can come too, into the encrypted vault.
+3. **Verify the fingerprint.** The first time you connect, EdgePane shows the server's host-key fingerprint. Compare it with the fingerprint your hosting provider's console shows for the server, or read it on the server with `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`, before choosing *Trust and connect*. It is pinned from then on, and a changed key is refused.
+4. **Open an app:** tail logs in **Logs**, edit a config in **Files** or **Server Settings** (validated before it is applied), manage the **Firewall**.
+
+Apps that change the server show what will change first. Without root or a sudo password the apps open read-only.
+
+## Apps
+
+Files, Logs, Terminal, Services, Software store, Websites, Server Settings, Scheduled Tasks, Software Update, Firewall, Users & Groups, Certificates, Database, Docker, Backups, Tunnels and System Monitor. From Home you can tag servers and run actions on several at once.
+
+## Where your data lives
+
+The data folder is `~/EdgePane` by default and can be changed in Preferences. See [Security and privacy](security.md#data-folder) for what it contains.

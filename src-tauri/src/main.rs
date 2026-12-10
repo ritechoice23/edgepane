@@ -7,6 +7,7 @@ mod connectors;
 mod backups;
 mod docker;
 mod fleet;
+mod kube;
 mod commands;
 mod db;
 mod dbqueries;
@@ -169,6 +170,15 @@ fn main() {
             docker::docker_swarm,
             docker::docker_service_action,
             docker::docker_service_logs,
+            kube::kube_status,
+            kube::kube_namespaces,
+            kube::kube_list,
+            kube::kube_top,
+            kube::kube_action,
+            kube::kube_containers,
+            kube::kube_logs,
+            kube::kube_describe,
+            kube::kube_exec_cmd,
             fleet::fleet_tags_get,
             fleet::fleet_tags_set,
             fleet::fleet_apply,

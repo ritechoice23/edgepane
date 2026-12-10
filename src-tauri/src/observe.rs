@@ -487,7 +487,7 @@ pub fn start(app: &AppHandle, id: &str) {
 async fn run(app: AppHandle, id: String) {
     let mut prev: Option<Prev> = None;
     let (mut fails, mut last_fp, mut last_cert, mut last_logins, mut last_prune) = (0u32, 0i64, 0i64, 0i64, 0i64);
-    let (mut last_backup, mut last_docker) = (0i64, 0i64);
+    let (mut last_backup, mut last_docker, mut last_kube) = (0i64, 0i64, 0i64);
     tokio::time::sleep(Duration::from_secs(2)).await;
     loop {
         let st = app.state::<AppState>();
@@ -551,6 +551,22 @@ async fn run(app: AppHandle, id: String) {
                 // a removed container, or Docker going away, ends its alert
                 if found.is_some() {
                     let stale: Vec<String> = alert_map().lock().unwrap().values().filter(|a| a.conn == id && a.kind.starts_with("docker:") && !live.contains(&a.kind)).map(|a| a.kind.clone()).collect();
+                    for kind in stale {
+                        set_alert(&app, &st, &id, &meta, &Want::new(&kind, None, false));
+                    }
+                }
+            }
+            // Kubernetes: alert on a node that is not ready and on pods that crash or cannot start.
+            if t - last_kube > 180 {
+                last_kube = t;
+                let meta = store::meta(&st, &id);
+                if let Some(found) = crate::kube::poll(&id, &c).await {
+                    let mut live: Vec<String> = Vec::new();
+                    for f in &found {
+                        live.push(f.kind.clone());
+                        set_alert(&app, &st, &id, &meta, &Want::new(&f.kind, Some((f.text.clone(), f.sev)), true));
+                    }
+                    let stale: Vec<String> = alert_map().lock().unwrap().values().filter(|a| a.conn == id && a.kind.starts_with("kube:") && !live.contains(&a.kind)).map(|a| a.kind.clone()).collect();
                     for kind in stale {
                         set_alert(&app, &st, &id, &meta, &Want::new(&kind, None, false));
                     }

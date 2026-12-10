@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { BackupDb, BackupDiscovered, BackupItem, BackupJob, BackupView, CleanupItem, DockerContainer, DockerImage, DockerInspect, DockerStat, DockerStatus, DockerStorage, DockerSwarm, RestoreReq } from "../types/ops.ts";
+import type { BackupDb, BackupDiscovered, BackupItem, BackupJob, BackupView, CleanupItem, DockerContainer, DockerImage, DockerInspect, DockerStat, DockerStatus, DockerStorage, DockerSwarm, KubeStatus, KubeTable, KubeUsage, RestoreReq } from "../types/ops.ts";
 
 export const opsCommands = {
   // backups
@@ -35,6 +35,16 @@ export const opsCommands = {
   dockerSwarm: (id: string) => invoke<DockerSwarm>("docker_swarm", { id }),
   dockerServiceAction: (id: string, name: string, action: string, replicas: number | null = null) => invoke<void>("docker_service_action", { id, name, action, replicas }),
   dockerServiceLogs: (id: string, name: string, tail: number) => invoke<string>("docker_service_logs", { id, name, tail }),
+  // kubernetes
+  kubeStatus: (id: string) => invoke<KubeStatus>("kube_status", { id }),
+  kubeNamespaces: (id: string, ctx: string) => invoke<string[]>("kube_namespaces", { id, ctx }),
+  kubeList: (id: string, ctx: string, ns: string, kind: string) => invoke<KubeTable>("kube_list", { id, ctx, ns, kind }),
+  kubeTop: (id: string, ctx: string, ns: string, kind: string) => invoke<KubeUsage[]>("kube_top", { id, ctx, ns, kind }),
+  kubeAction: (id: string, ctx: string, ns: string, kind: string, name: string, action: string, replicas: number | null = null) => invoke<string>("kube_action", { id, ctx, ns, kind, name, action, replicas }),
+  kubeContainers: (id: string, ctx: string, ns: string, pod: string) => invoke<string[]>("kube_containers", { id, ctx, ns, pod }),
+  kubeLogs: (id: string, ctx: string, ns: string, pod: string, container: string, tail: number, previous: boolean) => invoke<string>("kube_logs", { id, ctx, ns, pod, container, tail, previous }),
+  kubeDescribe: (id: string, ctx: string, ns: string, kind: string, name: string) => invoke<string>("kube_describe", { id, ctx, ns, kind, name }),
+  kubeExecCmd: (id: string, ctx: string, ns: string, pod: string, container: string) => invoke<string>("kube_exec_cmd", { id, ctx, ns, pod, container }),
   // fleet
   fleetTagsGet: () => invoke<Record<string, string[]>>("fleet_tags_get"),
   fleetTagsSet: (server: string, tags: string[]) => invoke<string[]>("fleet_tags_set", { server, tags }),

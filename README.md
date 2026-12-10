@@ -1,41 +1,25 @@
 # EdgePane
 
-**Manage Linux servers over SSH in a desktop workspace.**
+**Server management for you and your AI agent, with you in control.**
 
-Connect to a server and use it like a desktop: windows for Files, Terminal, Services, a Software store, Websites, Server Settings, Scheduled Tasks, Software Update, Firewall, Users & Groups, Certificates, Database, Docker, Backups, Tunnels and a System Monitor, with tags and actions on several servers at once from Home. Built with Tauri 2 (Rust) and React.
+Manage your Linux servers from a desktop app. No terminal needed, whether the server is brand new or has been running for years. No agent or control panel to install on the server.
 
-> **Status: v0.1 public preview.** Expect rough edges and test on a non-production server first.
+Connect over SSH and use the server like a desktop: Files, Logs, Terminal, Services, Software, Websites, Firewall, Certificates, Database, Docker, Kubernetes, Backups and more, with actions on several servers at once.
 
-## Where it runs
+![EdgePane showing a server's overview with CPU, memory, load, network and storage, next to the app icons for Files, Firewall, Terminal, Websites and more](docs/assets/02-server-overview.png)
 
-| | Supported |
-|---|---|
-| **Computer running EdgePane** | Windows 10/11 x64 (the tested target). macOS and Linux builds are not yet tested or published. |
-| **Servers it manages** | Linux over SSH with `systemd` and GNU userland. Tested paths: Ubuntu/Debian (`apt`, UFW) and Fedora/RHEL family (`dnf`, firewalld). |
+> **Status: v0.3 public preview, Windows only for now.** Expect rough edges and test on a non-production server first.
 
-## Quick start
+## Documentation
 
-1. Install EdgePane (installer from the Releases page, once published) or build it yourself (below).
-2. **Add a server:** host, port, user, and a password, SSH key or your SSH agent. A server behind a bastion can be reached "through" another saved server, and `Import servers` finds the hosts in your `~/.ssh/config`, PuTTY and FileZilla, or reads a CSV/JSON file (saved passwords can come too, into the encrypted vault).
-3. **Verify the fingerprint.** The first time you connect, EdgePane shows the server's host-key fingerprint. Compare it with the one on the server (`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`) before choosing *Trust and connect*. It is pinned from then on, and a changed key is refused.
-4. Open an app: tail logs in **Logs**, edit a config in **Files** or **Server Settings** (validated before it is applied), manage the **Firewall**.
-
-Apps that change the server show what will change first. Without root or a sudo password the apps open read-only.
-
-## Security and privacy
-
-- **Host keys** are pinned on first use (`known_hosts.json` in the data folder). A changed key blocks the connection and explains why.
-- **Saved logins are opt-in.** The "Save the login" box is off by default. If you tick it, the password, key passphrase, sudo password or private key is stored in an encrypted vault (`vault.edgevault` in the data folder): Argon2id key derivation from a master password you choose, XChaCha20-Poly1305 encryption, a recovery key shown once. Nothing is stored unless you opt in. "Remember on this computer" (also off by default) additionally keeps the vault key in the Windows Credential Manager so the app can unlock itself on that PC; "Forget this computer" removes it. The vault locks after the idle time set in Preferences.
-- **Commands** run over plain SSH exec (no SFTP). Every value placed in a remote shell command is single-quoted, passwords are sent on stdin and never on a command line, and file edits are written atomically (temporary file then move) so a dropped connection cannot leave a half-written config.
-- **Data folder** (default `%USERPROFILE%\EdgePane`, changeable in Preferences): saved servers (no secrets), the vault, host keys, an audit log of every action taken through EdgePane, previous versions of config files you edited, and metric history. Passwords are only ever written inside the vault.
-- **Agents (optional, off by default).** A local MCP endpoint on `127.0.0.1` for AI assistants. It needs a bearer token, refuses browser requests, and in the default `read` level can only inspect. Higher levels require approval in the app for changes. Every call is logged.
-- **Lockout protection.** Firewall changes that could cut off your SSH port ask for confirmation first, and the signed-in account cannot be disabled, deleted or stripped of admin from Users & Groups.
-
-Report vulnerabilities privately; see [SECURITY.md](SECURITY.md).
+- [Getting started](docs/getting-started.md): supported systems, first connection, apps
+- [AI agents](docs/ai-agents.md): setup, access levels, protections
+- [Security and privacy](docs/security.md): what is stored, where, and how it is protected
+- [Contributing](CONTRIBUTING.md) and [security reports](SECURITY.md)
 
 ## Build from source
 
-Prerequisites: Node `^20.19 || >=22.12`, the stable Rust toolchain (verified with 1.95), and on Windows the WebView2 runtime and MSVC build tools.
+EdgePane is built with Tauri 2 (Rust) and React. Prerequisites: Node `^20.19 || >=22.12`, the stable Rust toolchain (verified with 1.95), and on Windows the WebView2 runtime and MSVC build tools.
 
 ```powershell
 npm ci
@@ -43,8 +27,6 @@ npx tauri dev      # desktop app with hot reload
 npm run build      # frontend only
 npx tauri build    # installer
 ```
-
-Tests, code layout and contribution guidelines are in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
