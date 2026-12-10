@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, save } from "../../api.ts";
 import { useToast } from "../../components/Toast.tsx";
 import { EXPORTERS, cellOf, fmtNum, keyOf, pkCols, writeRows } from "../../lib/dbutil.ts";
-import { ImportDialog } from "./Forms.tsx";
+import { ImportDialog } from "./ImportDialog.tsx";
 import Structure from "./Structure.tsx";
 import { Confirm, DataGrid, MenuButton, errMsg } from "./ui.tsx";
 import type { DbCtx, GridColumn, GridSort, MenuEntry } from "./ui.tsx";
