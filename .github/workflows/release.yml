@@ -1,6 +1,6 @@
 name: Release
 
-# Push a tag like v0.3.0 to build EdgePane for Windows, macOS and Linux and attach everything to a DRAFT release.
+# Push a tag like v0.4.0 to build EdgePane for Windows, macOS and Linux and attach everything to a DRAFT release.
 # Run it by hand (Actions -> Release -> Run workflow) to prove all three platforms build and sign without publishing.
 
 on:
@@ -36,14 +36,14 @@ jobs:
         include:
           - name: windows
             os: windows-latest
-            args: ""
+            args: "--bundles nsis"
           - name: macos
             os: macos-latest
-            args: "--target universal-apple-darwin"
+            args: "--target universal-apple-darwin --bundles app,dmg"
           # Built on the oldest runner we support: a Linux binary runs on any glibc at least as new as the one it was built on.
           - name: linux
             os: ubuntu-22.04
-            args: ""
+            args: "--bundles appimage,deb,rpm"
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4

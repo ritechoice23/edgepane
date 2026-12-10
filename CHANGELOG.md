@@ -2,16 +2,17 @@
 
 The text under each version heading is what the in-app update card shows (up to eight lines), so keep the first lines short and plain.
 
-## Unreleased
+## 0.4.0
 
-Run Node apps with PM2.
+Manage Docker, Kubernetes, and Node apps from EdgePane.
 
-- New Node (PM2) app: finds the apps PM2 already runs, for every account on the server
-- Restart, reload, stop, scale and delete apps; read their logs, environment and memory use
-- Start an app from a folder, redeploy it from Git, and save the list so a reboot brings it back
-- Turn PM2 start at boot on or off, and get an alert when an app crashes for good
-- Websites: a Node app type that clones, builds and starts the repository under PM2 behind your domain
-- Websites: adding a domain to an app that already runs no longer needs an empty folder
+- Docker manages containers, Compose projects, images, volumes, networks, and Swarm.
+- Kubernetes shows pods, workloads, services, nodes, events, logs, and resource usage.
+- Node (PM2) manages apps across server accounts, with Git redeploys, logs, and crash alerts.
+- Websites can deploy a Node repository with PM2 or add a domain to an existing app.
+- Fail2ban shows jails and blocked addresses and lets you manage bans.
+- Terminal adds copy and paste, a sudo password prompt, and an option to act as another user.
+- Backups now support Docker volumes.
 
 ## 0.3.0
 
