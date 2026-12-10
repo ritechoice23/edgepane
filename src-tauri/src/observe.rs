@@ -487,7 +487,7 @@ pub fn start(app: &AppHandle, id: &str) {
 async fn run(app: AppHandle, id: String) {
     let mut prev: Option<Prev> = None;
     let (mut fails, mut last_fp, mut last_cert, mut last_logins, mut last_prune) = (0u32, 0i64, 0i64, 0i64, 0i64);
-    let mut last_backup = 0i64;
+    let (mut last_backup, mut last_docker) = (0i64, 0i64);
     tokio::time::sleep(Duration::from_secs(2)).await;
     loop {
         let st = app.state::<AppState>();
@@ -533,6 +533,26 @@ async fn run(app: AppHandle, id: String) {
                     if let Some(n) = out.trim().lines().last().and_then(|l| l.trim().parse::<u32>().ok()) {
                         let (fire, hold) = login_want(n, p.fail_logins);
                         set_alert(&app, &st, &id, &store::meta(&st, &id), &Want::new("logins", fire, hold));
+                    }
+                }
+            }
+            // Docker: alert on a container that keeps restarting or fails its health check.
+            if t - last_docker > 120 {
+                last_docker = t;
+                let meta = store::meta(&st, &id);
+                let found = crate::docker::poll(&id, &c).await;
+                let mut live: Vec<String> = Vec::new();
+                for ct in found.iter().flatten() {
+                    let (fire, hold) = crate::docker::want_for(ct);
+                    let kind = format!("docker:{}", ct.name);
+                    live.push(kind.clone());
+                    set_alert(&app, &st, &id, &meta, &Want::new(&kind, fire, hold));
+                }
+                // a removed container, or Docker going away, ends its alert
+                if found.is_some() {
+                    let stale: Vec<String> = alert_map().lock().unwrap().values().filter(|a| a.conn == id && a.kind.starts_with("docker:") && !live.contains(&a.kind)).map(|a| a.kind.clone()).collect();
+                    for kind in stale {
+                        set_alert(&app, &st, &id, &meta, &Want::new(&kind, None, false));
                     }
                 }
             }

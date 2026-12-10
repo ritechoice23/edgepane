@@ -55,6 +55,8 @@ pub struct Job {
     /// absolute folders or files on the server
     pub paths: Vec<String>,
     pub databases: Vec<Db>,
+    /// Docker volumes, saved from their data folder
+    pub volumes: Vec<String>,
     /// folder on the server that holds the backups
     pub dest: String,
     /// how many backups to keep
@@ -127,11 +129,20 @@ fn clean_job(mut j: Job) -> Res<Job> {
             dbs.push(d);
         }
     }
-    if paths.is_empty() && dbs.is_empty() {
-        return Err("Choose at least one folder or database to back up.".into());
+    let mut vols: Vec<String> = Vec::new();
+    for v in &j.volumes {
+        if !crate::docker::valid_ref(v) {
+            return Err(format!("“{v}” is not a Docker volume name this can back up."));
+        }
+        if !vols.contains(v) {
+            vols.push(v.clone());
+        }
     }
-    if paths.len() > 30 || dbs.len() > 30 {
-        return Err("A backup can include up to 30 folders and 30 databases.".into());
+    if paths.is_empty() && dbs.is_empty() && vols.is_empty() {
+        return Err("Choose at least one folder, database or Docker volume to back up.".into());
+    }
+    if paths.len() > 30 || dbs.len() > 30 || vols.len() > 30 {
+        return Err("A backup can include up to 30 folders, 30 databases and 30 volumes.".into());
     }
     let dest = if j.dest.trim().is_empty() { DEFAULT_DEST.to_string() } else { clean_path(&j.dest)? };
     guard_path(&dest)?;
@@ -144,6 +155,7 @@ fn clean_job(mut j: Job) -> Res<Job> {
     cron_expr(&j.schedule)?;
     j.paths = paths;
     j.databases = dbs;
+    j.volumes = vols;
     j.dest = dest;
     j.keep = j.keep.clamp(1, 60);
     if j.id.is_empty() {
@@ -171,6 +183,11 @@ fn valid_stamp(s: &str) -> bool {
 
 fn plain_file_name(s: &str) -> bool {
     !s.is_empty() && s.len() < 120 && !s.starts_with('.') && s.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
+}
+
+/// `vol-<name>.tar.gz`
+fn vol_file(v: &str) -> String {
+    format!("vol-{v}.tar.gz")
 }
 
 /// `db-<engine>-<name>.sql.gz`
@@ -205,6 +222,16 @@ fn backup_script(j: &Job) -> String {
             d.name
         ));
         s.push_str(&format!("printf 'database: %s %s\\n' {} {} >> \"$D/manifest.txt\"\n", sq(&d.engine), sq(&d.name)));
+    }
+    if !j.volumes.is_empty() {
+        s.push_str("DK=$(command -v docker || command -v podman)\n");
+    }
+    for (i, v) in j.volumes.iter().enumerate() {
+        let file = vol_file(v);
+        s.push_str(&format!(
+            "echo 'Backing up Docker volume {v}…'\nMP=$(\"$DK\" volume inspect -f '{{{{.Mountpoint}}}}' {q} 2>/dev/null)\nif [ -n \"$MP\" ] && [ -d \"$MP\" ]; then\n  tar -czpf \"$D/{file}\" -C \"$MP\" . 2>\"$D/vol{i}.err\"; rc=$?\n  [ $rc -le 1 ] || fail \"volume {v}: tar exited with $rc ($(head -c 200 \"$D/vol{i}.err\" | tr '\\n|' '  '))\"\n  rm -f \"$D/vol{i}.err\"\nelse\n  fail \"volume {v}: not found\"\nfi\nprintf 'volume: %s\\n' {q} >> \"$D/manifest.txt\"\n",
+            q = sq(v)
+        ));
     }
     s.push_str(concat!(
         "BYTES=$(( $(du -sk \"$D\" 2>/dev/null | cut -f1) * 1024 ))\nSECS=$(( $(date +%s) - T0 ))\n",
@@ -258,7 +285,7 @@ fn status_script(jobs: &[Job]) -> String {
     s
 }
 
-fn restore_script(j: &Job, stamp: &str, files: bool, dbs: &[Db], to_original: bool) -> Res<String> {
+fn restore_script(j: &Job, stamp: &str, files: bool, dbs: &[Db], vols: &[String], to_original: bool) -> Res<String> {
     if !valid_stamp(stamp) {
         return Err("Invalid backup".into());
     }
@@ -283,6 +310,20 @@ fn restore_script(j: &Job, stamp: &str, files: bool, dbs: &[Db], to_original: bo
             s.push_str(&format!("( {} ) <<'EOS' >/dev/null 2>&1\nSELECT 'CREATE DATABASE \"{}\"' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = '{}')\\gexec\nEOS\n", crate::db::restore_script(e, "postgres", false), d.name, d.name));
         }
         s.push_str(&format!("( {} ) < \"$D/{}\" || exit 1\n", crate::db::restore_script(e, if e == Engine::Pg { &d.name } else { "" }, true), db_file(d)));
+    }
+    if !vols.is_empty() {
+        s.push_str("DK=$(command -v docker || command -v podman)\n");
+    }
+    for v in vols {
+        if !j.volumes.contains(v) {
+            return Err(format!("{v} is not part of this backup"));
+        }
+        let file = vol_file(v);
+        if to_original {
+            s.push_str(&format!("echo 'Restoring volume {v} over its current data…'\nMP=$(\"$DK\" volume inspect -f '{{{{.Mountpoint}}}}' {q} 2>/dev/null)\n[ -n \"$MP\" ] && [ -d \"$MP\" ] || {{ echo 'The volume does not exist on this server' >&2; exit 1; }}\ntar -xzpf \"$D/{file}\" -C \"$MP\" || exit 1\n", q = sq(v)));
+        } else {
+            s.push_str(&format!("O=/tmp/edgepane-restore-{stamp}/volume-{v}\nmkdir -p \"$O\" && chmod 700 \"$O\"\ntar -xzpf \"$D/{file}\" -C \"$O\" || exit 1\necho \"Volume {v} is in $O.\"\n"));
+        }
     }
     s.push_str("echo 'Restore finished.'\n");
     Ok(s)
@@ -575,6 +616,7 @@ pub async fn backup_remove(state: State<'_, AppState>, id: String, job: String, 
 pub struct RestoreReq {
     pub files: bool,
     pub databases: Vec<Db>,
+    pub volumes: Vec<String>,
     /// put the folders back over the originals instead of into a new folder under /tmp
     pub to_original: bool,
 }
@@ -583,9 +625,9 @@ pub struct RestoreReq {
 #[tauri::command]
 pub async fn backup_restore(app: AppHandle, state: State<'_, AppState>, id: String, job: String, stamp: String, req: RestoreReq, run: String) -> Res<()> {
     let j = find(&state, &id, &job)?;
-    let script = restore_script(&j, &stamp, req.files, &req.databases, req.to_original)?;
+    let script = restore_script(&j, &stamp, req.files, &req.databases, &req.volumes, req.to_original)?;
     let c = conn(&state, &id)?;
-    let what = format!("{}{}", if req.files { "folders" } else { "" }, req.databases.iter().map(|d| format!(" {}", d.name)).collect::<String>());
+    let what = format!("{}{}{}", if req.files { "folders" } else { "" }, req.databases.iter().map(|d| format!(" {}", d.name)).collect::<String>(), req.volumes.iter().map(|v| format!(" volume:{v}")).collect::<String>());
     audit(&state, &id, if req.to_original { "Restored a backup over the originals" } else { "Restored a backup" }, &format!("{} {stamp}", j.name), true, what.trim());
     tokio::spawn(async move { c.run_job(&app, &run, &script, true).await });
     Ok(())
@@ -614,6 +656,7 @@ mod tests {
             name: "Shop".into(),
             paths: vec!["/var/www/shop".into(), "/etc/nginx".into()],
             databases: vec![Db { engine: "mysql".into(), name: "shop_db".into() }, Db { engine: "postgres".into(), name: "reports".into() }],
+            volumes: vec![],
             dest: "/var/backups/edgepane".into(),
             keep: 7,
             schedule: Schedule { kind: "daily".into(), hour: 3, minute: 15, weekday: 0 },
@@ -693,16 +736,16 @@ mod tests {
     #[test]
     fn restore_defaults_to_a_new_folder_and_checks_what_it_restores() {
         let j = job();
-        let safe = restore_script(&j, "20260101-020000", true, &[], false).unwrap();
+        let safe = restore_script(&j, "20260101-020000", true, &[], &[], false).unwrap();
         assert!(safe.contains("/tmp/edgepane-restore-20260101-020000"));
         assert!(!safe.contains("-C / "));
-        let over = restore_script(&j, "20260101-020000", true, &[], true).unwrap();
+        let over = restore_script(&j, "20260101-020000", true, &[], &[], true).unwrap();
         assert!(over.contains("-C / "));
-        let db = restore_script(&j, "20260101-020000", false, &[Db { engine: "postgres".into(), name: "reports".into() }], false).unwrap();
+        let db = restore_script(&j, "20260101-020000", false, &[Db { engine: "postgres".into(), name: "reports".into() }], &[], false).unwrap();
         assert!(db.contains("db-postgres-reports.sql.gz") && db.contains("CREATE DATABASE"));
-        assert!(restore_script(&j, "20260101-020000", false, &[Db { engine: "mysql".into(), name: "other".into() }], false).is_err());
-        assert!(restore_script(&j, "../../etc", true, &[], false).is_err());
-        assert!(restore_script(&j, "20260101-020000; id", true, &[], false).is_err());
+        assert!(restore_script(&j, "20260101-020000", false, &[Db { engine: "mysql".into(), name: "other".into() }], &[], false).is_err());
+        assert!(restore_script(&j, "../../etc", true, &[], &[], false).is_err());
+        assert!(restore_script(&j, "20260101-020000; id", true, &[], &[], false).is_err());
     }
 
     #[test]
@@ -764,5 +807,30 @@ mod tests {
         assert!(!valid_stamp("20260101-02000a"));
         assert!(plain_file_name("db-mysql-shop.sql.gz"));
         assert!(!plain_file_name("../x") && !plain_file_name(".hidden") && !plain_file_name("a b"));
+    }
+
+    #[test]
+    fn volumes_are_backed_up_and_restored() {
+        let mut j = job();
+        j.volumes = vec!["shop_data".into(), "cache-1".into()];
+        let s = backup_script(&j);
+        assert!(s.contains("DK=$(command -v docker || command -v podman)"));
+        assert!(s.contains("volume inspect -f '{{.Mountpoint}}' 'shop_data'"));
+        assert!(s.contains("vol-shop_data.tar.gz") && s.contains("vol-cache-1.tar.gz"));
+        assert!(!backup_script(&job()).contains("volume inspect"));
+        let safe = restore_script(&j, "20260101-020000", false, &[], &["shop_data".into()], false).unwrap();
+        assert!(safe.contains("/tmp/edgepane-restore-20260101-020000/volume-shop_data") && !safe.contains("-C \"$MP\""));
+        let over = restore_script(&j, "20260101-020000", false, &[], &["shop_data".into()], true).unwrap();
+        assert!(over.contains("-C \"$MP\""));
+        assert!(restore_script(&j, "20260101-020000", false, &[], &["other".into()], false).is_err());
+        let mut bad = j.clone();
+        bad.volumes = vec!["a;b".into()];
+        assert!(clean_job(bad).is_err());
+        let mut only = job();
+        only.paths.clear();
+        only.databases.clear();
+        assert!(clean_job(only.clone()).is_err());
+        only.volumes = vec!["data".into()];
+        assert!(clean_job(only).is_ok());
     }
 }

@@ -19,7 +19,7 @@ export interface TerminalProps extends AppViewProps {
 const quote = (s: string) => `'${s.replace(/'/g, "'\\''")}'`;
 
 /** One shell per window. `cwd` starts the shell in a folder (e.g. "Terminal here"). */
-export default function Terminal({ session, winId, cwd, active, focused, setTitle }: TerminalProps) {
+export default function Terminal({ session, winId, cwd, cmd, active, focused, setTitle }: TerminalProps) {
   const host = useRef<HTMLDivElement>(null);
   const fitRef = useRef<FitAddon | null>(null);
   const xtermRef = useRef<XTerm | null>(null);
@@ -64,6 +64,7 @@ export default function Terminal({ session, winId, cwd, active, focused, setTitl
       try {
         await api.shellOpen(session.id, term, xterm.cols, xterm.rows);
         if (cwd) api.shellInput(session.id, term, ` cd ${quote(cwd)} && clear\n`);
+        if (cmd) api.shellInput(session.id, term, ` ${cmd}\n`);
       } catch (err) {
         xterm.write(`\x1b[31m${err}\x1b[0m\r\n`);
       }

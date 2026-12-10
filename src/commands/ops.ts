@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { BackupDb, BackupDiscovered, BackupItem, BackupJob, BackupView, RestoreReq } from "../types/ops.ts";
+import type { BackupDb, BackupDiscovered, BackupItem, BackupJob, BackupView, CleanupItem, DockerContainer, DockerImage, DockerInspect, DockerStat, DockerStatus, DockerStorage, DockerSwarm, RestoreReq } from "../types/ops.ts";
 
 export const opsCommands = {
   // backups
@@ -12,6 +12,29 @@ export const opsCommands = {
   backupRemove: (id: string, job: string, stamp: string) => invoke<void>("backup_remove", { id, job, stamp }),
   backupRestore: (id: string, job: string, stamp: string, req: RestoreReq, run: string) => invoke<void>("backup_restore", { id, job, stamp, req, run }),
   backupDownload: (id: string, job: string, stamp: string, name: string, path: string) => invoke<void>("backup_download", { id, job, stamp, name, path }),
+  // docker
+  dockerStatus: (id: string) => invoke<DockerStatus>("docker_status", { id }),
+  dockerContainers: (id: string) => invoke<DockerContainer[]>("docker_containers", { id }),
+  dockerStats: (id: string) => invoke<DockerStat[]>("docker_stats", { id }),
+  dockerAction: (id: string, name: string, action: string) => invoke<void>("docker_action", { id, name, action }),
+  dockerLogs: (id: string, name: string, tail: number) => invoke<string>("docker_logs", { id, name, tail }),
+  dockerExecCmd: (id: string, name: string) => invoke<string>("docker_exec_cmd", { id, name }),
+  dockerInspect: (id: string, name: string) => invoke<DockerInspect>("docker_inspect", { id, name }),
+  dockerImages: (id: string) => invoke<DockerImage[]>("docker_images", { id }),
+  dockerPull: (id: string, image: string, run: string) => invoke<void>("docker_pull", { id, image, run }),
+  dockerImageRemove: (id: string, image: string) => invoke<void>("docker_image_remove", { id, image }),
+  dockerStorage: (id: string) => invoke<DockerStorage>("docker_storage", { id }),
+  dockerCleanupPreview: (id: string, kind: string) => invoke<CleanupItem[]>("docker_cleanup_preview", { id, kind }),
+  dockerCleanup: (id: string, kind: string, names: string[]) => invoke<number>("docker_cleanup", { id, kind, names }),
+  dockerCompose: (id: string, project: string, action: string, run: string) => invoke<void>("docker_compose", { id, project, action, run }),
+  dockerComposeFiles: (id: string, project: string) => invoke<{ dir: string; files: string[] }>("docker_compose_files", { id, project }),
+  dockerBuild: (id: string, context: string, tag: string, dockerfile: string, run: string) => invoke<void>("docker_build", { id, context, tag, dockerfile, run }),
+  dockerRegistries: (id: string) => invoke<string[]>("docker_registries", { id }),
+  dockerLogin: (id: string, registry: string, username: string, password: string) => invoke<string>("docker_login", { id, registry, username, password }),
+  dockerLogout: (id: string, registry: string) => invoke<void>("docker_logout", { id, registry }),
+  dockerSwarm: (id: string) => invoke<DockerSwarm>("docker_swarm", { id }),
+  dockerServiceAction: (id: string, name: string, action: string, replicas: number | null = null) => invoke<void>("docker_service_action", { id, name, action, replicas }),
+  dockerServiceLogs: (id: string, name: string, tail: number) => invoke<string>("docker_service_logs", { id, name, tail }),
   // fleet
   fleetTagsGet: () => invoke<Record<string, string[]>>("fleet_tags_get"),
   fleetTagsSet: (server: string, tags: string[]) => invoke<string[]>("fleet_tags_set", { server, tags }),
