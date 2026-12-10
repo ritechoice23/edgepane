@@ -4,6 +4,7 @@ import { api, errText } from "../api.ts";
 import { BrandIcon, UiIcon } from "../components/Icons.tsx";
 import SysButtons from "../components/SysButtons.tsx";
 import { useToast } from "../components/Toast.tsx";
+import { resolveAccent } from "../lib/accent.ts";
 import { forgetMeta, getMeta, osBrand, saveMeta, seedMeta } from "../lib/servermeta.ts";
 import { Bell, fmtUptime } from "../os/TopBar.tsx";
 import type { NotifAction } from "../os/registry.tsx";
@@ -113,7 +114,7 @@ function OpenCard({ s, onEnter, onClose, tagging }: { s: Session; onEnter: (id: 
   );
 
   return (
-    <article className={`srv-big ${state === "ok" ? "" : state} ${tagging.selected ? "picked" : ""}`}>
+    <article className={`srv-big ${state === "ok" ? "" : state} ${tagging.selected ? "picked" : ""}`} data-accent={s.accent}>
       <header>
         <input type="checkbox" className="srv-pick" checked={tagging.selected} onChange={tagging.onSelect} aria-label={`Select ${s.label} for actions on several servers`} title="Select, to run a command or update packages on several servers" />
         <BrandIcon id={osBrand(os)} size={36} />
@@ -154,7 +155,7 @@ function OpenCard({ s, onEnter, onClose, tagging }: { s: Session; onEnter: (id: 
 function SavedCard({ p, onConnect, onForget, tagging }: { p: Profile; onConnect: (p: Profile) => void; onForget: (p: Profile) => void; tagging: CardTagging }) {
   const meta = getMeta(p.id);
   return (
-    <article className={`srv-big offline ${tagging.selected ? "picked" : ""}`} onDoubleClick={() => onConnect(p)}>
+    <article className={`srv-big offline ${tagging.selected ? "picked" : ""}`} data-accent={resolveAccent(p.id, p.accent)} onDoubleClick={() => onConnect(p)}>
       <header>
         <input type="checkbox" className="srv-pick" checked={tagging.selected} onChange={tagging.onSelect} onDoubleClick={(e) => e.stopPropagation()} aria-label={`Select ${p.name} for actions on several servers`} title="Select, to run a command or update packages on several servers. It connects by itself if needed." />
         <BrandIcon id={osBrand(meta?.os)} size={36} />

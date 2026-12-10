@@ -13,6 +13,7 @@ import "./styles/home.css";
 import "./styles/database.css";
 import "./styles/glass.css";
 import "./styles/polish.css";
+import "./styles/identity.css";
 import "./styles/update.css";
 
 initTheme();

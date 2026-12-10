@@ -1,7 +1,7 @@
 /* In-app updates: a small pill and card in the bottom-right corner, above windows. */
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 
-.update-dock { position: fixed; right: 16px; bottom: 16px; z-index: 9000; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; max-width: calc(100vw - 32px); }
+.update-dock { position: fixed; right: 16px; bottom: 16px; z-index: var(--z-float); display: flex; flex-direction: column; align-items: flex-end; gap: 8px; max-width: calc(100vw - 32px); }
 
 .update-pill {
   --tone: var(--accent);

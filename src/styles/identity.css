@@ -1,0 +1,70 @@
+/*
+ * Server identity. Everything here answers one question: which server am I on?
+ * A server owns one accent (data-accent on .os, a card, or the sign-in card),
+ * and it shows in exactly four places, never more:
+ *   1. the strip beside the server name in the top bar,
+ *   2. the line under the active dock item,
+ *   3. the selected desktop icon,
+ *   4. the edge of the server's card on Home and the sign-in card.
+ * Window content, buttons and text stay on the neutral palette. Imported after
+ * polish.css so it is the last word on these surfaces. Tokens only.
+ */
+
+/* ------------------------------------------------------------- top bar */
+.topbar { height: var(--h-bar); }
+.tb-left { gap: var(--sp-1); }
+
+.server-pill { position: relative; gap: var(--sp-2); padding: 0 var(--sp-3) 0 var(--sp-2); }
+.srv-mark { flex: none; width: 3px; height: 14px; border-radius: var(--r-pill); background: var(--server-accent); }
+.server-pill .dot { margin-left: -1px; }
+/* the pill only shows a dot when something needs attention; the strip is the identity */
+.dot.warn { box-shadow: 0 0 0 2px var(--warn-bg); }
+.dot.bad { box-shadow: 0 0 0 2px var(--bad-bg); }
+
+.srv-row .srv-mark { height: 22px; margin-right: 2px; }
+.srv-row.off .srv-mark { opacity: 0.45; }
+.srv-row.cur { background: var(--server-accent-soft); }
+.srv-colour { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-2); padding: var(--sp-2) 10px; font-size: var(--fs-sm); color: var(--text-2); }
+.srv-colour > span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ------------------------------------------------------------- colour picker */
+.accent-pick { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; }
+.accent-pick button,
+.menu-pop .accent-pick button { width: 18px; height: 18px; flex: none; padding: 0; border: 0; border-radius: 50%; background: var(--server-accent); cursor: pointer; box-shadow: inset 0 0 0 1px var(--edge-soft); transition: transform var(--dur-1); }
+.accent-pick button:hover,
+.menu-pop .accent-pick button:hover:not(:disabled) { background: var(--server-accent); transform: scale(1.12); }
+.accent-pick button.on,
+.accent-pick button[aria-checked="true"] { outline: 2px solid var(--server-accent); outline-offset: 2px; }
+
+/* ------------------------------------------------------------- windows */
+.win { transition: box-shadow var(--dur-2) var(--ease); }
+
+/* title bar: glyph and title on the left, controls on the right */
+.win-title { height: var(--h-title); justify-content: flex-start; gap: var(--sp-2); padding-left: var(--sp-3); }
+.win-title .app-icon { order: 1; flex: none; border-radius: 5px; box-shadow: none; }
+.win:not(.focused) .win-title .app-icon { opacity: 0.7; }
+.win-name { order: 2; position: static; flex: 1; min-width: 0; padding: 0; text-align: left; font-size: var(--fs-md); font-weight: var(--fw-semibold); }
+.win-btns { order: 3; margin-left: auto; }
+
+/* ------------------------------------------------------------- dock */
+/* Flat, opaque, and quiet: the line under the focused tool is the only decoration. */
+.dock { background: var(--surface-2); background-image: none; -webkit-backdrop-filter: none; backdrop-filter: none; border-color: var(--hair-strong); border-radius: var(--r-lg); padding: var(--sp-2) var(--sp-3); gap: var(--sp-3); }
+.dock-item { padding-bottom: var(--sp-2); }
+.dock-item::after { width: 16px; height: var(--bar-edge); margin-left: -8px; border-radius: var(--r-pill); background: transparent; transition: background var(--dur-2) var(--ease); }
+.dock-item.on::after { background: var(--server-accent); }
+.dock-item:focus-visible { outline-offset: 0; }
+
+/* ------------------------------------------------------------- desktop icons */
+.dicon.sel span { background: var(--server-accent); color: var(--server-accent-fg); }
+
+/* ------------------------------------------------------------- cards (Home, sign in) */
+.srv-big[data-accent] { box-shadow: var(--shadow-pop), inset 3px 0 0 var(--server-accent); }
+.srv-big[data-accent]:hover { box-shadow: var(--shadow-pop), inset 3px 0 0 var(--server-accent), 0 0 0 1px var(--hair-strong); }
+/* an alert border (warn, bad) always wins over identity */
+.srv-big[data-accent]:not(.offline):not(.warn):not(.bad) { border-color: var(--server-accent-line); }
+.srv-big.offline[data-accent] { box-shadow: var(--shadow-pop), inset 3px 0 0 color-mix(in srgb, var(--server-accent) 45%, transparent); }
+.srv-big.picked { outline-color: var(--server-accent); }
+
+.login-card[data-accent] { box-shadow: var(--shadow-pop), inset 0 var(--bar-edge) 0 var(--server-accent); }
+.login-colour { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; color: var(--text-2); font-size: var(--fs-sm); }
+.login-colour .hint { margin: 0; }

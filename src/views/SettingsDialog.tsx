@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect } from "react";
 import ErrorBoundary from "../components/ErrorBoundary.tsx";
 import { UiIcon, type UiIconName } from "../components/Icons.tsx";
+import { useHoverFocusPref } from "../lib/hoverFocus.ts";
 import { useThemePref } from "../theme.ts";
 
 const Agents = lazy(() => import("./Agents.tsx"));
@@ -13,6 +14,7 @@ type ThemeChoice = "system" | "light" | "dark";
 
 function Appearance() {
   const [pref, setPref] = useThemePref();
+  const [hoverFocus, setHoverFocus] = useHoverFocusPref();
   const opts: [ThemeChoice, string, string][] = [
     ["system", "Match system", "Follows your computer's light or dark setting."],
     ["light", "Light", "Bright windows."],
@@ -30,6 +32,22 @@ function Appearance() {
               <small>{help}</small>
             </button>
           ))}
+        </div>
+      </div>
+      <div className="pref-sec">
+        <h3>Windows</h3>
+        <div className="pref-box">
+          <div className="set-row">
+            <div className="set-label">
+              <div className="set-name">Focus follows the pointer</div>
+              <div className="set-help">Resting the pointer on a window makes it the active one and brings it to the front, so you can type into it straight away without clicking.</div>
+            </div>
+            <div className="set-control">
+              <button className={`switch ${hoverFocus ? "on" : ""}`} role="switch" aria-checked={hoverFocus} aria-label="Focus follows the pointer" onClick={() => setHoverFocus(!hoverFocus)}>
+                <i />
+              </button>
+            </div>
+          </div>
         </div>
       </div>
     </div>

@@ -40,7 +40,7 @@ textarea { resize: vertical; }
 .usr-item-main { flex: 1; min-width: 0; }
 .usr-item-main b, .usr-item-main small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .usr-item-main small { opacity: 0.7; font-size: var(--fs-xs); }
-.usr-avatar { flex: none; border-radius: 50%; display: grid; place-items: center; color: #fff; font-weight: 700; box-shadow: inset 0 1px 0 rgba(255,255,255,.35), 0 2px 6px rgba(0,0,0,.25); }
+.usr-avatar { flex: none; border-radius: 50%; display: grid; place-items: center; color: var(--on-media); font-weight: 700; box-shadow: var(--elev-icon); }
 .usr-main { flex: 1; min-width: 0; overflow: auto; }
 .usr-pane { padding: 18px 22px 28px; max-width: 760px; }
 .usr-head { display: flex; align-items: center; gap: 14px; margin-bottom: 16px; }
@@ -66,7 +66,7 @@ textarea { resize: vertical; }
 
 /* ---- top-bar user menu ---- */
 .user-wrap { position: relative; }
-.user-pop { position: absolute; top: 28px; right: 0; width: 350px; max-width: 92vw; max-height: 78vh; overflow: auto; background: var(--glass); background-image: var(--sheen); -webkit-backdrop-filter: blur(30px) saturate(1.8); backdrop-filter: blur(30px) saturate(1.8); border: 1px solid var(--hair); border-radius: var(--r-md); box-shadow: var(--shadow-pop); z-index: 1000001; animation: pop 0.12s ease-out; color: var(--text); white-space: normal; padding: 4px; }
+.user-pop { position: absolute; top: 28px; right: 0; width: 350px; max-width: 92vw; max-height: 78vh; overflow: auto; background: var(--glass); background-image: var(--sheen); -webkit-backdrop-filter: blur(30px) saturate(1.8); backdrop-filter: blur(30px) saturate(1.8); border: 1px solid var(--hair); border-radius: var(--r-md); box-shadow: var(--shadow-pop); z-index: var(--z-menu); animation: pop 0.12s ease-out; color: var(--text); white-space: normal; padding: 4px; }
 .topbar .user-pop, .topbar .user-pop * { white-space: normal; }
 .user-head { display: flex; align-items: center; gap: 11px; padding: 10px 10px 12px; }
 .user-sec { display: flex; flex-direction: column; gap: 8px; padding: 10px; border-top: 1px solid var(--hair); }
@@ -86,7 +86,7 @@ textarea { resize: vertical; }
 .user-pick { flex: 1; min-width: 0; display: flex; align-items: center; gap: 9px; background: none; border: 0; padding: 4px 6px; cursor: pointer; color: inherit; font-size: var(--fs-md); text-align: left; }
 .user-name { font-weight: 600; }
 .user-sub { color: var(--text-3); font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
-.user-check { color: var(--accent); font-weight: 700; }
+.user-check { color: var(--accent-text); font-weight: 700; }
 .user-none { padding: 8px; }
 .user-pop .switch { display: block; }
 

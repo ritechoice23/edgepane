@@ -1,4 +1,5 @@
 // Shapes of the core IPC commands (src-tauri/src: commands.rs, ssh.rs, store.rs, vault.rs, agent.rs, connectors.rs).
+import type { Accent } from "../lib/accent.ts";
 
 // ---- connection -----------------------------------------------------------
 
@@ -41,6 +42,8 @@ export interface Session {
   port: number;
   profileId: string | null;
   label: string;
+  /** the colour that tells this server apart (a palette name from lib/accent.ts) */
+  accent: Accent;
 }
 
 /** What the connection holds about sudo (asked locally, nothing goes to the server). */
@@ -208,6 +211,8 @@ export interface Profile {
   keyPath: string | null;
   /** id of another saved server this one is reached through */
   jump?: string | null;
+  /** the colour the owner picked for this server; absent means automatic */
+  accent?: string | null;
   meta: ProfileMeta | null;
 }
 

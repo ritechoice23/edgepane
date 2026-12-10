@@ -1,5 +1,7 @@
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 import type { PointerEvent as ReactPointerEvent, ReactNode } from "react";
+import { HOVER_FOCUS_DELAY_MS } from "../lib/hoverFocus.ts";
+import { AppIcon } from "./registry.tsx";
 import type { WinState } from "./registry.tsx";
 
 const MIN_W = 380;
@@ -16,12 +18,17 @@ export interface WindowProps {
   onClose: () => void;
   onMinimize: () => void;
   onMaximize: () => void;
+  /** the pointer has rested on this window (see lib/hoverFocus.ts); the desktop decides whether that activates it */
+  onHover?: () => void;
   children?: ReactNode;
 }
 
 /** A draggable, resizable window. Content stays mounted while minimized. */
-export default function Window({ win, focused, onFocus, onChange, onClose, onMinimize, onMaximize, children }: WindowProps) {
+export default function Window({ win, focused, onFocus, onChange, onClose, onMinimize, onMaximize, onHover, children }: WindowProps) {
   const ref = useRef<HTMLDivElement>(null);
+  const hoverTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const stopHover = () => clearTimeout(hoverTimer.current);
+  useEffect(() => stopHover, []);
 
   const track = (move: (ev: PointerEvent) => void) => {
     document.body.classList.add("dragging");
@@ -76,6 +83,11 @@ export default function Window({ win, focused, onFocus, onChange, onClose, onMin
       className={`win ${focused ? "focused" : ""} ${win.max ? "max" : ""} ${win.closing ? "closing" : ""} ${win.minimizing ? "minimizing" : ""}`}
       style={{ ...style, display: win.min ? "none" : "flex" }}
       onPointerDown={onFocus}
+      onPointerEnter={() => {
+        stopHover();
+        if (onHover) hoverTimer.current = setTimeout(onHover, HOVER_FOCUS_DELAY_MS);
+      }}
+      onPointerLeave={stopHover}
     >
       <div className="win-title" onPointerDown={startDrag} onDoubleClick={onMaximize}>
         <div className="win-btns">
@@ -91,6 +103,7 @@ export default function Window({ win, focused, onFocus, onChange, onClose, onMin
             <svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M3 3l6 6M9 3L3 9" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" /></svg>
           </button>
         </div>
+        <AppIcon app={win.app} size={18} />
         <span className="win-name">{win.title}</span>
       </div>
       <div className="win-body">{children}</div>

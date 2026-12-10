@@ -3,9 +3,11 @@ import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent }
 import { APPS, APP_LIST, AppIcon, isAppId, preloadApps } from "./registry.tsx";
 import type { AppId, AppLaunchProps, CloseGuard, NotifAction, WinState } from "./registry.tsx";
 import type { Profile, Session } from "../types/core.ts";
+import type { Accent } from "../lib/accent.ts";
 import type { UiIconName } from "../components/Icons.tsx";
 import { prefetchServer } from "../api.ts";
 import Window from "./Window.tsx";
+import { getHoverFocus, isDragging, overlayIsOpen, shouldHoverFocus, typingInOtherWindow } from "../lib/hoverFocus.ts";
 import TopBar from "./TopBar.tsx";
 import { useSudo } from "./useSudo.ts";
 import Spotlight from "./Spotlight.tsx";
@@ -39,6 +41,7 @@ export interface DesktopProps {
   onSwitch: (id: string) => void;
   onAddServer: (profile: Profile | null) => void;
   onCloseServer: (id: string) => void;
+  onAccent: (id: string, accent: Accent) => void;
   onHome: () => void;
   onAction: (a: NotifAction) => void;
   onSettings: (section?: string) => void;
@@ -46,7 +49,7 @@ export interface DesktopProps {
   onLaunched?: () => void;
 }
 
-export default function Desktop({ session, onDisconnect, active = true, servers = [], activeId, onSwitch, onAddServer, onCloseServer, onHome, onAction, onSettings, launch, onLaunched }: DesktopProps) {
+export default function Desktop({ session, onDisconnect, active = true, servers = [], activeId, onSwitch, onAddServer, onCloseServer, onAccent, onHome, onAction, onSettings, launch, onLaunched }: DesktopProps) {
   const [wins, setWins] = useState<WinState[]>([]);
   const [focusId, setFocusId] = useState<string | null>(null);
   const { elevated, setElevated, toggle: toggleSudo, runAs, setRunAs } = useSudo(session);
@@ -72,6 +75,14 @@ export default function Desktop({ session, onDisconnect, active = true, servers 
       return id;
     });
   }, []);
+
+  /** The pointer rested on a window: make it the active one and bring it to the front, as a click would. */
+  const hoverFocus = useCallback((id: string) => {
+    const w = winsRef.current.find((x) => x.id === id);
+    if (!w || w.min || w.closing) return;
+    const ok = shouldHoverFocus({ enabled: getHoverFocus(), alreadyActive: focusRef.current === id, dragging: isDragging(), overlayOpen: overlayIsOpen(), typingElsewhere: typingInOtherWindow(id) });
+    if (ok) focus(id);
+  }, [focus]);
 
   const topVisible = (list: WinState[], except?: string): string | null =>
     list.filter((w) => !w.min && w.id !== except).sort((a, b) => b.z - a.z)[0]?.id ?? null;
@@ -244,7 +255,7 @@ export default function Desktop({ session, onDisconnect, active = true, servers 
   ];
 
   return (
-    <div className="os">
+    <div className="os" data-accent={session.accent}>
       <TopBar
         session={session}
         elevated={elevated}
@@ -258,6 +269,7 @@ export default function Desktop({ session, onDisconnect, active = true, servers 
         onSwitch={onSwitch}
         onAddServer={onAddServer}
         onCloseServer={onCloseServer}
+        onAccent={onAccent}
         onHome={onHome}
         onAction={onAction}
         onSettings={onSettings}
@@ -296,6 +308,7 @@ export default function Desktop({ session, onDisconnect, active = true, servers 
               win={w}
               focused={focusId === w.id}
               onFocus={() => focus(w.id)}
+              onHover={() => hoverFocus(w.id)}
               onChange={(p) => patch(w.id, p)}
               onClose={() => close(w.id)}
               onMinimize={() => minimize(w.id)}
@@ -328,6 +341,8 @@ export default function Desktop({ session, onDisconnect, active = true, servers 
                 key={w.id}
                 className={`dock-item ${w.min ? "min" : ""} ${focusId === w.id && !w.min ? "on" : ""}`}
                 title={`${w.title}${w.min ? " (minimized)" : ""}`}
+                aria-label={w.title}
+                aria-pressed={focusId === w.id && !w.min}
                 onClick={() => (w.min || focusId !== w.id ? focus(w.id) : minimize(w.id))}
               >
                 <AppIcon app={w.app} size={34} />

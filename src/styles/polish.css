@@ -27,7 +27,7 @@ kbd { font-family: var(--font); font-size: var(--fs-xs); background: var(--fill)
 .btn.big, .btn.full, .login-go, .srv-big footer .btn { height: auto; min-height: var(--h-ctl); }
 .btn svg, .tbtn svg, .icon-btn svg { display: block; flex: none; }
 .btn.primary { box-shadow: none; }
-.btn.primary:hover:not(:disabled) { filter: none; background: color-mix(in srgb, var(--accent) 88%, #000); }
+.btn.primary:hover:not(:disabled) { filter: none; background: color-mix(in srgb, var(--accent) 88%, var(--black)); }
 .tbtn { display: inline-grid; place-items: center; }
 .icon-btn { display: inline-grid; place-items: center; width: 24px; height: 24px; padding: 0; }
 .spot-input input, .cf-tags input { height: auto; }
@@ -66,9 +66,9 @@ kbd { font-family: var(--font); font-size: var(--fs-xs); background: var(--fill)
 .mc-card:hover { box-shadow: var(--shadow-pop), 0 0 0 1px var(--hair-strong); }
 .mc-card { transition: box-shadow 0.12s; }
 .srv-saved:hover { transform: none; }
-.app-icon { box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28), inset 0 0 0 0.5px rgba(255, 255, 255, 0.22); }
+.app-icon { box-shadow: var(--elev-icon); }
 .app-icon svg, .brand-tile svg { filter: none; }
-.brand-tile { box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25), inset 0 0 0 0.5px rgba(255, 255, 255, 0.2); }
+.brand-tile { box-shadow: var(--elev-icon); }
 .meter-seg { background-image: none; }
 .meter-track { box-shadow: none; height: 10px; }
 .card, .panel, .set-card, .cert-card, .site-card, .store-card, .app-card, .cf-card { box-shadow: none; }
@@ -104,7 +104,7 @@ kbd { font-family: var(--font); font-size: var(--fs-xs); background: var(--fill)
 
 /* ---------------------------------------------------------------------- dock */
 .dock {
-  position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); z-index: 800000;
+  position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); z-index: var(--z-dock);
   display: flex; gap: 8px; padding: 6px 10px; max-width: 92%; overflow-x: auto;
   background: var(--glass); background-image: var(--sheen); backdrop-filter: blur(28px) saturate(1.7);
   border: 1px solid var(--hair); border-radius: var(--r-xl); box-shadow: var(--shadow-pop);
@@ -117,11 +117,10 @@ kbd { font-family: var(--font); font-size: var(--fs-xs); background: var(--fill)
 .dock-item:hover .app-icon { transform: translateY(-2px); }
 .app-icon { transition: transform 0.12s; }
 .dock-item.min .app-icon { opacity: 0.55; }
-.dock-item::after { content: ""; position: absolute; left: 50%; bottom: 0; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: var(--text-3); }
-.dock-item.on::after { background: var(--accent); }
+.dock-item::after { content: ""; position: absolute; left: 50%; bottom: 0; }
 
 /* -------------------------------------------------------------------- motion */
-.mc-x:hover { color: #fff; }
+.mc-x:hover { color: var(--bad-fg); }
 
 /* ---------------------------------------------------------- keyboard + scroll */
 button:focus-visible, a:focus-visible, summary:focus-visible, [role="button"]:focus-visible {
@@ -145,7 +144,7 @@ button:focus-visible, a:focus-visible, summary:focus-visible, [role="button"]:fo
 .sys-btns { margin-left: 10px; border-left: 1px solid var(--hair); }
 .sys-btn { color: var(--text-3); }
 .sys-btn:hover { color: var(--bar-fg); }
-.sys-btn.close:hover { color: #fff; }
+.sys-btn.close:hover { color: var(--bad-fg); }
 
 /* ------------------------------------------------------------- menus: opaque */
 .menu-pop, .ctx { background: var(--surface-2); background-image: none; -webkit-backdrop-filter: none; backdrop-filter: none; border-color: var(--hair-strong); }
