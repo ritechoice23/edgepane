@@ -46,6 +46,9 @@ export const AUDITED: Record<string, AuditSpec> = {
   // The backend takes the repository as one text line, so the name/line lookup below is empty for it (as before).
   repoAdd: spec("updates", (_job: string, repo?: string | { name?: string; line?: string }) => ["Added repository", (typeof repo === "object" ? repo?.name || repo?.line : undefined) || ""]),
   repoRemove: spec("updates", (file: string) => ["Removed repository", file]),
+  repoEntrySave: spec("updates", (file: string) => ["Edited repository", file]),
+  jobFixMany: spec("updates", (_job: string, fixes?: { id: string; target?: string | null }[]) => ["Repaired the repositories", list((fixes || []).map((f) => f.target || f.id))]),
+  jobFix: spec("updates", (_job: string, fix: string, target?: string | null) => ["Repaired the package manager", target || "", fix]),
   fwAdd: spec("firewall", (_backend: string, _zone: string, rule?: NewRule) => ["Added firewall rule", "", JSON.stringify(rule || {}).slice(0, 200)]),
   fwRemove: spec("firewall", (_backend: string, _zone: string, refs?: RuleRef[]) => ["Removed firewall rule", "", `${(refs || []).length || 1} rule(s)`]),
   fwEnable: spec("firewall", (_backend: string, _zone: string, enable: boolean) => [onOff(enable, "Turned the firewall on", "Turned the firewall off")]),

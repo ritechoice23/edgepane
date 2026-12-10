@@ -41,10 +41,10 @@ export default function Apps({ session, openApp }: AppViewProps) {
     load();
   }, [load]);
 
-  const { job, running, start, dismiss } = useJob((ok: boolean) => {
+  const { job, running, start, dismiss, panel } = useJob((ok: boolean) => {
     toast(ok ? "All done" : "That did not finish — see the log", ok ? "info" : "error");
     load();
-  });
+  }, id);
 
   const install = (title: string, packages: string[]) => start(title, (jid: string) => api.appInstall(id, jid, cat!.pm, packages), { pkgs: packages });
   const remove = (a: PendingRemoval) => start(`Removing ${a.label}`, (jid: string) => api.appRemove(id, jid, cat!.pm, [a.package]), { pkgs: [a.package] });
@@ -145,7 +145,7 @@ export default function Apps({ session, openApp }: AppViewProps) {
         </div>
       )}
 
-      <JobPanel job={job} onDismiss={dismiss} />
+      <JobPanel {...panel} />
 
       {sel && (
         <Modal

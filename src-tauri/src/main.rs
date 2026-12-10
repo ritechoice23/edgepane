@@ -17,6 +17,7 @@ mod dbrepl;
 mod dbsql;
 mod manage;
 mod observe;
+mod pkgfix;
 mod importers;
 mod reconnect;
 mod security;
@@ -122,6 +123,12 @@ fn main() {
             admin::repo_toggle,
             admin::repo_add,
             admin::repo_remove,
+            admin::repo_entry_get,
+            admin::repo_entry_save,
+            pkgfix::job_diagnose,
+            pkgfix::job_fix,
+            pkgfix::job_fix_many,
+            pkgfix::repos_check,
             security::fw_status,
             security::fw_add,
             security::fw_remove,

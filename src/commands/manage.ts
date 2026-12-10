@@ -8,6 +8,8 @@ import type {
   CronInfo,
   TimeInfo,
   HttpsReq,
+  JobFix,
+  RepoCheck,
   KeyRef,
   NewSite,
   Preflight,
@@ -62,4 +64,12 @@ export const manageCommands = {
     invoke<void>("repo_toggle", { id, file, kind, index, section, enable }),
   repoAdd: (id: string, job: string, spec: string) => invoke<void>("repo_add", { id, job, spec }),
   repoRemove: (id: string, file: string) => invoke<void>("repo_remove", { id, file }),
+  repoEntryGet: (id: string, file: string, kind: string, index: number, section: string | null) =>
+    invoke<string>("repo_entry_get", { id, file, kind, index, section }),
+  repoEntrySave: (id: string, file: string, kind: string, index: number, section: string | null, text: string) =>
+    invoke<void>("repo_entry_save", { id, file, kind, index, section, text }),
+  reposCheck: (id: string) => invoke<RepoCheck>("repos_check", { id }),
+  jobFixMany: (id: string, job: string, fixes: { id: string; target: string | null }[]) => invoke<void>("job_fix_many", { id, job, fixes }),
+  jobDiagnose: (text: string) => invoke<JobFix[]>("job_diagnose", { text }),
+  jobFix: (id: string, job: string, fix: string, target: string | null) => invoke<void>("job_fix", { id, job, fix, target }),
 };

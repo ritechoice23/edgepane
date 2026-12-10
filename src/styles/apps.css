@@ -337,3 +337,25 @@ textarea.mono { font: 11px var(--font-mono); min-height: 96px; resize: vertical;
 .app-env { display: flex; flex-direction: column; gap: 6px; }
 .app-env-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto; gap: 6px; align-items: center; }
 .app-env-actions { display: flex; gap: 6px; margin-top: 6px; }
+
+/* Repairs offered under a failed package job */
+.job-fixes { border-top: 1px solid var(--hair); padding: 10px 14px 12px; background: var(--warn-bg); }
+.job-fixes-head { color: var(--warn); font-weight: 600; font-size: var(--fs-sm); margin-bottom: 8px; }
+.job-fix { display: flex; align-items: center; gap: 12px; padding: 6px 0; }
+.job-fix + .job-fix { border-top: 1px solid var(--hair); }
+.job-fix .btn { flex: none; }
+
+/* Repository check: what is wrong, what would fix it */
+.repo-check { background: var(--surface-2); border: 1px solid var(--hair); border-radius: var(--r-lg); padding: 12px 14px; margin-bottom: 12px; }
+.repo-check.bad { border-color: color-mix(in srgb, var(--warn) 45%, transparent); background: var(--warn-bg); }
+.repo-check.ok { border-color: color-mix(in srgb, var(--ok) 35%, transparent); }
+.repo-check-head { display: flex; align-items: center; gap: 10px; }
+.repo-check-head .grow { min-width: 0; }
+.repo-check-list { margin-top: 10px; border-top: 1px solid var(--hair); }
+.repo-fix { display: flex; align-items: flex-start; gap: 10px; padding: 9px 0; cursor: pointer; }
+.repo-fix + .repo-fix { border-top: 1px solid var(--hair); }
+.repo-fix input { margin-top: 3px; flex: none; }
+.repo-fix .grow { min-width: 0; }
+.repo-check-foot { display: flex; justify-content: flex-end; gap: 8px; padding-top: 10px; border-top: 1px solid var(--hair); }
+.repo-check pre.log { max-height: 160px; overflow: auto; margin: 10px 0 0; }
+.repo-issue { color: var(--warn); font-size: var(--fs-sm); margin-top: 2px; }

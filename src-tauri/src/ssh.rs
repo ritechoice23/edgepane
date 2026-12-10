@@ -655,6 +655,13 @@ impl Conn {
 
     /// Stream a (possibly long) job to the frontend as `job-output` / `job-done` events.
     pub async fn run_job(&self, app: &AppHandle, job: &str, cmd: &str, sudo: bool) {
+        let (code, error) = self.stream_job(app, job, cmd, sudo).await;
+        let _ = app.emit("job-done", json!({ "job": job, "code": code, "error": error }));
+    }
+
+    /// `run_job` without ending the job: streams the output as `job-output` events and returns (exit code, error),
+    /// so a job made of several steps can share one log and send `job-done` itself.
+    pub async fn stream_job(&self, app: &AppHandle, job: &str, cmd: &str, sudo: bool) -> (i64, Option<String>) {
         let (line, prefix) = self.wrap(cmd, sudo);
         let stdin = if prefix.is_empty() { None } else { Some(prefix) };
         let emit = |stream: &str, text: String| {
@@ -668,11 +675,10 @@ impl Conn {
                 emit(name, String::from_utf8_lossy(d).into_owned());
             })
             .await;
-        let (code, error) = match res {
+        match res {
             Ok(c) => (c.map(|c| c as i64).unwrap_or(-1), None),
             Err(e) => (-1, Some(e)),
-        };
-        let _ = app.emit("job-done", json!({ "job": job, "code": code, "error": error }));
+        }
     }
 
     // -------------------------------------------------------------- transfers

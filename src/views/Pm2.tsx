@@ -71,11 +71,11 @@ export default function Pm2({ session, active, openApp }: AppViewProps) {
 
   const loadSites = useCallback(() => api.sitesList(id).then((s) => setSites(s.sites)).catch(() => setSites([])), [id]);
 
-  const { job, running, start, dismiss } = useJob(() => {
+  const { job, running, start, dismiss, panel } = useJob(() => {
     void loadStatus();
     void loadListing();
     void loadSites();
-  });
+  }, id);
 
   useEffect(() => {
     if (active) void loadStatus();
@@ -205,7 +205,7 @@ export default function Pm2({ session, active, openApp }: AppViewProps) {
     return (
       <div className="page svc-page">
         {header}
-        <JobPanel job={job} onDismiss={dismiss} />
+        <JobPanel {...panel} />
         <div className="empty-state">
           <BrandIcon id="nodejs" size={56} />
           {user === me ? (
@@ -327,7 +327,7 @@ export default function Pm2({ session, active, openApp }: AppViewProps) {
         </button>
       </div>
 
-      <JobPanel job={job} onDismiss={dismiss} />
+      <JobPanel {...panel} />
 
       <div className="svc-list">
         {shown.length === 0 && (

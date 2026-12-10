@@ -37,10 +37,10 @@ export default function Certificates({ session, elevated }: CertificatesProps) {
     load();
   }, [load]);
 
-  const { job, running, start, dismiss } = useJob((ok) => {
+  const { job, running, start, dismiss, panel } = useJob((ok) => {
     toast(ok ? "Finished" : "That did not finish. See the details below.", ok ? "info" : "error");
     load();
-  });
+  }, id);
 
   const certs = scan?.certs || [];
   const hasCertbot = scan?.tools.includes("certbot");
@@ -159,7 +159,7 @@ export default function Certificates({ session, elevated }: CertificatesProps) {
         })}
       </div>
 
-      <JobPanel job={job} onDismiss={dismiss} />
+      <JobPanel {...panel} />
 
       {confirm && (
         <Modal

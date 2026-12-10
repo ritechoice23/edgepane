@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, errText } from "../api.ts";
 import { useToast } from "../components/Toast.tsx";
 import Modal from "../components/Modal.tsx";
 import { UiIcon } from "../components/Icons.tsx";
 import { JobPanel, useJob } from "../components/Job.tsx";
 import type { AppViewProps } from "../os/registry.tsx";
-import type { Repo, Repos, UpdateAction, UpdateInfo } from "../types/manage.ts";
+import type { Repo, RepoCheck, Repos, UpdateAction, UpdateInfo } from "../types/manage.ts";
+import { affected, fixKey, issuesFor } from "./repoCheck.ts";
 
 type Tab = "updates" | "repos" | "clean";
 
@@ -65,6 +66,70 @@ function AddRepo({ onClose, onAdd, pm }: AddRepoProps) {
   );
 }
 
+const ENTRY_HELP: Record<string, string> = {
+  list: "One line: deb [options] address suite components. Put # in front to keep it switched off.",
+  sources: "A deb822 block: Types, URIs, Suites and Components, one per line, with no blank lines.",
+  repo: "One [section] followed by its settings, such as name=, baseurl=, enabled= and gpgcheck=.",
+};
+
+interface EditRepoProps {
+  repo: Repo;
+  onClose: () => void;
+  onSave: (text: string) => Promise<void>;
+  load: () => Promise<string>;
+}
+
+function EditRepo({ repo, onClose, onSave, load }: EditRepoProps) {
+  const [text, setText] = useState<string | null>(null);
+  const [orig, setOrig] = useState("");
+  const [err, setErr] = useState("");
+  const [saving, setSaving] = useState(false);
+  useEffect(() => {
+    load()
+      .then((t) => (setText(t), setOrig(t)))
+      .catch((e) => setErr(errText(e)));
+    // loaded once when the dialog opens
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const save = async () => {
+    if (text === null) return;
+    setSaving(true);
+    setErr("");
+    try {
+      await onSave(text);
+    } catch (e) {
+      setErr(errText(e));
+      setSaving(false);
+    }
+  };
+  return (
+    <Modal
+      title={`Edit ${repo.name}`}
+      form
+      onClose={onClose}
+      footer={
+        <>
+          <button className="btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button className="btn primary" disabled={text === null || saving || text.trim() === orig.trim()} onClick={save}>
+            {saving ? "Saving…" : "Save"}
+          </button>
+        </>
+      }
+    >
+      <label className="field">
+        <span>
+          Entry in <code>{repo.file}</code>
+        </span>
+        <textarea className="mono" rows={8} spellCheck={false} autoFocus disabled={text === null} value={text ?? "Loading…"} onChange={(e) => setText(e.target.value)} />
+        <em>{ENTRY_HELP[repo.kind] ?? ""} The previous version of the file is kept next to it as .edgepane-bak.</em>
+      </label>
+      {err && <div className="error-box pre">{err}</div>}
+    </Modal>
+  );
+}
+
 export default function Updates({ session }: AppViewProps) {
   const toast = useToast();
   const id = session.id;
@@ -75,6 +140,13 @@ export default function Updates({ session }: AppViewProps) {
   const [sel, setSel] = useState<Set<string>>(new Set());
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<Repo | null>(null);
+  const [editing, setEditing] = useState<Repo | null>(null);
+  const [check, setCheck] = useState<RepoCheck | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [checkErr, setCheckErr] = useState("");
+  const [picked, setPicked] = useState<Set<string>>(new Set()); // fixes ticked for "Apply"
+  const checkedOnce = useRef(false); // the check runs by itself the first time Repositories is opened
+  const repairing = useRef(false); // the running job is a repository repair, so check again when it ends
   const [dirty, setDirty] = useState(false); // repos changed, lists need a refresh
   const [reboot, setReboot] = useState(false);
 
@@ -99,12 +171,53 @@ export default function Updates({ session }: AppViewProps) {
     loadRepos();
   }, [loadInfo, loadRepos]);
 
-  const { job, running, start, dismiss } = useJob((ok: boolean) => {
+  /** Refresh the package lists and see which repositories have problems. */
+  const runCheck = useCallback(async () => {
+    setChecking(true);
+    setCheckErr("");
+    try {
+      const c = await api.reposCheck(id);
+      setCheck(c);
+      setPicked(new Set(c.fixes.map(fixKey)));
+      void loadInfo();
+    } catch (e) {
+      setCheckErr(errText(e));
+    } finally {
+      setChecking(false);
+    }
+  }, [id, loadInfo]);
+
+  const { job, running, start, dismiss, panel } = useJob((ok: boolean) => {
     toast(ok ? "Finished" : "That did not finish — see the log", ok ? "info" : "error");
     setSel(new Set());
     loadInfo();
     loadRepos();
-  });
+    if (repairing.current) {
+      repairing.current = false;
+      void runCheck(); // confirm the repair worked
+    }
+  }, id);
+
+  useEffect(() => {
+    if (tab === "repos" && !running && !checkedOnce.current) {
+      checkedOnce.current = true;
+      void runCheck();
+    }
+  }, [tab, running, runCheck]);
+
+  const chosen = (check?.fixes ?? []).filter((f) => picked.has(fixKey(f)));
+  const applyFixes = () => {
+    repairing.current = true;
+    start(`Fixing ${chosen.length} repository problem${chosen.length > 1 ? "s" : ""}`, (jid: string) =>
+      api.jobFixMany(id, jid, chosen.map((f) => ({ id: f.id, target: f.target })))
+    );
+  };
+  const togglePick = (k: string) =>
+    setPicked((p) => {
+      const n = new Set(p);
+      n.has(k) ? n.delete(k) : n.add(k);
+      return n;
+    });
 
   const run = (title: string, action: UpdateAction, packages?: string[]) => start(title, (jid: string) => api.updatesRun(id, jid, action, packages));
 
@@ -126,6 +239,16 @@ export default function Updates({ session }: AppViewProps) {
     } catch (e) {
       toast(errText(e), "error");
     }
+  };
+
+  const saveEntry = async (text: string) => {
+    const r = editing;
+    if (!r) return;
+    await api.repoEntrySave(id, r.file, r.kind, r.index, r.section, text);
+    setEditing(null);
+    setDirty(true);
+    toast("Repository saved");
+    loadRepos();
   };
 
   const doRemove = async () => {
@@ -269,6 +392,64 @@ export default function Updates({ session }: AppViewProps) {
               </button>
             </div>
           )}
+          <div className={`repo-check ${checking || checkErr || !check ? "" : check.ok ? "ok" : "bad"}`}>
+            <div className="repo-check-head">
+              {checking && <i className="spin" />}
+              <div className="grow">
+                <b>
+                  {checking
+                    ? "Checking repositories…"
+                    : checkErr
+                      ? "Could not check the repositories"
+                      : !check
+                        ? "Repositories not checked yet"
+                        : check.ok
+                          ? "All repositories are working"
+                          : check.fixes.length
+                            ? `${check.fixes.length} problem${check.fixes.length > 1 ? "s" : ""} found`
+                            : "The package manager reported errors"}
+                </b>
+                <div className="muted small">
+                  {checking
+                    ? "Refreshing the package lists to see which repositories have problems."
+                    : check
+                      ? `Last checked ${ago(check.checkedAt)}.${check.fixes.length ? " Untick any fix you do not want, then apply." : ""}`
+                      : "Refreshes the package lists and reports anything that stops updates."}
+                </div>
+              </div>
+              <button className="btn sm" disabled={checking || running} onClick={() => void runCheck()}>
+                Check again
+              </button>
+            </div>
+            {checkErr && <div className="error-box pre">{checkErr}</div>}
+            {!checking && check && check.fixes.length > 0 && (
+              <>
+                <div className="repo-check-list">
+                  {check.fixes.map((f) => (
+                    <label key={fixKey(f)} className="repo-fix">
+                      <input type="checkbox" checked={picked.has(fixKey(f))} onChange={() => togglePick(fixKey(f))} />
+                      <div className="grow">
+                        <b>{f.title}</b>
+                        {f.repos.length > 0 && <span className="muted small"> · {affected(f)}</span>}
+                        <div className="muted small">{f.detail}</div>
+                      </div>
+                    </label>
+                  ))}
+                </div>
+                <div className="repo-check-foot">
+                  <button className="btn primary" disabled={running || chosen.length === 0} onClick={applyFixes}>
+                    Apply {chosen.length} fix{chosen.length === 1 ? "" : "es"}
+                  </button>
+                </div>
+              </>
+            )}
+            {!checking && check && !check.ok && check.fixes.length === 0 && (
+              <>
+                <p className="muted small">There is no automatic fix for this. What the package manager printed:</p>
+                <pre className="log term-log">{check.output}</pre>
+              </>
+            )}
+          </div>
           {repos && repos.repos.length === 0 && (
             <div className="empty-state">
               <h3>No repositories found</h3>
@@ -288,8 +469,16 @@ export default function Updates({ session }: AppViewProps) {
                   <div className="cron-cmd" title={r.uri}>
                     {r.uri}
                   </div>
+                  {r.enabled && !checking && issuesFor(check?.fixes ?? [], r).map((f) => (
+                    <div key={fixKey(f)} className="repo-issue">
+                      Problem: {f.title}
+                    </div>
+                  ))}
                 </div>
                 <code className="cron-sched">{r.file.split("/").pop()}</code>
+                <button className="tbtn" title="Edit" onClick={() => setEditing(r)}>
+                  <UiIcon name="edit" size={14} />
+                </button>
                 {r.removable && (
                   <button className="tbtn danger" title="Remove" onClick={() => setRemoving(r)}>
                     <UiIcon name="trash" size={14} />
@@ -317,7 +506,7 @@ export default function Updates({ session }: AppViewProps) {
         </div>
       )}
 
-      <JobPanel job={job} onDismiss={dismiss} />
+      <JobPanel {...panel} />
 
       {adding && (
         <AddRepo
@@ -327,6 +516,15 @@ export default function Updates({ session }: AppViewProps) {
             setAdding(false);
             start("Adding repository", (jid: string) => api.repoAdd(id, jid, spec));
           }}
+        />
+      )}
+
+      {editing && (
+        <EditRepo
+          repo={editing}
+          onClose={() => setEditing(null)}
+          load={() => api.repoEntryGet(id, editing.file, editing.kind, editing.index, editing.section)}
+          onSave={saveEntry}
         />
       )}
 

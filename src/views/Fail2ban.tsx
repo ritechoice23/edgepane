@@ -54,10 +54,10 @@ export default function Fail2ban({ session, active }: Fail2banProps) {
     if (active) load();
   }, [active, load]);
 
-  const { job, running: installing, start, dismiss } = useJob((ok) => {
+  const { job, running: installing, start, dismiss, panel } = useJob((ok) => {
     toast(ok ? "Fail2ban installed" : "That did not finish — see the log", ok ? "info" : "error");
     load();
-  });
+  }, id);
 
   /** Run a change, then refresh. */
   const act = async (fn: () => Promise<unknown>, ok?: string) => {
@@ -167,7 +167,7 @@ export default function Fail2ban({ session, active }: Fail2banProps) {
       </div>
 
       {error && <div className="error-box pre">{error}</div>}
-      <JobPanel job={job} onDismiss={dismiss} />
+      <JobPanel {...panel} />
       {!st.installed && !st.pm && <div className="warn-box">No supported package manager was found, so Fail2ban cannot be installed from here.</div>}
 
       {st.installed && (
