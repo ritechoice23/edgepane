@@ -22,4 +22,8 @@ Only the latest release receives security fixes while the project is in preview.
 
 ## What EdgePane stores
 
-See "Security and privacy" in the [README](README.md).
+See [Security and privacy](docs/security.md) for the overview. Technical details:
+
+- **Vault** (`vault.edgevault`): Argon2id key derivation from the master password, XChaCha20-Poly1305 encryption, and a recovery key shown once. "Remember on this computer" keeps the vault key in the OS credential store.
+- **Remote commands**: run over plain SSH exec (no SFTP). Every value placed in a remote shell command is single-quoted, and passwords are sent on stdin, never on a command line.
+- **File edits**: written atomically (temporary file, then move), so a dropped connection cannot leave a half-written config.

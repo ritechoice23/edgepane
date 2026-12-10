@@ -363,7 +363,7 @@ pub struct Inspect {
     pub ports: Vec<String>,
 }
 
-const SECRET_WORDS: [&str; 8] = ["pass", "secret", "token", "key", "pwd", "credential", "auth", "private"];
+pub(crate) const SECRET_WORDS: [&str; 8] = ["pass", "secret", "token", "key", "pwd", "credential", "auth", "private"];
 
 fn mask_env(kv: &str) -> String {
     match kv.split_once('=') {

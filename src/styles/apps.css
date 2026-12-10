@@ -309,3 +309,15 @@ textarea.mono { font: 11px var(--font-mono); min-height: 96px; resize: vertical;
 .dk-h { margin: 12px 0 6px; font-size: var(--fs-sm); color: var(--text-3); text-transform: uppercase; letter-spacing: 0.04em; }
 .dk-reg { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .dk-login { margin-top: 10px; }
+
+/* kubernetes */
+.kb-select { width: auto; max-width: 240px; }
+.kb-tabs { flex-wrap: wrap; margin-bottom: 8px; }
+.kb-wrap { overflow: auto; border: 1px solid var(--border); border-radius: var(--r-sm); }
+.kb-table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
+.kb-table th { position: sticky; top: 0; text-align: left; padding: 7px 10px; color: var(--text-3); font-weight: 600; background: var(--surface-2); white-space: nowrap; }
+.kb-table td { padding: 6px 10px; border-top: 1px solid var(--border); max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kb-table td.kb-msg { max-width: 360px; }
+.kb-table .kb-name { color: var(--text); }
+.kb-table td.kb-actions { max-width: none; text-align: right; }
+.kb-actions .btn { margin-left: 4px; }

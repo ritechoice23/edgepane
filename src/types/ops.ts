@@ -148,3 +148,36 @@ export interface DockerSwarm {
   services: DockerService[];
   nodes: { id: string; name: string; status: string; availability: string; role: string }[];
 }
+
+// ---- Kubernetes
+export interface KubeStatus {
+  installed: boolean;
+  tool: string;
+  version: string;
+  sudo: boolean;
+  error: string;
+  contexts: string[];
+  current: string;
+}
+
+export interface KubeRow {
+  ns: string;
+  name: string;
+  cells: string[];
+  /** "ok", "warn", "bad" or empty */
+  state: string;
+  created: string;
+}
+
+export interface KubeTable {
+  kind: string;
+  headers: string[];
+  rows: KubeRow[];
+}
+
+export interface KubeUsage {
+  ns: string;
+  name: string;
+  cpu: string;
+  mem: string;
+}

@@ -311,6 +311,9 @@ export default function Login({ initial, initialError, initialTrust, initialTrus
             <b>{trust.jump ? trust.jump.host : form.host}</b>. Verify this fingerprint matches the server before continuing:
           </p>
           <code className="fp">{trust.fp}</code>
+          <p className="muted small">
+            Your hosting provider's console often shows the server's fingerprint. Otherwise, run <code>ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub</code> on the server and compare.
+          </p>
         </Modal>
       )}
     </div>
