@@ -24,10 +24,11 @@ CI runs the same commands.
 ## Layout
 
 - `src-tauri/src/ssh.rs` SSH connection, sudo, host-key pinning, shells, streaming jobs, atomic writes
-- `src-tauri/src/commands.rs` files, services, monitor, software catalog
-- `src-tauri/src/manage.rs` websites (Nginx / Apache) and structured config editing
+- `src-tauri/src/commands/` session and monitor, files, services, software catalog, saved profiles
+- `src-tauri/src/manage/` websites (Nginx / Apache) and structured config editing
 - `src-tauri/src/admin.rs` power, cron, updates, repositories
-- `src-tauri/src/security.rs` firewall (UFW / firewalld, Fail2ban), users, groups, SSH keys, sign-in activity, file permissions
+- `src-tauri/src/security/` firewall (UFW / firewalld, Fail2ban), users, groups, SSH keys, sign-in activity, file permissions (one file each)
+- Larger backend modules are directories (`db/`, `dbrepl/`, `docker/`, `observe/`, `manage/`, `pm2/`); `mod.rs` holds the shared types and helpers and re-exports each part, so callers keep using `db::...` paths
 - `src-tauri/src/vault.rs` encrypted credential vault; `agent.rs` local agent interface
 - `src/os/` window manager, top bar, Spotlight, Mission Control
 - `src/views/` the apps; `src/styles/tokens.css` is the dark/light design system
