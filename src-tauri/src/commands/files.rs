@@ -31,7 +31,7 @@ pub async fn list_dir(
     let cmd = format!(
         "cd -- {target} && pwd -P && find . -mindepth 1 -maxdepth 1 -printf '%y%Y\\t%s\\t%T@\\t%m\\t%u\\t%g\\t%f\\0'"
     );
-    let out = c.run_ok(&cmd, sudo).await?;
+    let out = c.run_ok_ui(&cmd, sudo).await?;
     let (cwd, rest) = out.split_once('\n').unwrap_or((out.as_str(), ""));
     let mut entries: Vec<Entry> = rest
         .split('\0')
@@ -75,7 +75,7 @@ pub async fn read_text(
 ) -> Res<String> {
     let c = conn(&state, &id)?;
     let o = c
-        .run(
+        .run_ui(
             &format!("head -c {} -- {}", MAX_EDIT_BYTES + 1, sq(&path)),
             sudo,
             None,
@@ -105,7 +105,7 @@ pub async fn write_text(
     // Keep the version being replaced so the edit can be reviewed and undone.
     store::capture(&state, &id, "file", &path, &format!("cat -- {}", sq(&path)), sudo, "before edit").await;
     let o = c
-        .run(&crate::ssh::atomic_write_script(&path), sudo, Some(content.into_bytes()))
+        .run_ui(&crate::ssh::atomic_write_script(&path), sudo, Some(content.into_bytes()))
         .await?;
     if o.code == Some(0) {
         Ok(())
@@ -117,7 +117,7 @@ pub async fn write_text(
 #[tauri::command]
 pub async fn make_dir(state: State<'_, AppState>, id: String, path: String, sudo: bool) -> Res<()> {
     conn(&state, &id)?
-        .run_ok(&format!("mkdir -p -- {}", sq(&path)), sudo)
+        .run_ok_ui(&format!("mkdir -p -- {}", sq(&path)), sudo)
         .await
         .map(|_| ())
 }
@@ -131,7 +131,7 @@ pub async fn delete_path(
 ) -> Res<()> {
     guard_path(&path)?;
     conn(&state, &id)?
-        .run_ok(&format!("rm -rf -- {}", sq(&path)), sudo)
+        .run_ok_ui(&format!("rm -rf -- {}", sq(&path)), sudo)
         .await
         .map(|_| ())
 }
@@ -146,7 +146,7 @@ pub async fn rename_path(
 ) -> Res<()> {
     guard_path(&from)?;
     conn(&state, &id)?
-        .run_ok(&format!("mv -- {} {}", sq(&from), sq(&to)), sudo)
+        .run_ok_ui(&format!("mv -- {} {}", sq(&from), sq(&to)), sudo)
         .await
         .map(|_| ())
 }

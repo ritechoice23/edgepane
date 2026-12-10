@@ -54,6 +54,60 @@ export interface FwStatus {
   pm: string;
 }
 
+// ---- fail2ban
+
+/** One running jail, as read from fail2ban-client. */
+export interface F2bJail {
+  name: string;
+  currentlyFailed: number;
+  totalFailed: number;
+  currentlyBanned: number;
+  totalBanned: number;
+  banned: string[];
+  /** The log files or journal the jail watches. */
+  source: string;
+  /** Seconds; -1 is forever. */
+  banTime: number;
+  findTime: number;
+  maxRetry: number;
+  /** Addresses that are never banned (loopback is always included). */
+  ignore: string[];
+}
+
+export interface F2bStatus {
+  installed: boolean;
+  running: boolean;
+  /** Starts when the server boots. */
+  boot: boolean;
+  version: string;
+  /** Package manager found on the server; empty when unknown. */
+  pm: string;
+  /** The address this connection comes from, as the server sees it. */
+  myIp: string;
+  jails: F2bJail[];
+  /** Every jail defined in the configuration, running or not. */
+  available: string[];
+}
+
+/** What gets saved for a jail. */
+export interface F2bJailCfg {
+  enabled: boolean;
+  /** Seconds, or -1 for forever. */
+  banTime: number;
+  findTime: number;
+  maxRetry: number;
+  ignore: string[];
+}
+
+export type F2bAction = "start" | "stop" | "restart" | "reload" | "enable" | "disable";
+
+export interface F2bEvent {
+  time: string;
+  jail: string;
+  kind: "ban" | "unban" | "restore" | "found";
+  ip: string;
+}
+
 /** Rule to add; `proto` may be "" or "any" for both protocols, `from` "" for anywhere. */
 export interface NewRule {
   action: FwAction;

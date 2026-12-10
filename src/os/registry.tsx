@@ -6,7 +6,7 @@ import type { UiIconName } from "../components/Icons.tsx";
 
 /** Every app the desktop can launch. */
 export type AppId =
-  | "files" | "terminal" | "websites" | "settings" | "cron" | "updates" | "services" | "firewall"
+  | "files" | "terminal" | "websites" | "settings" | "cron" | "updates" | "services" | "firewall" | "fail2ban"
   | "certificates" | "users" | "software" | "monitor" | "overview" | "activity" | "logs" | "security"
   | "database" | "editor" | "tunnels" | "backups" | "docker" | "kubernetes" | "pm2";
 
@@ -35,6 +35,8 @@ export interface AppViewProps extends AppLaunchProps {
   winId: string;
   session: Session;
   elevated: boolean;
+  /** the user Files and the Editor act as while sudo is on (null is root) */
+  runAs?: string | null;
   active: boolean;
   focused: boolean;
   openApp: OpenApp;
@@ -95,6 +97,7 @@ const loaders: Record<string, () => Promise<ViewModule>> = {
   Cron: () => import("../views/Cron.tsx"),
   Updates: () => import("../views/Updates.tsx"),
   Firewall: () => import("../views/Firewall.tsx"),
+  Fail2ban: () => import("../views/Fail2ban.tsx"),
   Certificates: () => import("../views/Certificates.tsx"),
   Users: () => import("../views/Users.tsx"),
   Overview: () => import("../views/Overview.tsx"),
@@ -120,6 +123,7 @@ const Settings = L("Settings");
 const Cron = L("Cron");
 const Updates = L("Updates");
 const Firewall = L("Firewall");
+const Fail2ban = L("Fail2ban");
 const Certificates = L("Certificates");
 const Users = L("Users");
 const Overview = L("Overview");
@@ -155,6 +159,7 @@ export const APPS: Record<AppId, AppDef> = {
   updates: { title: "Package Updates", icon: "update", color: ["#818cf8", "#4f46e5"], w: 860, h: 580, Component: Updates, desktop: true, single: true },
   services: { title: "Services", icon: "services", color: ["#a78bfa", "#6d4ae0"], w: 820, h: 540, Component: Services, desktop: true, single: true },
   firewall: { title: "Firewall", icon: "firewall", color: ["#fb7185", "#be123c"], w: 940, h: 620, Component: Firewall, desktop: true, single: true },
+  fail2ban: { title: "Fail2ban", icon: "shield", color: ["#f87171", "#b91c1c"], w: 940, h: 620, Component: Fail2ban, desktop: true, single: true },
   certificates: { title: "SSL Certificates", icon: "lock", color: ["#4ade80", "#15803d"], w: 940, h: 620, Component: Certificates, desktop: true, single: true },
   users: { title: "Users & Groups", icon: "users", color: ["#22d3ee", "#0e7490"], w: 1000, h: 660, Component: Users, desktop: true, single: true },
   software: { title: "Packages", icon: "software", color: ["#34d399", "#10a36f"], w: 920, h: 600, Component: Apps, desktop: true, single: true },
@@ -176,7 +181,7 @@ export const APP_LIST = Object.entries(APPS) as [AppId, AppDef][];
 
 export const isAppId = (s: string): s is AppId => !!(APPS as Record<string, AppDef | undefined>)[s];
 
-export const PINNED: AppId[] = ["files", "terminal", "overview", "websites", "services", "firewall", "certificates", "users", "software", "database", "docker", "kubernetes", "pm2", "backups", "tunnels", "updates", "cron", "monitor", "activity", "logs", "security", "settings"];
+export const PINNED: AppId[] = ["files", "terminal", "overview", "websites", "services", "firewall", "fail2ban", "certificates", "users", "software", "database", "docker", "kubernetes", "pm2", "backups", "tunnels", "updates", "cron", "monitor", "activity", "logs", "security", "settings"];
 
 export interface AppIconProps {
   app: AppId;

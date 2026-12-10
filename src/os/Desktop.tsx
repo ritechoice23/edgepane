@@ -7,6 +7,7 @@ import type { UiIconName } from "../components/Icons.tsx";
 import { prefetchServer } from "../api.ts";
 import Window from "./Window.tsx";
 import TopBar from "./TopBar.tsx";
+import { useSudo } from "./useSudo.ts";
 import Spotlight from "./Spotlight.tsx";
 import MissionControl from "./MissionControl.tsx";
 import ErrorBoundary from "../components/ErrorBoundary.tsx";
@@ -48,7 +49,7 @@ export interface DesktopProps {
 export default function Desktop({ session, onDisconnect, active = true, servers = [], activeId, onSwitch, onAddServer, onCloseServer, onHome, onAction, onSettings, launch, onLaunched }: DesktopProps) {
   const [wins, setWins] = useState<WinState[]>([]);
   const [focusId, setFocusId] = useState<string | null>(null);
-  const [elevated, setElevated] = useState(false);
+  const { elevated, setElevated, toggle: toggleSudo, runAs, setRunAs } = useSudo(session);
   const [menu, setMenu] = useState<{ x: number; y: number; items: ContextMenuItem[] } | null>(null);
   const [selIcon, setSelIcon] = useState<string | null>(null);
   const [spot, setSpot] = useState(false);
@@ -183,7 +184,7 @@ export default function Desktop({ session, onDisconnect, active = true, servers 
       else if (id === "spotlight") setSpot((v) => !v);
       else if (id === "missionControl") setMc((v) => !v);
       else if (id === "showDesktop") showDesktop();
-      else if (id === "toggleSudo") !session.isRoot && setElevated((v) => !v);
+      else if (id === "toggleSudo") !session.isRoot && toggleSudo();
       else if (id === "closeWindow") cur && close(cur);
       else if (id === "minimizeWindow") cur && minimize(cur);
       else if (id === "maximizeWindow") cur && toggleMax(cur);
@@ -192,7 +193,7 @@ export default function Desktop({ session, onDisconnect, active = true, servers 
     };
     window.addEventListener("edgepane:action", on);
     return () => window.removeEventListener("edgepane:action", on);
-  }, [active, openApp, focus, close, minimize, toggleMax, showDesktop, session.isRoot]);
+  }, [active, openApp, focus, close, minimize, toggleMax, showDesktop, toggleSudo, session.isRoot]);
 
   const desktopIcons: DesktopIcon[] = [
     ...APP_LIST.filter(([, a]) => a.desktop).map(([id, a]) => ({ key: id, app: id, label: a.title, props: {} })),
@@ -248,6 +249,8 @@ export default function Desktop({ session, onDisconnect, active = true, servers 
         session={session}
         elevated={elevated}
         setElevated={setElevated}
+        runAs={runAs}
+        setRunAs={setRunAs}
         onDisconnect={onDisconnect}
         active={active}
         servers={servers}
@@ -305,6 +308,7 @@ export default function Desktop({ session, onDisconnect, active = true, servers 
                 winId={w.id}
                 session={session}
                 elevated={elevated || session.isRoot}
+                runAs={runAs}
                 active={!w.min}
                 focused={focusId === w.id}
                 openApp={openApp}

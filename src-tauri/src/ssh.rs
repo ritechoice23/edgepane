@@ -145,6 +145,9 @@ pub struct ConnectReq {
     pub user: String,
     pub auth: Auth,
     pub sudo_password: Option<String>,
+    /// the user Files and the Editor act as when sudo is on (`sudo -u`); never comes from the UI's connect form
+    #[serde(skip)]
+    pub run_as: Option<String>,
     pub accept_fingerprint: Option<String>,
     /// id of a saved server to connect through (a bastion). The command layer turns it into `jump`.
     #[serde(default)]
@@ -182,7 +185,10 @@ pub enum ShellCmd {
 
 pub struct Conn {
     handle: client::Handle<Client>,
-    sudo_password: Option<String>,
+    /// the sudo password for this connection; can be set or forgotten while connected (memory only)
+    sudo_password: Mutex<Option<String>>,
+    /// the user Files and the Editor act as when sudo is on; `None` means root
+    acting: Mutex<Option<String>>,
     pub is_root: bool,
     shells: Mutex<HashMap<String, mpsc::UnboundedSender<ShellCmd>>>,
     /// the bastion this connection runs through; kept so it lives as long as we do
@@ -333,6 +339,53 @@ async fn agent_auth(handle: &mut client::Handle<Client>, user: &str) -> Result<b
     Ok(false)
 }
 
+/// A Unix account name that is safe to put on a command line.
+pub fn valid_unix_user(u: &str) -> bool {
+    let b = u.as_bytes();
+    !b.is_empty()
+        && b.len() <= 32
+        && b[0] != b'-'
+        && b.iter().enumerate().all(|(i, c)| c.is_ascii_alphanumeric() || *c == b'_' || *c == b'-' || *c == b'.' || (*c == b'$' && i == b.len() - 1))
+}
+
+/// Run `cmd` as another user from a root shell (no password needed).
+fn as_user_script(user: &str, cmd: &str) -> String {
+    format!(
+        "if command -v runuser >/dev/null 2>&1; then runuser -u {u} -- sh -c {c}; else su -s /bin/sh {u} -c {c}; fi",
+        u = sq(user),
+        c = sq(cmd)
+    )
+}
+
+fn ok_or_stderr(o: ExecOut) -> Result<String, String> {
+    if o.code == Some(0) {
+        Ok(o.stdout)
+    } else {
+        let msg = o.stderr.trim();
+        Err(if msg.is_empty() { format!("Command failed (exit {:?})", o.code) } else { msg.to_string() })
+    }
+}
+
+/// What a finished `sudo true` says about the account: ok, password (one is needed), wrong (it was not accepted),
+/// denied (not allowed to use sudo), missing (sudo is not installed) or error.
+pub fn classify_sudo(o: &ExecOut) -> &'static str {
+    if o.code == Some(0) {
+        return "ok";
+    }
+    let t = o.stderr.to_lowercase();
+    if t.contains("incorrect password") || t.contains("sorry, try again") || t.contains("authentication failure") {
+        "wrong"
+    } else if t.contains("not in the sudoers") || t.contains("may not run sudo") || t.contains("is not allowed to") {
+        "denied"
+    } else if t.contains("a password is required") || t.contains("no tty present") || t.contains("a terminal is required") {
+        "password"
+    } else if t.contains("command not found") || (t.contains("not found") && t.contains("sudo")) {
+        "missing"
+    } else {
+        "error"
+    }
+}
+
 impl Conn {
     /// Whether the SSH session has ended (the server went away or keepalives failed).
     pub fn is_closed(&self) -> bool {
@@ -437,7 +490,8 @@ impl Conn {
 
         let mut conn = Conn {
             handle,
-            sudo_password: req.sudo_password.filter(|p| !p.is_empty()),
+            sudo_password: Mutex::new(req.sudo_password.filter(|p| !p.is_empty())),
+            acting: Mutex::new(req.run_as.clone().filter(|u| valid_unix_user(u))),
             is_root: false,
             shells: Mutex::new(HashMap::new()),
             _jump: jump_conn,
@@ -477,17 +531,85 @@ impl Conn {
 
     /// Wrap `cmd` for `sh -c`, optionally under sudo. Returns the command line and stdin prefix.
     pub fn wrap(&self, cmd: &str, sudo: bool) -> (String, Vec<u8>) {
-        if sudo && !self.is_root {
-            match &self.sudo_password {
-                Some(pw) => (
-                    format!("sudo -S -p '' sh -c {}", sq(cmd)),
-                    format!("{pw}\n").into_bytes(),
-                ),
-                None => (format!("sudo -n sh -c {}", sq(cmd)), Vec::new()),
-            }
-        } else {
-            (format!("sh -c {}", sq(cmd)), Vec::new())
+        self.wrap_as(cmd, sudo, None)
+    }
+
+    /// Like `wrap`, but a sudo command runs as the user chosen in the top bar ("Run as") instead of root.
+    /// Only the Files and Editor calls use this; administration (firewall, users, services...) always runs as root.
+    pub fn wrap_ui(&self, cmd: &str, sudo: bool) -> (String, Vec<u8>) {
+        let who = self.acting();
+        self.wrap_as(cmd, sudo, who.as_deref())
+    }
+
+    fn wrap_as(&self, cmd: &str, sudo: bool, user: Option<&str>) -> (String, Vec<u8>) {
+        if !sudo {
+            return (format!("sh -c {}", sq(cmd)), Vec::new());
         }
+        let user = user.filter(|u| valid_unix_user(u));
+        if self.is_root {
+            return match user {
+                // root needs no password to become another user
+                Some(u) => (format!("sh -c {}", sq(&as_user_script(u, cmd))), Vec::new()),
+                None => (format!("sh -c {}", sq(cmd)), Vec::new()),
+            };
+        }
+        let who = user.map(|u| format!("-u {} ", sq(u))).unwrap_or_default();
+        match self.sudo_password.lock().unwrap().clone() {
+            Some(pw) => (format!("sudo -S -p '' {who}sh -c {}", sq(cmd)), format!("{pw}\n").into_bytes()),
+            None => (format!("sudo -n {who}sh -c {}", sq(cmd)), Vec::new()),
+        }
+    }
+
+    // ------------------------------------------------------------ sudo state
+
+    pub fn has_sudo_password(&self) -> bool {
+        self.sudo_password.lock().unwrap().is_some()
+    }
+
+    pub fn set_sudo_password(&self, pw: Option<String>) {
+        *self.sudo_password.lock().unwrap() = pw.filter(|p| !p.is_empty());
+    }
+
+    pub fn acting(&self) -> Option<String> {
+        self.acting.lock().unwrap().clone()
+    }
+
+    pub fn set_acting(&self, user: Option<String>) {
+        *self.acting.lock().unwrap() = user.filter(|u| valid_unix_user(u));
+    }
+
+    /// Type the saved sudo password (and Enter) into an open terminal. The password never reaches the page.
+    pub fn fill_sudo(&self, term: &str) -> Result<(), String> {
+        let pw = self.sudo_password.lock().unwrap().clone().ok_or("No sudo password is saved for this server.")?;
+        self.shell_send(term, ShellCmd::Input(format!("{pw}\n").into_bytes()));
+        Ok(())
+    }
+
+    /// Whether `password` (or, when `None`, what is saved) lets this user run sudo. One word: ok, password, wrong,
+    /// denied, missing or error. Asks the server once, so a wrong guess counts as one failed attempt.
+    pub async fn check_sudo(&self, password: Option<&str>) -> Result<&'static str, String> {
+        if self.is_root {
+            return Ok("ok");
+        }
+        let o = match password {
+            Some(pw) => {
+                let line = format!("sh -c {}", sq("sudo -k 2>/dev/null; sudo -S -p '' true"));
+                self.exec_collect(&line, Some(format!("{pw}\n").into_bytes())).await?
+            }
+            None => self.run("true", true, None).await?,
+        };
+        Ok(classify_sudo(&o))
+    }
+
+    async fn exec_collect(&self, line: &str, stdin: Option<Vec<u8>>) -> Result<ExecOut, String> {
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let code = self
+            .exec_with(line, stdin, |s, d| match s {
+                Stream::Out => out.extend_from_slice(d),
+                Stream::Err => err.extend_from_slice(d),
+            })
+            .await?;
+        Ok(ExecOut { stdout: String::from_utf8_lossy(&out).into_owned(), stderr: String::from_utf8_lossy(&err).into_owned(), code })
     }
 
     /// Run a command to completion and collect its output.
@@ -497,7 +619,16 @@ impl Conn {
         sudo: bool,
         stdin: Option<Vec<u8>>,
     ) -> Result<ExecOut, String> {
-        let (line, mut prefix) = self.wrap(cmd, sudo);
+        self.run_wrapped(self.wrap(cmd, sudo), stdin).await
+    }
+
+    /// `run`, as the user chosen in "Run as" when sudo is on (Files and the Editor).
+    pub async fn run_ui(&self, cmd: &str, sudo: bool, stdin: Option<Vec<u8>>) -> Result<ExecOut, String> {
+        self.run_wrapped(self.wrap_ui(cmd, sudo), stdin).await
+    }
+
+    async fn run_wrapped(&self, wrapped: (String, Vec<u8>), stdin: Option<Vec<u8>>) -> Result<ExecOut, String> {
+        let (line, mut prefix) = wrapped;
         let stdin = match (prefix.is_empty(), stdin) {
             (true, s) => s,
             (false, s) => {
@@ -505,29 +636,17 @@ impl Conn {
                 Some(prefix)
             }
         };
-        let (mut out, mut err) = (Vec::new(), Vec::new());
-        let code = self
-            .exec_with(&line, stdin, |s, d| match s {
-                Stream::Out => out.extend_from_slice(d),
-                Stream::Err => err.extend_from_slice(d),
-            })
-            .await?;
-        Ok(ExecOut {
-            stdout: String::from_utf8_lossy(&out).into_owned(),
-            stderr: String::from_utf8_lossy(&err).into_owned(),
-            code,
-        })
+        self.exec_collect(&line, stdin).await
     }
 
     /// Run `cmd` and turn a non-zero exit into an error carrying stderr.
     pub async fn run_ok(&self, cmd: &str, sudo: bool) -> Result<String, String> {
-        let o = self.run(cmd, sudo, None).await?;
-        if o.code == Some(0) {
-            Ok(o.stdout)
-        } else {
-            let msg = o.stderr.trim();
-            Err(if msg.is_empty() { format!("Command failed (exit {:?})", o.code) } else { msg.to_string() })
-        }
+        ok_or_stderr(self.run(cmd, sudo, None).await?)
+    }
+
+    /// `run_ok`, as the user chosen in "Run as" when sudo is on (Files and the Editor).
+    pub async fn run_ok_ui(&self, cmd: &str, sudo: bool) -> Result<String, String> {
+        ok_or_stderr(self.run_ui(cmd, sudo, None).await?)
     }
 
     /// Stream a (possibly long) job to the frontend as `job-output` / `job-done` events.
@@ -557,7 +676,7 @@ impl Conn {
     /// Stream a local file to `remote` (via `cat`), optionally under sudo.
     pub async fn upload(&self, local: &str, remote: &str, sudo: bool) -> Result<(), String> {
         let file = tokio::fs::File::open(local).await.map_err(|e| e.to_string())?;
-        let (line, prefix) = self.wrap(&atomic_write_script(remote), sudo);
+        let (line, prefix) = self.wrap_ui(&atomic_write_script(remote), sudo);
         let mut ch = self.handle.channel_open_session().await.map_err(|e| e.to_string())?;
         ch.exec(true, line.as_str()).await.map_err(|e| e.to_string())?;
         if !prefix.is_empty() {
@@ -580,7 +699,7 @@ impl Conn {
     pub async fn download(&self, remote: &str, local: &str, sudo: bool) -> Result<(), String> {
         use std::io::Write;
         let mut file = std::fs::File::create(local).map_err(|e| e.to_string())?;
-        let (line, prefix) = self.wrap(&format!("cat {}", sq(remote)), sudo);
+        let (line, prefix) = self.wrap_ui(&format!("cat {}", sq(remote)), sudo);
         let stdin = if prefix.is_empty() { None } else { Some(prefix) };
         let (mut err, mut werr) = (Vec::new(), None);
         let code = self
@@ -807,6 +926,41 @@ mod tests {
         // approval is single-use
         assert!(approve_offered_jump_key(&known, "gw-offered.example.com", 22, "SHA256:real").is_err());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unix_user_names_are_checked() {
+        assert!(valid_unix_user("deploy"));
+        assert!(valid_unix_user("www-data"));
+        assert!(valid_unix_user("john.doe"));
+        assert!(valid_unix_user("host$"));
+        assert!(!valid_unix_user(""));
+        assert!(!valid_unix_user("-rf"));
+        assert!(!valid_unix_user("a b"));
+        assert!(!valid_unix_user("a;reboot"));
+        assert!(!valid_unix_user("$(id)"));
+        assert!(!valid_unix_user(&"a".repeat(33)));
+    }
+
+    #[test]
+    fn sudo_failures_are_told_apart() {
+        let out = |code: Option<u32>, err: &str| ExecOut { stdout: String::new(), stderr: err.into(), code };
+        assert_eq!(classify_sudo(&out(Some(0), "")), "ok");
+        assert_eq!(classify_sudo(&out(Some(1), "sudo: a password is required")), "password");
+        assert_eq!(classify_sudo(&out(Some(1), "sudo: no tty present and no askpass program specified")), "password");
+        assert_eq!(classify_sudo(&out(Some(1), "sudo: 1 incorrect password attempt")), "wrong");
+        assert_eq!(classify_sudo(&out(Some(1), "Sorry, try again.")), "wrong");
+        assert_eq!(classify_sudo(&out(Some(1), "alice is not in the sudoers file.")), "denied");
+        assert_eq!(classify_sudo(&out(Some(127), "sh: 1: sudo: not found")), "missing");
+        assert_eq!(classify_sudo(&out(Some(1), "something else")), "error");
+    }
+
+    #[test]
+    fn acting_as_another_user_quotes_everything() {
+        let s = as_user_script("bob", "cat -- '/a b'");
+        assert!(s.contains("runuser -u 'bob' -- sh -c "));
+        assert!(s.contains("su -s /bin/sh 'bob' -c "));
+        assert!(!s.contains("cat -- '/a b'"), "the command must stay quoted");
     }
 
     #[test]

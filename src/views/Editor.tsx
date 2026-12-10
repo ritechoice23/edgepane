@@ -47,7 +47,7 @@ const LANGS: Record<string, string> = {
   md: "Markdown", conf: "Config", ini: "INI", service: "systemd unit", log: "Log", env: "Env", txt: "Plain Text",
 };
 
-export default function Editor({ session, elevated, path = "", setTitle, guard }: EditorProps) {
+export default function Editor({ session, elevated, runAs, path = "", setTitle, guard }: EditorProps) {
   const toast = useToast();
   const [text, setText] = useState("");
   const [orig, setOrig] = useState("");
@@ -158,7 +158,7 @@ export default function Editor({ session, elevated, path = "", setTitle, guard }
             </button>
           </div>
         )}
-        {elevated && !session.isRoot && <span className="pill warn">sudo</span>}
+        {elevated && (!session.isRoot || runAs) && <span className="pill warn">{runAs ? `as ${runAs}` : "sudo"}</span>}
         <button className="btn sm" disabled={!dirty} onClick={() => setText(orig)}>
           Revert
         </button>

@@ -60,6 +60,23 @@ impl AppState {
         self.reqs.lock().unwrap().get(id).cloned()
     }
 
+    /// Keep a sudo password set (or forgotten) while connected, so signing in again after a dropped link keeps it.
+    pub(crate) fn remember_sudo(&self, id: &str, pw: Option<String>) {
+        if let Some(r) = self.reqs.lock().unwrap().get_mut(id) {
+            if let Some(old) = r.sudo_password.as_mut() {
+                zeroize::Zeroize::zeroize(old);
+            }
+            r.sudo_password = pw;
+        }
+    }
+
+    /// Keep the "Run as" user across a reconnect.
+    pub(crate) fn remember_run_as(&self, id: &str, user: Option<String>) {
+        if let Some(r) = self.reqs.lock().unwrap().get_mut(id) {
+            r.run_as = user;
+        }
+    }
+
     pub(crate) fn known(&self) -> Arc<KnownHosts> {
         self.known.clone()
     }
@@ -129,11 +146,13 @@ mod files;
 mod services;
 mod packages;
 mod profiles;
+mod sudo;
 
 pub use files::*;
 pub use services::*;
 pub use packages::*;
 pub use profiles::*;
+pub use sudo::*;
 
 // --------------------------------------------------------------- session
 
@@ -193,7 +212,7 @@ fn jump_req(state: &AppState, id: &str, depth: usize, seen: &mut Vec<String>) ->
         Some(next) => Some(Box::new(jump_req(state, &next, depth + 1, seen)?)),
         None => None,
     };
-    Ok(ConnectReq { host: p.host, port: p.port, user: p.user, auth, sudo_password, accept_fingerprint: None, jump_id: None, jump })
+    Ok(ConnectReq { host: p.host, port: p.port, user: p.user, auth, sudo_password, run_as: None, accept_fingerprint: None, jump_id: None, jump })
 }
 
 /// Connect to a saved server using what is stored for it (the vault supplies passwords and keys; the UI never
@@ -206,7 +225,7 @@ pub async fn connect_saved(app: AppHandle, state: State<'_, AppState>, id: Strin
         Some(j) => Some(Box::new(jump_req(&state, &j, 1, &mut vec![id.clone()])?)),
         None => None,
     };
-    let req = ConnectReq { host: p.host, port: p.port, user: p.user, auth, sudo_password, accept_fingerprint, jump_id: None, jump };
+    let req = ConnectReq { host: p.host, port: p.port, user: p.user, auth, sudo_password, run_as: None, accept_fingerprint, jump_id: None, jump };
     open_session(&app, &state, req).await
 }
 
@@ -454,4 +473,16 @@ const RELEASES_URL: &str = "https://github.com/ritechoice23/edgepane/releases/la
 pub fn open_release_page(app: tauri::AppHandle) -> Res<()> {
     use tauri_plugin_opener::OpenerExt;
     app.opener().open_url(RELEASES_URL, None::<&str>).map_err(|e| e.to_string())
+}
+
+/// Whether this install can replace itself. On Linux only an AppImage can; a .deb or .rpm belongs to the package manager.
+#[tauri::command]
+pub fn self_update_supported() -> bool {
+    !cfg!(target_os = "linux") || std::env::var_os("APPIMAGE").is_some()
+}
+
+/// Start the freshly installed version. Windows' installer does this itself; macOS and Linux leave the old process running.
+#[tauri::command]
+pub fn restart_app(app: tauri::AppHandle) {
+    app.restart()
 }
