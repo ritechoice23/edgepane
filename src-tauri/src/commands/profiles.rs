@@ -55,6 +55,9 @@ pub struct Profile {
     /// id of another saved server to connect through (a bastion)
     #[serde(default)]
     pub(crate) jump: Option<String>,
+    /// the colour that tells this server apart on the desktop (a palette name; the page validates it)
+    #[serde(default)]
+    pub(crate) accent: Option<String>,
     /// what we last learned about the server (os, ip, ...)
     #[serde(default)]
     pub(crate) meta: Option<serde_json::Value>,

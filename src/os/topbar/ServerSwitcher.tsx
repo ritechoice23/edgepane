@@ -4,6 +4,9 @@ import { api as backend } from "../../api.ts";
 import { formatCombo, useBindings } from "../../shortcuts.ts";
 import { UiIcon } from "../../components/Icons.tsx";
 import { useAlerts } from "../../notifications.ts";
+import { AccentPicker } from "../../components/AccentPicker.tsx";
+import { resolveAccent } from "../../lib/accent.ts";
+import type { Accent } from "../../lib/accent.ts";
 
 const Chevron = () => (
   <svg width="9" height="9" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
@@ -25,9 +28,10 @@ interface ServerSwitcherProps {
   onSwitch: (id: string) => void;
   onAdd: (profile: Profile | null) => void;
   onClose: (id: string) => void;
+  onAccent: (id: string, accent: Accent) => void;
 }
 
-export function ServerSwitcher({ session, servers, activeId, active, onSwitch, onAdd, onClose }: ServerSwitcherProps) {
+export function ServerSwitcher({ session, servers, activeId, active, onSwitch, onAdd, onClose, onAccent }: ServerSwitcherProps) {
   const keys = useBindings();
   const allAlerts = useAlerts();
   const [open, setOpen] = useState(false);
@@ -68,8 +72,9 @@ export function ServerSwitcher({ session, servers, activeId, active, onSwitch, o
   return (
     <div className="tb-center" ref={ref}>
       <button className={`server-pill ${open ? "open" : ""}`} onClick={() => setOpen(!open)} title={`Switch server (${formatCombo(keys.serverMenu)})`}>
-        <i className={`dot ${state(session.id)}`} />
+        <span className="srv-mark" aria-hidden />
         <span className="srv-name">{session.label}</span>
+        {state(session.id) && <i className={`dot ${state(session.id)}`} title={state(session.id) === "bad" ? "Needs attention" : "Has warnings"} />}
         {servers.length > 1 && <span className="srv-count">{servers.length}</span>}
         <Chevron />
       </button>
@@ -77,15 +82,16 @@ export function ServerSwitcher({ session, servers, activeId, active, onSwitch, o
         <div className="menu-pop srv-pop">
           <div className="srv-head">Open servers</div>
           {servers.map((x, i) => (
-            <div key={x.id} className={`srv-row ${x.id === activeId ? "cur" : ""}`}>
+            <div key={x.id} className={`srv-row ${x.id === activeId ? "cur" : ""}`} data-accent={x.accent}>
               <button className="srv-main" onClick={pick(() => onSwitch(x.id))}>
-                <i className={`dot ${state(x.id)}`} />
+                <span className="srv-mark" aria-hidden />
                 <span className="srv-lbl">
                   <b>{x.label}</b>
                   <small>
                     {x.user}@{x.host}
                   </small>
                 </span>
+                {state(x.id) && <i className={`dot ${state(x.id)}`} />}
                 {i < 9 && <kbd>{formatCombo(keys[`server:${i + 1}`])}</kbd>}
               </button>
               <button className="srv-x" title="Disconnect this server" onClick={() => (setOpen(false), onClose(x.id))}>
@@ -95,9 +101,9 @@ export function ServerSwitcher({ session, servers, activeId, active, onSwitch, o
           ))}
           {others.length > 0 && <div className="srv-head">Saved</div>}
           {others.map((p) => (
-            <div key={p.id} className="srv-row">
+            <div key={p.id} className="srv-row off" data-accent={resolveAccent(p.id, p.accent)}>
               <button className="srv-main" onClick={pick(() => onAdd(p))}>
-                <i className="dot off" />
+                <span className="srv-mark" aria-hidden />
                 <span className="srv-lbl">
                   <b>{p.name}</b>
                   <small>
@@ -107,6 +113,11 @@ export function ServerSwitcher({ session, servers, activeId, active, onSwitch, o
               </button>
             </div>
           ))}
+          <div className="ctx-sep" />
+          <div className="srv-colour">
+            <span>Colour for {session.label}</span>
+            <AccentPicker value={session.accent} onPick={(a) => onAccent(session.id, a)} label={`Colour for ${session.label}`} />
+          </div>
           <div className="ctx-sep" />
           <button className="srv-new" onClick={pick(() => onAdd(null))}>
             <span>

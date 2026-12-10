@@ -2,10 +2,12 @@ import { useEffect, useState } from "react";
 import type { ChangeEvent } from "react";
 import type { ConnectedReq } from "../App.tsx";
 import { api, errText, open, uid } from "../api.ts";
+import { AccentPicker } from "../components/AccentPicker.tsx";
 import { BrandIcon, UiIcon } from "../components/Icons.tsx";
 import Modal from "../components/Modal.tsx";
 import { useToast } from "../components/Toast.tsx";
 import { useVault } from "../components/Vault.tsx";
+import { resolveAccent } from "../lib/accent.ts";
 import { jumpMessage, parseJumpError } from "../lib/jump.ts";
 import { getMeta, osBrand } from "../lib/servermeta.ts";
 import type { ConnectReq, Connected, Profile, ProfileAuth } from "../types/core.ts";
@@ -21,6 +23,8 @@ export interface ServerForm {
   keyPath: string;
   /** id of the saved server to connect through ("" = connect directly) */
   jump: string;
+  /** the colour picked for this server ("" = automatic) */
+  accent: string;
 }
 
 export interface LoginProps {
@@ -34,14 +38,14 @@ export interface LoginProps {
   onBack: () => void;
 }
 
-export const blankServer = (): ServerForm => ({ id: uid(), name: "", host: "", port: 22, user: "root", auth: "password", keyPath: "", jump: "" });
+export const blankServer = (): ServerForm => ({ id: uid(), name: "", host: "", port: 22, user: "root", auth: "password", keyPath: "", jump: "", accent: "" });
 
 /** Sign in to a server (saved or new) on a page of its own. */
 export default function Login({ initial, initialError, initialTrust, initialTrustJump, onConnected, onBack }: LoginProps) {
   const toast = useToast();
   const vault = useVault();
   const saved = !!(initial && initial.host);
-  const [form, setForm] = useState<ServerForm>(initial ? { ...initial, keyPath: initial.keyPath || "", jump: initial.jump || "" } : blankServer());
+  const [form, setForm] = useState<ServerForm>(initial ? { ...initial, keyPath: initial.keyPath || "", jump: initial.jump || "", accent: initial.accent || "" } : blankServer());
   const [secret, setSecret] = useState(""); // password or key passphrase
   const [sudoPw, setSudoPw] = useState("");
   const [save, setSave] = useState(true); // remember the server
@@ -106,7 +110,7 @@ export default function Login({ initial, initialError, initialTrust, initialTrus
         c = await api.connectSaved(form.id, fp || null);
       }
       const port = Number(form.port) || 22;
-      onConnected(c, { host: form.host, port, user: form.user }, { id: form.id, name: form.name || `${form.user}@${form.host}`, host: form.host, port, user: form.user, auth: form.auth, keyPath: form.keyPath || null, jump: form.jump || null, meta: null });
+      onConnected(c, { host: form.host, port, user: form.user }, { id: form.id, name: form.name || `${form.user}@${form.host}`, host: form.host, port, user: form.user, auth: form.auth, keyPath: form.keyPath || null, jump: form.jump || null, accent: form.accent || null, meta: null });
     } catch (e) {
       fail(errText(e), true);
     } finally {
@@ -138,7 +142,7 @@ export default function Login({ initial, initialError, initialTrust, initialTrus
         c = await api.connect(req);
       }
       const name = form.name.trim() || `${req.user}@${req.host}`;
-      const entry = { id: form.id, name, host: req.host, port: req.port, user: req.user, auth: form.auth, keyPath: form.auth === "key" ? form.keyPath : null, jump: form.jump || null };
+      const entry = { id: form.id, name, host: req.host, port: req.port, user: req.user, auth: form.auth, keyPath: form.auth === "key" ? form.keyPath : null, jump: form.jump || null, accent: form.accent || null };
       if (save || saved) {
         await api.profileSave(entry);
         if (saveLogin && form.auth !== "agent") await keepLogin();
@@ -161,6 +165,7 @@ export default function Login({ initial, initialError, initialTrust, initialTrus
       </button>
       <form
         className="login-card"
+        data-accent={resolveAccent(form.id, form.accent)}
         onSubmit={(e) => {
           e.preventDefault();
           if (canSubmit && !busy) connect();
@@ -221,6 +226,11 @@ export default function Login({ initial, initialError, initialTrust, initialTrus
               </select>
               {form.jump && <span className="hint">EdgePane signs in to that server first, then reaches this one from it. Its saved login is used.</span>}
             </label>
+            <div className="login-colour">
+              <span>Colour</span>
+              <AccentPicker value={resolveAccent(form.id, form.accent)} onPick={(a) => setForm({ ...form, accent: a })} label="Server colour" />
+              <span className="hint">Shows on this server's top bar, focused window and card, so you can tell servers apart at a glance.</span>
+            </div>
           </div>
         )}
 

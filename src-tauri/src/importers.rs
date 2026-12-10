@@ -604,6 +604,7 @@ pub fn import_commit(state: State<'_, AppState>, source: String, path: Option<St
             auth: if p.key_path.is_some() { "key".into() } else { "password".into() },
             key_path: p.key_path.clone(),
             jump: None,
+            accent: None,
             meta: None,
         });
     }
@@ -811,7 +812,7 @@ HKEY_CURRENT_USER\Software\SimonTatham\PuTTY\Sessions\empty
 
     #[test]
     fn duplicates_are_marked_not_dropped() {
-        let saved = vec![Profile { id: "s1".into(), name: "old".into(), host: "10.0.0.1".into(), port: 22, user: "root".into(), auth: "password".into(), key_path: None, jump: None, meta: None }];
+        let saved = vec![Profile { id: "s1".into(), name: "old".into(), host: "10.0.0.1".into(), port: 22, user: "root".into(), auth: "password".into(), key_path: None, jump: None, accent: None, meta: None }];
         let o = Outcome {
             items: vec![
                 Parsed { name: "a".into(), host: "10.0.0.1".into(), port: 22, user: None, key_path: None, password: None },

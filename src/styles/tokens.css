@@ -8,12 +8,23 @@
 @property --dy { syntax: "<percentage>"; inherits: false; initial-value: 100%; }
 
 /*
- * Design tokens. Components never use raw colors: they read these semantic
- * variables, and [data-theme] swaps the whole palette.
+ * EdgePane design tokens. Three layers, read top to bottom:
+ *
+ *   1. Scales (this :root block): type, space, shape, motion, depth. Theme-free.
+ *   2. Semantic colour (the [data-theme] blocks): surfaces, text, lines, status.
+ *      Components read ONLY these. Both themes must define the same names
+ *      (tokens.test.ts enforces that, plus contrast).
+ *   3. Server identity: every server owns one accent from a fixed palette.
+ *      Put data-accent="teal" on a subtree and --server-accent, -soft, -line
+ *      and -fg resolve for it, in both themes. The app-wide --accent (brand
+ *      blue) is for generic controls; --server-accent says "this server".
+ *
+ * Rules: no raw colours or px radii in component CSS; reach for a token, and
+ * add a token here when none fits. docs/design-system.md has the full guide.
  */
 
 :root {
-  /* type */
+  /* ---- type ---- */
   --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   --font-mono: "SF Mono", "Cascadia Mono", "JetBrains Mono", Consolas, ui-monospace, monospace;
   --fs-xs: 11px;
@@ -21,22 +32,101 @@
   --fs-md: 13px;
   --fs-lg: 15px;
   --fs-xl: 18px;
+  --fs-2xl: 22px;
+  --fs-display: 34px;
+  --fw-regular: 400;
+  --fw-medium: 500;
+  --fw-semibold: 600;
+  --fw-bold: 700;
+  --lh-tight: 1.2;
+  --lh-base: 1.45;
 
-  /* shape + motion */
+  /* ---- space (4px grid) ---- */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 24px;
+  --sp-6: 32px;
+  --gut: var(--sp-4);
+
+  /* ---- shape ---- */
   --r-sm: 6px;
   --r-md: 8px;
   --r-lg: 12px;
   --r-xl: 16px;
-  --r-win: 10px;
-  --ease: cubic-bezier(0.22, 0.8, 0.24, 1);
+  --r-win: 8px; /* windows are tighter than cards: they read as tools, not objects */
+  --r-pill: 99px;
 
-  /* control + layout rhythm (4px grid) */
+  /* ---- control rhythm ---- */
   --h-ctl: 28px;
   --h-sm: 22px;
-  --gut: 16px;
+  --h-bar: 28px; /* the desktop top bar */
+  --h-title: 36px; /* a window title bar */
+  --bar-edge: 2px; /* the accent line on a focused window and the server strip */
 
-  --accent: #0a84ff;
+  /* ---- motion ---- */
+  --ease: cubic-bezier(0.22, 0.8, 0.24, 1);
+  --dur-1: 90ms; /* hover, press */
+  --dur-2: 160ms; /* open, close, focus changes */
+  --dur-3: 240ms; /* large surfaces */
+
+  /* ---- depth: one stacking order for the whole app ----
+     Windows count up from 1 inside the desktop and always sit below the dock. */
+  --z-dock: 800000;
+  --z-ctx: 900000;
+  --z-topbar: 1000000;
+  --z-menu: 1000001;
+  --z-mc: 1500000;
+  --z-spot: 2000000;
+  --z-modal: 3000000;
+  --z-toast: 3100000;
+  --z-tip: 3200000;
+  --z-float: 9000;
+
+  /* ---- elevation: shadows are black at a few fixed strengths, never ad hoc ---- */
+  --white: #ffffff;
+  --black: #000000;
+  --on-media: var(--white); /* glyphs and text over a coloured tile, gradient or the wallpaper */
+  --elev-0: 0 1px 2px rgba(0, 0, 0, 0.08); /* a card resting on a page */
+  --elev-1: 0 1px 3px rgba(0, 0, 0, 0.25); /* a knob, a raised segment */
+  --elev-2: 0 6px 18px rgba(0, 0, 0, 0.18); /* a card lifted on hover */
+  --elev-bar: 0 -6px 18px rgba(0, 0, 0, 0.14); /* a sticky save bar */
+  --elev-icon: 0 1px 3px rgba(0, 0, 0, 0.28), inset 0 0 0 0.5px rgba(255, 255, 255, 0.22); /* app glyph tiles */
+  --well: inset 0 1px 2px rgba(0, 0, 0, 0.2); /* a track or inset field */
+  --meter-gloss: linear-gradient(rgba(255, 255, 255, 0.28), transparent 70%);
+
+  /* the two theme previews in Settings always show their own theme, whichever is active */
+  --swatch-dark-1: #0e1118;
+  --swatch-dark-2: #262c3e;
+  --swatch-light-1: #f3f5fa;
+  --swatch-light-2: #d9dfee;
+
+  /* ---- blur ---- */
+  --blur-chrome: 24px;
+  --blur-sheet: 28px;
+
+  /* brand blue. --accent is a FILL (white text on it passes 4.5:1); --accent-text is the same hue
+     as text or a link on a surface; --accent-fg is what you put on the fill. */
+  --accent: #0071e3;
+  --accent-text: #4da3ff;
   --accent-fg: #ffffff;
+}
+
+/* ---------------------------------------------------------------- motion */
+/* People who ask for less motion get none; spinners keep turning so a wait still reads as a wait. */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-1: 0.01ms;
+    --dur-2: 0.01ms;
+    --dur-3: 0.01ms;
+  }
+  *:not(.spin):not(.spot-busy), *:not(.spin):not(.spot-busy)::before, *:not(.spin):not(.spot-busy)::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 /* ------------------------------------------------------------------ dark */
@@ -65,6 +155,7 @@
   --fill-hover: rgba(255, 255, 255, 0.11);
   --fill-active: rgba(255, 255, 255, 0.16);
   --input-bg: rgba(0, 0, 0, 0.28);
+  --ctl-edge: #7c869d; /* the outline of a checkbox or radio: >= 3:1 on every surface */
 
   --ok: #34d399;
   --ok-bg: rgba(52, 211, 153, 0.14);
@@ -72,6 +163,21 @@
   --warn-bg: rgba(251, 191, 36, 0.14);
   --bad: #fb7185;
   --bad-bg: rgba(251, 113, 133, 0.14);
+  --ok-fg: #052e1c; /* text or glyphs ON a solid status fill */
+  --warn-fg: #2a1d00;
+  --bad-fg: #2d0710;
+  --agent: #e879f9;
+
+  /* server identity palette: >= 3:1 on --surface and --bg (tokens.test.ts) */
+  --ac-teal: #2dd4bf;
+  --ac-violet: #a78bfa;
+  --ac-blue: #60a5fa;
+  --ac-green: #4ade80;
+  --ac-amber: #fbbf24;
+  --ac-rose: #fb7185;
+  --ac-orange: #fb923c;
+  --ac-cyan: #22d3ee;
+  --ac-fg: #07120f; /* text or glyphs sitting ON a server accent fill */
 
   --shadow-win: 0 10px 30px rgba(0, 0, 0, 0.45), 0 0 0 0.5px #000, inset 0 1px 0 var(--edge-soft);
   --shadow-win-focus: 0 30px 80px rgba(0, 0, 0, 0.65), 0 0 0 0.5px #000, inset 0 1px 0 var(--edge);
@@ -130,8 +236,10 @@
   --fill-hover: rgba(15, 20, 60, 0.11);
   --fill-active: rgba(15, 20, 60, 0.17);
   --input-bg: #ffffff;
+  --ctl-edge: #7a839c;
 
   --accent: #0a66d8;
+  --accent-text: #0a66d8;
 
   --ok: #0f8350;
   --ok-bg: rgba(20, 146, 90, 0.12);
@@ -139,6 +247,20 @@
   --warn-bg: rgba(184, 110, 0, 0.12);
   --bad: #c8243e;
   --bad-bg: rgba(212, 48, 74, 0.1);
+  --ok-fg: #ffffff;
+  --warn-fg: #ffffff;
+  --bad-fg: #ffffff;
+  --agent: #a21caf;
+
+  --ac-teal: #0f766e;
+  --ac-violet: #7c3aed;
+  --ac-blue: #2563eb;
+  --ac-green: #15803d;
+  --ac-amber: #b45309;
+  --ac-rose: #e11d48;
+  --ac-orange: #c2410c;
+  --ac-cyan: #0e7490;
+  --ac-fg: #ffffff;
 
   --shadow-win: 0 10px 32px rgba(30, 40, 100, 0.26), 0 0 0 0.5px rgba(15, 20, 60, 0.38), inset 0 1px 0 var(--edge);
   --shadow-win-focus: 0 28px 70px rgba(30, 40, 100, 0.38), 0 0 0 0.5px rgba(15, 20, 60, 0.45), inset 0 1px 0 var(--edge);
@@ -168,4 +290,25 @@
   --m-buf: #2f6fe4;
   --m-cache: #e0a100;
   --m-track: rgba(15, 20, 60, 0.1);
+}
+
+/* ------------------------------------------------------- server identity */
+/* Default: a server with no choice yet shows the brand accent. */
+:root {
+  --server-accent: var(--accent);
+}
+[data-accent="teal"] { --server-accent: var(--ac-teal); }
+[data-accent="violet"] { --server-accent: var(--ac-violet); }
+[data-accent="blue"] { --server-accent: var(--ac-blue); }
+[data-accent="green"] { --server-accent: var(--ac-green); }
+[data-accent="amber"] { --server-accent: var(--ac-amber); }
+[data-accent="rose"] { --server-accent: var(--ac-rose); }
+[data-accent="orange"] { --server-accent: var(--ac-orange); }
+[data-accent="cyan"] { --server-accent: var(--ac-cyan); }
+/* Derived tints are declared where the accent is set, so they follow it. */
+:root,
+[data-accent] {
+  --server-accent-fg: var(--ac-fg);
+  --server-accent-soft: color-mix(in srgb, var(--server-accent) 16%, transparent);
+  --server-accent-line: color-mix(in srgb, var(--server-accent) 55%, transparent);
 }

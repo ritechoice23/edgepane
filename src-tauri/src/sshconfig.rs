@@ -199,6 +199,7 @@ pub fn ssh_config_import(state: State<'_, AppState>, aliases: Vec<String>) -> Re
             auth: if e.identity_file.is_some() { "key".into() } else { "agent".into() },
             key_path: e.identity_file.clone(),
             jump: None,
+            accent: None,
             meta: None,
         });
         added += 1;
@@ -223,7 +224,7 @@ pub fn ssh_config_import(state: State<'_, AppState>, aliases: Vec<String>) -> Re
                         None => {
                             counter += 1;
                             let hid = new_id(counter);
-                            profiles.push(Profile { id: hid.clone(), name: hop.to_string(), host: h, port: p, user, auth: "agent".into(), key_path: None, jump: None, meta: None });
+                            profiles.push(Profile { id: hid.clone(), name: hop.to_string(), host: h, port: p, user, auth: "agent".into(), key_path: None, jump: None, accent: None, meta: None });
                             added += 1;
                             hid
                         }

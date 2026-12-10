@@ -12,6 +12,7 @@ import Notifications from "../components/Notifications.tsx";
 import { serverWall } from "../lib/servertime.ts";
 import { CloseIcon, MaxIcon, MinIcon, RestoreIcon, useWindowControls } from "../components/SysButtons.tsx";
 import { ServerSwitcher } from "./topbar/ServerSwitcher.tsx";
+import type { Accent } from "../lib/accent.ts";
 import { ClockCalendar } from "./topbar/ClockCalendar.tsx";
 import { UserMenu } from "./topbar/UserMenu.tsx";
 import type { ServerClock } from "./topbar/ClockCalendar.tsx";
@@ -151,13 +152,14 @@ export interface TopBarProps {
   onSwitch: (id: string) => void;
   onAddServer: (profile: Profile | null) => void;
   onCloseServer: (id: string) => void;
+  onAccent: (id: string, accent: Accent) => void;
   onHome: () => void;
   onAction: (a: NotifAction) => void;
   onSettings: (section?: string) => void;
   openApp: OpenApp;
 }
 
-export default function TopBar({ session, elevated, setElevated, runAs, setRunAs, onDisconnect, showDesktop, toggleMc, active, servers, activeId, onSwitch, onAddServer, onCloseServer, onHome, onAction, openApp }: TopBarProps) {
+export default function TopBar({ session, elevated, setElevated, runAs, setRunAs, onDisconnect, showDesktop, toggleMc, active, servers, activeId, onSwitch, onAddServer, onCloseServer, onAccent, onHome, onAction, openApp }: TopBarProps) {
   const keys = useBindings();
   const toast = useToast();
   const [info, setInfo] = useState<SystemInfo | null>(null);
@@ -231,7 +233,6 @@ export default function TopBar({ session, elevated, setElevated, runAs, setRunAs
         <button className="menu-btn desk-btn home-btn" onClick={() => onHome()} title={`Home: all your servers (${formatCombo(keys.home)})`}>
           <UiIcon name="home" size={19} />
         </button>
-        <ServerSwitcher session={session} servers={servers} activeId={activeId} active={active} onSwitch={onSwitch} onAdd={onAddServer} onClose={onCloseServer} />
         <button className="menu-btn desk-btn" onClick={showDesktop} title={`Show Desktop (${formatCombo(keys.showDesktop)})`}>
           <svg width="16" height="16" viewBox="0 0 15 13" fill="none">
             <rect x="1" y="1" width="13" height="8" rx="1.5" stroke="currentColor" strokeWidth="1.3" />
@@ -248,6 +249,7 @@ export default function TopBar({ session, elevated, setElevated, runAs, setRunAs
         <button className="menu-btn desk-btn" onClick={() => window.dispatchEvent(new CustomEvent("edgepane:action", { detail: "spotlight" }))} title={`Search everything (${formatCombo(keys.spotlight)})`} aria-label="Search">
           <UiIcon name="search" size={19} />
         </button>
+        <ServerSwitcher session={session} servers={servers} activeId={activeId} active={active} onSwitch={onSwitch} onAdd={onAddServer} onClose={onCloseServer} onAccent={onAccent} />
       </div>
 
       <ClockCalendar now={wall} date={date} time={time} server={{ id: session.id, name: session.label }} clock={clock} onChanged={loadClock} />

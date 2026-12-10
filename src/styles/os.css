@@ -33,18 +33,18 @@ body.dragging { cursor: grabbing; }
 body.dragging * { pointer-events: none !important; }
 body.dragging .win { pointer-events: auto; }
 
-.topbar { height: 28px; flex: none; display: flex; justify-content: space-between; align-items: center; background: var(--bar-bg); color: var(--bar-fg); backdrop-filter: blur(24px) saturate(1.6); border-bottom: 1px solid var(--hair); padding: 0 8px; font-size: var(--fs-sm); position: relative; z-index: 1000000; }
+.topbar { height: 28px; flex: none; display: flex; justify-content: space-between; align-items: center; background: var(--bar-bg); color: var(--bar-fg); backdrop-filter: blur(24px) saturate(1.6); border-bottom: 1px solid var(--hair); padding: 0 8px; font-size: var(--fs-sm); position: relative; z-index: var(--z-topbar); }
 .tb-left, .tb-right { display: flex; align-items: center; gap: 2px; }
 .tb-right { gap: 14px; }
 .menu { position: relative; }
 .menu-btn { background: none; border: 0; padding: 2px 9px; border-radius: var(--r-sm); cursor: pointer; color: var(--bar-fg); font-size: var(--fs-md); }
 .menu-btn.strong { font-weight: 700; }
 .menu-btn:hover, .menu-btn.open { background: var(--fill-hover); }
-.menu.logo .menu-btn { color: var(--accent); font-size: 15px; }
+.menu.logo .menu-btn { color: var(--accent-text); font-size: 15px; }
 .desk-btn { display: grid; place-items: center; height: 22px; padding: 0 8px; }
-.menu-pop, .ctx { position: absolute; top: 26px; left: 0; min-width: 220px; background: var(--glass); backdrop-filter: blur(30px) saturate(1.8); border: 1px solid var(--hair); border-radius: var(--r-md); padding: 4px; box-shadow: var(--shadow-pop); z-index: 1000001; animation: pop 0.12s ease-out; color: var(--text); }
+.menu-pop, .ctx { position: absolute; top: 26px; left: 0; min-width: 220px; background: var(--glass); backdrop-filter: blur(30px) saturate(1.8); border: 1px solid var(--hair); border-radius: var(--r-md); padding: 4px; box-shadow: var(--shadow-pop); z-index: var(--z-menu); animation: pop 0.12s ease-out; color: var(--text); }
 .tb-right .menu-pop { left: auto; right: 0; }
-.ctx { top: auto; z-index: 900000; }
+.ctx { top: auto; z-index: var(--z-ctx); }
 .menu-pop button, .ctx button { display: flex; justify-content: space-between; gap: 18px; width: 100%; text-align: left; background: none; border: 0; padding: 4px 10px; border-radius: 5px; cursor: pointer; font-size: var(--fs-md); }
 .menu-pop button:hover:not(:disabled), .ctx button:hover { background: var(--accent); color: var(--accent-fg); }
 .menu-pop button:disabled { color: var(--text-3); cursor: default; }
@@ -66,7 +66,7 @@ body.dragging .win { pointer-events: auto; }
 .dicon:hover { background: var(--fill); }
 .dicon.sel { background: var(--fill-hover); }
 .dicon.sel span { background: var(--accent); color: var(--accent-fg); text-shadow: none; }
-.app-icon { display: grid; place-items: center; border-radius: 22%; color: #fff; line-height: 1; box-shadow: 0 4px 10px rgba(0, 0, 0, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.4), inset 0 -1px 0 rgba(0, 0, 0, 0.15); }
+.app-icon { display: grid; place-items: center; border-radius: 22%; color: var(--on-media); line-height: 1; box-shadow: var(--elev-icon); }
 .app-icon.mono { font-family: var(--font-mono); font-weight: 700; letter-spacing: -1px; }
 
 /* ------------------------------------------------------------------ windows */
@@ -96,7 +96,7 @@ body.dragging .win { pointer-events: auto; }
 .rz-nw { top: -3px; left: -3px; cursor: nwse-resize; } .rz-se { bottom: -3px; right: -3px; cursor: nwse-resize; }
 
 /* -------------------------------------------------------- spotlight + overview */
-.spot-wrap { position: absolute; inset: 0; z-index: 2000000; display: flex; justify-content: center; padding-top: 14vh; background: var(--scrim); }
+.spot-wrap { position: absolute; inset: 0; z-index: var(--z-spot); display: flex; justify-content: center; padding-top: 14vh; background: var(--scrim); }
 .spot { width: 620px; max-width: 92%; height: fit-content; background: var(--glass); backdrop-filter: blur(40px) saturate(1.8); border: 1px solid var(--hair); border-radius: var(--r-xl); box-shadow: var(--shadow-pop); overflow: hidden; animation: pop 0.14s ease-out; color: var(--text); }
 .spot-input { display: flex; align-items: center; gap: 12px; padding: 14px 18px; }
 .spot-glass { font-size: 26px; color: var(--text-2); }
@@ -111,13 +111,13 @@ body.dragging .win { pointer-events: auto; }
 .spot-label, .spot-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .spot-label.mono { font: 12px var(--font-mono); }
 .spot-label mark { background: color-mix(in srgb, var(--accent) 40%, transparent); color: inherit; border-radius: 2px; }
-.spot-row.on .spot-label mark { background: rgba(255, 255, 255, 0.3); }
+.spot-row.on .spot-label mark { background: color-mix(in srgb, var(--accent-fg) 30%, transparent); }
 .spot-group { padding: 8px 10px 3px; font-size: 11px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-3); }
 .spot-empty { padding: 16px 20px; border-top: 1px solid var(--hair); color: var(--text-2); }
 .spot-busy { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--hair); border-top-color: var(--accent); animation: spin 0.7s linear infinite; }
 
 
-.mc { position: absolute; inset: 0; z-index: 1500000; background: var(--scrim); backdrop-filter: blur(40px) saturate(1.2); display: flex; flex-direction: column; animation: fade 0.16s; color: var(--text); }
+.mc { position: absolute; inset: 0; z-index: var(--z-mc); background: var(--scrim); backdrop-filter: blur(40px) saturate(1.2); display: flex; flex-direction: column; animation: fade 0.16s; color: var(--text); }
 .mc-head { text-align: center; padding: 22px 0 6px; font-size: var(--fs-lg); color: var(--text-2); }
 .mc-grid { flex: 1; overflow: auto; display: flex; flex-wrap: wrap; gap: 18px; align-content: center; justify-content: center; padding: 20px 40px 40px; }
 .mc-card { position: relative; width: 210px; padding: 22px 14px 16px; border-radius: var(--r-xl); background: var(--glass); border: 1px solid var(--hair); display: flex; flex-direction: column; align-items: center; gap: 8px; cursor: pointer; transition: transform 0.12s; box-shadow: var(--shadow-pop); }
@@ -127,7 +127,7 @@ body.dragging .win { pointer-events: auto; }
 .mc-sub { font-size: var(--fs-sm); color: var(--text-2); }
 .mc-x { position: absolute; top: 8px; right: 8px; width: 22px; height: 22px; border-radius: 50%; border: 0; background: var(--fill-hover); color: var(--text); cursor: pointer; opacity: 0; font-size: 11px; }
 .mc-card:hover .mc-x { opacity: 1; }
-.mc-x:hover { background: var(--bad); color: #fff; }
+.mc-x:hover { background: var(--bad); color: var(--bad-fg); }
 
 /* ------------------------------------------------------------------- files */
 .finder { height: 100%; display: flex; }
@@ -230,7 +230,7 @@ body.dragging .win { pointer-events: auto; }
 .desk-layer { position: fixed; inset: 0; }
 .desk-layer.hidden { visibility: hidden; pointer-events: none; }
 .connect-root { position: fixed; inset: 0; }
-.connect-overlay { position: fixed; inset: 0; z-index: 9000; }
+.connect-overlay { position: fixed; inset: 0; z-index: var(--z-float); }
 .lock-close { position: absolute; top: 14px; left: 16px; }
 
 /* ---- custom window controls (the app has no native title bar) ---- */
@@ -238,11 +238,11 @@ body.dragging .win { pointer-events: auto; }
 .sys-btns { display: flex; height: 100%; margin-left: 6px; }
 .sys-btn { width: 44px; height: 100%; border: 0; background: transparent; color: var(--bar-fg); display: grid; place-items: center; cursor: default; padding: 0; }
 .sys-btn:hover { background: var(--fill-hover); }
-.sys-btn.close:hover { background: var(--bad); color: #fff; }
+.sys-btn.close:hover { background: var(--bad); color: var(--bad-fg); }
 .sys-btn svg { display: block; }
 
 .wc:hover { background: var(--fill-hover); color: var(--text); }
-.wc.close:hover { background: var(--bad); color: #fff; }
+.wc.close:hover { background: var(--bad); color: var(--bad-fg); }
 .win:not(.focused) .win-btns { opacity: .6; }
 .wc svg { pointer-events: none; }
 /* the bar's button groups fill the full bar height so the whole box is clickable */

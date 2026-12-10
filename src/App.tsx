@@ -3,6 +3,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, errText, listen } from "./api.ts";
 import type { Alert } from "./types/security.ts";
 import type { ConnectReq, Connected, ConnState, PendingInfo, Profile, Session } from "./types/core.ts";
+import { resolveAccent } from "./lib/accent.ts";
+import type { Accent } from "./lib/accent.ts";
 import { connStateText, jumpMessage, parseJumpError } from "./lib/jump.ts";
 import { holdPopup } from "./lib/quiet.ts";
 import type { NotificationAction } from "./components/Notifications.tsx";
@@ -46,6 +48,7 @@ const toSession = (c: Connected, req: ConnectedReq, profile: Profile): Session =
   port: req.port,
   profileId: profile.id,
   label: profile.name || req.host,
+  accent: resolveAccent(profile.id, profile.accent),
 });
 
 function Shell() {
@@ -156,6 +159,22 @@ function Shell() {
     setActiveId((a) => (a === id ? left[left.length - 1]?.id ?? null : a));
   }, []);
 
+  /** Give a server its colour now and remember it with the saved server. */
+  const setAccent = useCallback(
+    async (id: string, accent: Accent) => {
+      setSessions((l) => l.map((s) => (s.id === id ? { ...s, accent } : s)));
+      const pid = sref.current.sessions.find((s) => s.id === id)?.profileId;
+      if (!pid) return;
+      try {
+        const p = (await api.profilesList()).find((x) => x.id === pid);
+        if (p) await api.profileSave({ ...p, accent });
+      } catch (e) {
+        toast(`Could not remember the colour: ${errText(e)}`, "error");
+      }
+    },
+    [toast]
+  );
+
   /** Reconnect a saved server straight away when its credentials are still in memory. */
   const quickConnect = async (p: Profile) => {
     const req = creds.current[p.id];
@@ -220,6 +239,7 @@ function Shell() {
             onAddServer={(profile) => (profile ? quickConnect(profile) : startConnect({}))}
             onDisconnect={() => closeSession(s.id)}
             onCloseServer={closeSession}
+            onAccent={setAccent}
             onHome={goHome}
             onSettings={openSettings}
             onAction={runAction}

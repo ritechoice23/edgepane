@@ -37,7 +37,7 @@
 
 /* buttons: a little glass catch-light, accent buttons glow */
 .card, .panel, .set-card, .cert-card, .site-card, .store-card, .app-card, .cf-card { box-shadow: inset 0 1px 0 var(--edge-soft); }
-.seg button.on { box-shadow: 0 1px 3px rgba(10, 15, 60, 0.25), inset 0 1px 0 var(--edge-soft); }
+.seg button.on { box-shadow: var(--elev-1), inset 0 1px 0 var(--edge-soft); }
 
 /* light mode: give flat cards a visible edge so they never dissolve into the page */
 [data-theme="light"] .card, [data-theme="light"] .panel, [data-theme="light"] .set-card, [data-theme="light"] .cert-card,
@@ -45,5 +45,3 @@
   border-color: var(--hair-strong);
 }
 
-@media (prefers-reduced-motion: reduce) {
-}
