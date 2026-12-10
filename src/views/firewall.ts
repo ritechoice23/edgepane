@@ -1,6 +1,6 @@
 // Pure helpers for the Firewall app: friendly service names, port matching and "is this port reachable?".
 
-import type { FwAction, FwDirection, FwRule, FwStatus, Listening, NewRule } from "../types/security.ts";
+import type { FwAction, FwRule, FwStatus, Listening, NewRule } from "../types/security.ts";
 
 /** A well-known service: its usual port, protocol ("" = both), and whether it is a database. */
 export interface Service {
