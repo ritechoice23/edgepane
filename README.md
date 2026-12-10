@@ -2,7 +2,7 @@
 
 **Manage Linux servers over SSH in a desktop workspace.**
 
-Connect to a server and use it like a desktop: windows for Files, Terminal, Services, a Software store, Websites, Server Settings, Scheduled Tasks, Software Update, Firewall, Users & Groups, Certificates, Database, Backups, Tunnels and a System Monitor, with tags and actions on several servers at once from Home. Built with Tauri 2 (Rust) and React.
+Connect to a server and use it like a desktop: windows for Files, Terminal, Services, a Software store, Websites, Server Settings, Scheduled Tasks, Software Update, Firewall, Users & Groups, Certificates, Database, Docker, Backups, Tunnels and a System Monitor, with tags and actions on several servers at once from Home. Built with Tauri 2 (Rust) and React.
 
 > **Status: v0.1 public preview.** Expect rough edges and test on a non-production server first.
 

@@ -18,6 +18,8 @@ export interface BackupJob {
   name: string;
   paths: string[];
   databases: BackupDb[];
+  /** Docker volumes, saved from their data folder */
+  volumes: string[];
   dest: string;
   keep: number;
   schedule: BackupSchedule;
@@ -53,6 +55,7 @@ export interface BackupItem {
 export interface RestoreReq {
   files: boolean;
   databases: BackupDb[];
+  volumes: string[];
   toOriginal: boolean;
 }
 
@@ -65,4 +68,83 @@ export interface FleetResult {
   code: number | null;
   output: string;
   secs: number;
+}
+
+// ---- Docker
+export interface DockerStatus {
+  installed: boolean;
+  bin: string;
+  version: string;
+  denied: boolean;
+  error: string;
+  sudo: boolean;
+  compose: boolean;
+}
+
+export interface DockerContainer {
+  id: string;
+  name: string;
+  image: string;
+  state: string;
+  status: string;
+  ports: string;
+  created: string;
+  project: string | null;
+  health: string | null;
+}
+
+export interface DockerStat {
+  name: string;
+  cpu: number;
+  mem: number;
+  memUsage: string;
+}
+
+export interface DockerInspect {
+  name: string;
+  image: string;
+  created: string;
+  started: string;
+  command: string;
+  restartPolicy: string;
+  restartCount: number;
+  env: string[];
+  mounts: { kind: string; source: string; dest: string; rw: boolean }[];
+  networks: string[];
+  ports: string[];
+}
+
+export interface DockerImage {
+  id: string;
+  repo: string;
+  tag: string;
+  size: string;
+  created: string;
+  dangling: boolean;
+}
+
+export interface DockerStorage {
+  volumes: { name: string; driver: string; unused: boolean }[];
+  networks: { id: string; name: string; driver: string; scope: string }[];
+}
+
+export interface CleanupItem {
+  name: string;
+  detail: string;
+}
+
+export interface DockerService {
+  id: string;
+  name: string;
+  mode: string;
+  replicas: string;
+  image: string;
+  ports: string;
+}
+
+export interface DockerSwarm {
+  active: boolean;
+  manager: boolean;
+  services: DockerService[];
+  nodes: { id: string; name: string; status: string; availability: string; role: string }[];
 }

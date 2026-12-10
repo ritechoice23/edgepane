@@ -11,7 +11,7 @@ import type { BackupDb, BackupDiscovered, BackupItem, BackupJob, BackupView } fr
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const pad = (n: number) => String(n).padStart(2, "0");
 
-const blank = (): BackupJob => ({ id: "", name: "", paths: [], databases: [], dest: "/var/backups/edgepane", keep: 7, schedule: { kind: "daily", hour: 2, minute: 30, weekday: 0 } });
+const blank = (): BackupJob => ({ id: "", name: "", paths: [], databases: [], volumes: [], dest: "/var/backups/edgepane", keep: 7, schedule: { kind: "daily", hour: 2, minute: 30, weekday: 0 } });
 
 const scheduleText = (s: BackupJob["schedule"]) =>
   s.kind === "off" ? "Only when you press Run" : s.kind === "hourly" ? `Every hour at :${pad(s.minute)}` : s.kind === "daily" ? `Every day at ${pad(s.hour)}:${pad(s.minute)}` : `Every ${DAYS[s.weekday]} at ${pad(s.hour)}:${pad(s.minute)}`;
@@ -85,7 +85,7 @@ export default function Backups({ session, active }: AppViewProps) {
             <div className="svc-main">
               <div className="svc-name">{j.name}</div>
               <div className="svc-desc">
-                {[...j.paths.map((p) => p), ...j.databases.map((d) => `${d.name} (${d.engine === "postgres" ? "PostgreSQL" : "MySQL"})`)].join(" · ")}
+                {[...j.paths.map((p) => p), ...j.databases.map((d) => `${d.name} (${d.engine === "postgres" ? "PostgreSQL" : "MySQL"})`), ...(j.volumes || []).map((v) => `volume ${v}`)].join(" · ")}
               </div>
               <div className="svc-desc">
                 {scheduleText(j.schedule)}
@@ -102,7 +102,7 @@ export default function Backups({ session, active }: AppViewProps) {
               <button className="btn sm" onClick={() => setRestoring(j)}>
                 Restore
               </button>
-              <button className="btn sm ghost" onClick={() => setEditing({ id: j.id, name: j.name, paths: j.paths, databases: j.databases, dest: j.dest, keep: j.keep, schedule: j.schedule })}>
+              <button className="btn sm ghost" onClick={() => setEditing({ id: j.id, name: j.name, paths: j.paths, databases: j.databases, volumes: j.volumes || [], dest: j.dest, keep: j.keep, schedule: j.schedule })}>
                 Edit
               </button>
               <button className="btn sm ghost" onClick={() => setRemoving(j)}>
@@ -154,11 +154,14 @@ function EditBackup({ id, initial, onClose, onSaved }: { id: string; initial: Ba
   const [f, setF] = useState<BackupJob>(initial);
   const [pathsText, setPathsText] = useState(initial.paths.join("\n"));
   const [found, setFound] = useState<BackupDiscovered | null>(null);
+  const [vols, setVols] = useState<string[]>([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     api.backupDiscover(id).then(setFound).catch(() => setFound({ paths: [], databases: [], hasCron: true }));
+    // Docker volumes, when Docker is there
+    api.dockerStorage(id).then((s) => setVols(s.volumes.map((v) => v.name))).catch(() => {});
   }, [id]);
 
   const paths = pathsText.split("\n").map((p) => p.trim()).filter(Boolean);
@@ -234,6 +237,20 @@ function EditBackup({ id, initial, onClose, onSaved }: { id: string; initial: Ba
             </div>
           )}
         </div>
+        {(vols.length > 0 || f.volumes.length > 0) && (
+          <div className="field span2">
+            <span>Docker volumes</span>
+            <div className="bk-dbs">
+              {[...new Set([...vols, ...f.volumes])].map((v) => (
+                <label key={v}>
+                  <input type="checkbox" checked={f.volumes.includes(v)} onChange={() => setF({ ...f, volumes: f.volumes.includes(v) ? f.volumes.filter((x) => x !== v) : [...f.volumes, v] })} />
+                  <span className="mono">{v}</span>
+                </label>
+              ))}
+            </div>
+            <span className="muted small">For a consistent copy of a database volume, stop its container first or back up the database itself.</span>
+          </div>
+        )}
         <label className="field">
           <span>When</span>
           <select value={f.schedule.kind} onChange={(e) => sched({ kind: e.target.value as BackupJob["schedule"]["kind"] })}>
@@ -297,6 +314,7 @@ function RestoreBackup({ id, job, onClose, onStart }: { id: string; job: BackupV
   const [stamp, setStamp] = useState("");
   const [files, setFiles] = useState(job.paths.length > 0);
   const [dbs, setDbs] = useState<BackupDb[]>([]);
+  const [volumes, setVolumes] = useState<string[]>([]);
   const [original, setOriginal] = useState(false);
   const [sure, setSure] = useState(false);
 
@@ -315,11 +333,12 @@ function RestoreBackup({ id, job, onClose, onStart }: { id: string; job: BackupV
   const hasFiles = !!item?.files.includes("files.tar.gz");
   const dbOf = (d: BackupDb) => item?.files.includes(`db-${d.engine}-${d.name}.sql.gz`);
   const when = (s: string) => `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)} ${s.slice(9, 11)}:${s.slice(11, 13)}`;
-  const nothing = !(files && hasFiles) && dbs.length === 0;
+  const volOf = (v: string) => item?.files.includes(`vol-${v}.tar.gz`);
+  const nothing = !(files && hasFiles) && dbs.length === 0 && volumes.length === 0;
 
   const go = () => {
     if (original && !sure) return setSure(true);
-    onStart(`Restoring ${job.name} (${when(stamp)})`, (run) => api.backupRestore(id, job.id, stamp, { files: files && hasFiles, databases: dbs, toOriginal: original }, run));
+    onStart(`Restoring ${job.name} (${when(stamp)})`, (run) => api.backupRestore(id, job.id, stamp, { files: files && hasFiles, databases: dbs, volumes, toOriginal: original }, run));
   };
 
   const download = async (name: string) => {
@@ -380,7 +399,7 @@ function RestoreBackup({ id, job, onClose, onStart }: { id: string; job: BackupV
                 <input type="checkbox" checked={files} onChange={(e) => (setFiles(e.target.checked), setSure(false))} /> Folders ({job.paths.join(", ")})
               </label>
             )}
-            {files && hasFiles && (
+            {(files && hasFiles || volumes.length > 0) && (
               <div className="bk-sub">
                 <label>
                   <input type="radio" checked={!original} onChange={() => (setOriginal(false), setSure(false))} /> Into a new folder under /tmp (safe: nothing is overwritten)
@@ -390,6 +409,11 @@ function RestoreBackup({ id, job, onClose, onStart }: { id: string; job: BackupV
                 </label>
               </div>
             )}
+            {(job.volumes || []).filter(volOf).map((v) => (
+              <label key={v}>
+                <input type="checkbox" checked={volumes.includes(v)} onChange={(e) => (setVolumes(e.target.checked ? [...volumes, v] : volumes.filter((x) => x !== v)), setSure(false))} /> Docker volume {v} <span className="muted small">{original ? "replaces its current data" : "goes to a new folder under /tmp"}</span>
+              </label>
+            ))}
             {job.databases.filter(dbOf).map((d) => (
               <label key={dbKey(d)}>
                 <input type="checkbox" checked={dbs.some((x) => dbKey(x) === dbKey(d))} onChange={(e) => (setDbs(e.target.checked ? [...dbs, d] : dbs.filter((x) => dbKey(x) !== dbKey(d))), setSure(false))} /> Database {d.name} <span className="muted small">replaces its current data</span>

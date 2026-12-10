@@ -5,6 +5,7 @@ mod certs;
 mod agent;
 mod connectors;
 mod backups;
+mod docker;
 mod fleet;
 mod commands;
 mod db;
@@ -146,6 +147,28 @@ fn main() {
             importers::import_discover,
             importers::import_scan,
             importers::import_commit,
+            docker::docker_status,
+            docker::docker_containers,
+            docker::docker_stats,
+            docker::docker_action,
+            docker::docker_logs,
+            docker::docker_exec_cmd,
+            docker::docker_inspect,
+            docker::docker_images,
+            docker::docker_pull,
+            docker::docker_image_remove,
+            docker::docker_storage,
+            docker::docker_cleanup_preview,
+            docker::docker_cleanup,
+            docker::docker_compose,
+            docker::docker_compose_files,
+            docker::docker_build,
+            docker::docker_registries,
+            docker::docker_login,
+            docker::docker_logout,
+            docker::docker_swarm,
+            docker::docker_service_action,
+            docker::docker_service_logs,
             fleet::fleet_tags_get,
             fleet::fleet_tags_set,
             fleet::fleet_apply,

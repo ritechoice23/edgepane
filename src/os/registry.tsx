@@ -8,7 +8,7 @@ import type { UiIconName } from "../components/Icons.tsx";
 export type AppId =
   | "files" | "terminal" | "websites" | "settings" | "cron" | "updates" | "services" | "firewall"
   | "certificates" | "users" | "software" | "monitor" | "overview" | "activity" | "logs" | "security"
-  | "database" | "editor" | "tunnels" | "backups";
+  | "database" | "editor" | "tunnels" | "backups" | "docker";
 
 /** Extra props an app is opened with (a start folder, a log search...). `n` changes on every re-open so a running window notices. */
 export interface AppLaunchProps {
@@ -17,6 +17,8 @@ export interface AppLaunchProps {
   path?: string;
   /** the folder a terminal starts in */
   cwd?: string;
+  /** a command a new terminal types in once its shell is ready */
+  cmd?: string;
   query?: Partial<LogQuery>;
   n?: number;
 }
@@ -121,6 +123,7 @@ const Security = L("Security");
 const Database = L("Database");
 const Tunnels = L("Tunnels");
 const Backups = L("Backups");
+const Docker = L("Docker");
 
 export function preloadApps(): void {
   const queue = Object.values(loaders);
@@ -153,6 +156,7 @@ export const APPS: Record<AppId, AppDef> = {
   logs: { title: "Logs", icon: "logs", color: ["#a8a29e", "#57534e"], w: 960, h: 600, Component: Logs, desktop: true, single: true },
   security: { title: "Security", icon: "shield", color: ["#f472b6", "#be185d"], w: 900, h: 620, Component: Security, desktop: true, single: true },
   database: { title: "Databases", icon: "db", color: ["#e879f9", "#a21caf"], w: 1120, h: 700, Component: Database, desktop: true, single: true },
+  docker: { title: "Docker", icon: "services", color: ["#38bdf8", "#0369a1"], w: 980, h: 620, Component: Docker, desktop: true, single: true },
   backups: { title: "Backups", icon: "history", color: ["#34d399", "#047857"], w: 900, h: 600, Component: Backups, desktop: true, single: true },
   tunnels: { title: "Tunnels", icon: "external", color: ["#60a5fa", "#1d4ed8"], w: 820, h: 540, Component: Tunnels, desktop: true, single: true },
   editor: { title: "Text Editor", icon: "editor", color: ["#84cc16", "#4d7c0f"], w: 760, h: 520, Component: Editor },
@@ -162,7 +166,7 @@ export const APP_LIST = Object.entries(APPS) as [AppId, AppDef][];
 
 export const isAppId = (s: string): s is AppId => !!(APPS as Record<string, AppDef | undefined>)[s];
 
-export const PINNED: AppId[] = ["files", "terminal", "overview", "websites", "services", "firewall", "certificates", "users", "software", "database", "backups", "tunnels", "updates", "cron", "monitor", "activity", "logs", "security", "settings"];
+export const PINNED: AppId[] = ["files", "terminal", "overview", "websites", "services", "firewall", "certificates", "users", "software", "database", "docker", "backups", "tunnels", "updates", "cron", "monitor", "activity", "logs", "security", "settings"];
 
 export interface AppIconProps {
   app: AppId;
