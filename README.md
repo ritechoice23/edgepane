@@ -8,9 +8,17 @@ Manage your Linux servers from a desktop app. No terminal needed, whether the se
 
 Connect over SSH and use the server like a desktop: Files, Logs, Terminal, Services, Software, Websites, Firewall, Certificates, Database, Docker, Kubernetes, Node apps (PM2), Backups and more, with actions on several servers at once.
 
-> **Status: v0.4 public preview.** Windows x64 is the tested desktop platform. macOS and Linux installers are available for preview. Test on a non-production server first.
+## Download
 
-[↗](https://github.com/ritechoice23/edgepane/releases/latest) **Download EdgePane**
+EdgePane 0.4.0 is a public preview for Windows, macOS, and Linux. Test on a non-production server first.
+
+| Platform | Download |
+|---|---|
+| Windows 10 and 11 (x64) | [↗](https://github.com/ritechoice23/edgepane/releases/download/v0.4.0/EdgePane_0.4.0_x64-setup.exe) **Installer (.exe)** |
+| macOS (Apple silicon and Intel) | [↗](https://github.com/ritechoice23/edgepane/releases/download/v0.4.0/EdgePane_0.4.0_universal.dmg) **Disk image (.dmg)** |
+| Linux (x64) | [↗](https://github.com/ritechoice23/edgepane/releases/download/v0.4.0/EdgePane_0.4.0_amd64.AppImage) **AppImage** · [↗](https://github.com/ritechoice23/edgepane/releases/download/v0.4.0/EdgePane_0.4.0_amd64.deb) **.deb** · [↗](https://github.com/ritechoice23/edgepane/releases/download/v0.4.0/EdgePane-0.4.0-1.x86_64.rpm) **.rpm** |
+
+[↗](https://github.com/ritechoice23/edgepane/releases/latest) **Latest release and notes**
 
 ## Documentation
 

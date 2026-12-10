@@ -94,13 +94,11 @@ h1,h2,h3{margin:0;font-weight:inherit}
 .more a:hover{border-color:var(--fg-2)}
 
 /* download */
-.dl-grid{display:grid;grid-template-columns:minmax(0,7fr) minmax(0,4fr);gap:48px;align-items:start}
-.dl-grid .lead{margin-top:16px;color:var(--fg-2);max-width:28em}
-.spec{margin:0;font-size:14px;line-height:20px}
-.spec div{display:flex;justify-content:space-between;gap:24px;padding:10px 0;border-top:1px solid var(--line)}
-.spec div:last-child{border-bottom:1px solid var(--line)}
-.spec dt{color:var(--fg-3)}
-.spec dd{margin:0;text-align:right}
+.download-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;list-style:none;margin:0;padding:0}
+.download-card{display:flex;flex-direction:column;gap:8px;padding:24px;border:1px solid var(--line);border-radius:12px;background:var(--bg-1)}
+.download-card h3{font-size:20px;font-weight:500}
+.download-card p{font-size:14px;color:var(--fg-2)}
+.download-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:auto;padding-top:16px}
 
 /* faq */
 .faq{border-bottom:1px solid var(--line)}
@@ -125,11 +123,12 @@ h1,h2,h3{margin:0;font-weight:inherit}
 @media (max-width:960px){
   .nav{display:none}
   .hero{padding-top:64px}
-  .hero-grid,.section-head,.dl-grid,.faq-wrap,.feature,.feature.flip{grid-template-columns:1fr;gap:32px}
+  .hero-grid,.section-head,.faq-wrap,.feature,.feature.flip{grid-template-columns:1fr;gap:32px}
   .feature.flip .feature-copy{order:0}
   .section{padding-top:88px}
   .apps{grid-template-columns:repeat(2,minmax(0,1fr))}
   .cols{grid-template-columns:1fr}
 }
+@media (max-width:680px){.download-grid{grid-template-columns:1fr}}
 @media (max-width:520px){.actions .btn{flex:1}.apps{grid-template-columns:1fr}}
 @media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}*{transition:none!important}}

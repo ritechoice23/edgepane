@@ -1,7 +1,7 @@
 import { Nav } from "@/components/Nav";
 import { Footer } from "@/components/Footer";
 import { Shot } from "@/components/Shot";
-import { APPS, DOWNLOAD_URL, FAQS, REPO, VERSION } from "@/lib/site";
+import { APPS, DOWNLOADS, FAQS, RELEASE_URL, REPO, VERSION } from "@/lib/site";
 
 const faqJsonLd = {
   "@context": "https://schema.org",
@@ -46,7 +46,7 @@ export default function Home() {
               <h1 id="hero-title">A desktop for your Linux servers.</h1>
               <p className="lead">Manage your Linux servers from a desktop app. No terminal needed, whether the server is brand new or has been running for years. No agent or control panel to install on the server.</p>
               <div className="actions">
-                <a className="btn btn-primary" href={DOWNLOAD_URL}>Download for Windows</a>
+                <a className="btn btn-primary" href="#download">Download EdgePane</a>
                 <a className="btn btn-secondary" href={REPO} target="_blank" rel="noopener">View source</a>
               </div>
               <p className="meta">v{VERSION} public preview. Windows, macOS, and Linux. Free and open source.</p>
@@ -181,24 +181,24 @@ export default function Home() {
         </section>
 
         <section className="section container" id="download" aria-labelledby="dl-title">
-          <div className="dl-grid">
-            <div>
-              <h2 id="dl-title">Get EdgePane.</h2>
-              <p className="lead">EdgePane is a public preview. Get the Windows installer here, or open the latest release for macOS and Linux packages.</p>
-              <div className="actions">
-                <a className="btn btn-primary" href={DOWNLOAD_URL}>Download for Windows</a>
-                <a className="btn btn-secondary" href={`${REPO}/releases/latest`} target="_blank" rel="noopener">All platforms</a>
-              </div>
-            </div>
-            <dl className="spec">
-              <div><dt>Version</dt><dd>{VERSION}</dd></div>
-              <div><dt>Runs on</dt><dd>Windows x64, macOS, and Linux x64</dd></div>
-              <div><dt>Manages</dt><dd>Linux servers with systemd, over SSH</dd></div>
-              <div><dt>Updates</dt><dd>Signed, in the background</dd></div>
-              <div><dt>Windows installer</dt><dd>About 7 MB</dd></div>
-              <div><dt>License</dt><dd>MIT</dd></div>
-            </dl>
+          <div className="section-head">
+            <h2 id="dl-title">Get EdgePane.</h2>
+            <p>Version {VERSION} · Public preview</p>
           </div>
+          <ul className="download-grid">
+            {DOWNLOADS.map(({ platform, architecture, files }) => (
+              <li key={platform} className="download-card">
+                <h3>{platform}</h3>
+                <p>{architecture}</p>
+                <div className="download-actions">
+                  {files.map(({ label, href }) => (
+                    <a key={href} className="btn btn-secondary" href={href} aria-label={`Download ${platform} ${label}`}>{label}</a>
+                  ))}
+                </div>
+              </li>
+            ))}
+          </ul>
+          <p className="more"><a href={RELEASE_URL} target="_blank" rel="noopener">Release notes on GitHub</a></p>
         </section>
 
         <section className="section container" id="faq" aria-labelledby="faq-title">
