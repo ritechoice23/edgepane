@@ -53,10 +53,9 @@ const store = (k: string, v: string[]) => localStorage.setItem(k, JSON.stringify
 
 interface ResultProps {
   set: DbQSet;
-  exporting?: boolean;
 }
 
-function Result({ set, exporting }: ResultProps) {
+function Result({ set }: ResultProps) {
   if (!set.columns.length)
     return (
       <div className="db-affected">

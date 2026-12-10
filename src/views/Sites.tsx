@@ -18,7 +18,6 @@ const KINDS: [SiteKind, string, string][] = [
   ["proxy", "Node app", "Run with PM2, or proxy any local port"],
 ];
 const KIND_LABEL: Record<string, string> = { php: "PHP", proxy: "App proxy", static: "Static", other: "Custom" };
-const serverId = (s: string) => (s === "nginx" ? "nginx" : "apache");
 
 const repoName = (url: string) =>
   (url.trim().replace(/\/+$/, "").split(/[/:]/).pop() || "").replace(/\.git$/, "").toLowerCase().replace(/[^a-z0-9_-]+/g, "-");
