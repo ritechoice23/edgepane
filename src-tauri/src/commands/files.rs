@@ -27,12 +27,13 @@ pub async fn list_dir(
 ) -> Res<Listing> {
     let c = conn(&state, &id)?;
     let target = if path.is_empty() { "\"$HOME\"".to_string() } else { sq(&path) };
-    // Canonical path on the first line, then NUL-separated GNU find records.
+    // Separate the canonical path and each GNU find record with NUL.
     let cmd = format!(
-        "cd -- {target} && pwd -P && find . -mindepth 1 -maxdepth 1 -printf '%y%Y\\t%s\\t%T@\\t%m\\t%u\\t%g\\t%f\\0'"
+        "cd -- {target} && pwd -P && printf '\\0' && find . -mindepth 1 -maxdepth 1 -printf '%y%Y\\t%s\\t%T@\\t%m\\t%u\\t%g\\t%f\\0'"
     );
     let out = c.run_ok_ui(&cmd, sudo).await?;
-    let (cwd, rest) = out.split_once('\n').unwrap_or((out.as_str(), ""));
+    let (cwd, rest) = out.split_once('\0').ok_or("Invalid directory listing")?;
+    let cwd = cwd.strip_suffix('\n').unwrap_or(cwd);
     let mut entries: Vec<Entry> = rest
         .split('\0')
         .filter(|r| !r.is_empty())
@@ -115,14 +116,6 @@ pub async fn write_text(
 }
 
 #[tauri::command]
-pub async fn make_dir(state: State<'_, AppState>, id: String, path: String, sudo: bool) -> Res<()> {
-    conn(&state, &id)?
-        .run_ok_ui(&format!("mkdir -p -- {}", sq(&path)), sudo)
-        .await
-        .map(|_| ())
-}
-
-#[tauri::command]
 pub async fn delete_path(
     state: State<'_, AppState>,
     id: String,
@@ -134,41 +127,4 @@ pub async fn delete_path(
         .run_ok_ui(&format!("rm -rf -- {}", sq(&path)), sudo)
         .await
         .map(|_| ())
-}
-
-#[tauri::command]
-pub async fn rename_path(
-    state: State<'_, AppState>,
-    id: String,
-    from: String,
-    to: String,
-    sudo: bool,
-) -> Res<()> {
-    guard_path(&from)?;
-    conn(&state, &id)?
-        .run_ok_ui(&format!("mv -- {} {}", sq(&from), sq(&to)), sudo)
-        .await
-        .map(|_| ())
-}
-
-#[tauri::command]
-pub async fn upload(
-    state: State<'_, AppState>,
-    id: String,
-    local: String,
-    remote: String,
-    sudo: bool,
-) -> Res<()> {
-    conn(&state, &id)?.upload(&local, &remote, sudo).await
-}
-
-#[tauri::command]
-pub async fn download(
-    state: State<'_, AppState>,
-    id: String,
-    remote: String,
-    local: String,
-    sudo: bool,
-) -> Res<()> {
-    conn(&state, &id)?.download(&remote, &local, sudo).await
 }

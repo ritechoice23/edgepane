@@ -85,10 +85,13 @@ pub(super) fn log_script(q: &LogQ) -> Res<String> {
         return all_logs_script(q, lines, &grep, fetch);
     }
     if !q.file.is_empty() {
-        if !LOG_FILES.contains(&q.file.as_str()) {
+        if !LOG_FILES.contains(&q.file.as_str()) && !(q.file.starts_with('/')
+            && q.file.to_ascii_lowercase().ends_with(".log")
+            && !q.file.split('/').any(|part| part == "." || part == ".." || part.contains('\0'))) {
             return Err("That log file is not available".into());
         }
-        return Ok(format!("tail -n {} -- {}{grep} | tail -n {lines}", fetch.max(20000), sq(&q.file)));
+        let path = sq(&q.file);
+        return Ok(format!("[ -f {path} ] && [ -r {path} ] || {{ echo 'Log is not a readable regular file' >&2; exit 1; }}; tail -n {} -- {path}{grep} | tail -n {lines}", fetch.max(20000)));
     }
     let unit = if q.unit.is_empty() {
         String::new()

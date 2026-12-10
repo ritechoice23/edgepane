@@ -173,7 +173,7 @@ export default function Spotlight({ session, elevated, openApp, onHome, onSettin
       .slice(0, 4)
       .forEach((u) => out.push({ key: "u" + u.name, group: "Users", label: u.name, sub: u.system ? "System account" : "User account", app: "users", run: () => openApp("users") }));
     files.slice(0, 12).forEach((p) =>
-      out.push({ key: "f" + p, group: "Files", label: p.split("/").pop() || p, sub: dirname(p), app: "files", run: () => openApp("files", { startPath: dirname(p) }) })
+      out.push({ key: "f" + p, group: "Files", label: p.split("/").pop() || p, sub: dirname(p), app: "files", run: () => openApp("files", { startPath: dirname(p), revealName: p.split("/").pop() }) })
     );
     if (t.length >= MIN_REMOTE && !t.startsWith("/")) {
       logs.slice(-6).reverse().forEach((l, n) => {

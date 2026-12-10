@@ -3,6 +3,7 @@
 import type { AuditIn } from "./types/core.ts";
 import type { ConfChange } from "./types/manage.ts";
 import type { F2bAction, F2bJailCfg, NewRule, RuleRef } from "./types/security.ts";
+import type { FileAction, FileTransfer } from "./types/files.ts";
 
 const cap = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : "");
 const list = (a: string[] | null | undefined, n = 4) => (Array.isArray(a) ? (a.length > n ? `${a.slice(0, n).join(", ")} +${a.length - n}` : a.join(", ")) : "");
@@ -23,11 +24,9 @@ const spec = <A extends unknown[]>(category: string, fn: (...args: A) => AuditPa
 export const AUDITED: Record<string, AuditSpec> = {
   killProcess: spec("process", (pid: number | string, sig: string) => [`Sent ${sig} to process ${pid}`, String(pid)]),
   writeText: spec("files", (path: string, content: string) => ["Edited file", path, `${String(content).length} characters`]),
-  makeDir: spec("files", (path: string) => ["Created folder", path]),
   deletePath: spec("files", (path: string) => ["Deleted", path]),
-  renamePath: spec("files", (from: string, to: string) => ["Renamed", `${from} → ${to}`]),
-  upload: spec("files", (local: string, remote: string) => ["Uploaded file", remote, String(local).split(/[\\/]/).pop()]),
-  download: spec("files", (remote: string, local: string) => ["Downloaded file", remote, String(local).split(/[\\/]/).pop()]),
+  fileAction: spec("files", (action?: FileAction) => [`${cap(action?.kind ?? "file")} item`, action && "to" in action ? action.to : action?.path]),
+  fileTransfer: spec("files", (request?: FileTransfer) => [`${request?.upload ? "Uploaded" : "Downloaded"} ${request?.directory ? "folder" : "file"}`, request?.remote]),
   pathPerms: spec("files", (path: string, mode?: string | null, owner?: string | null, group?: string | null, recursive?: boolean) => ["Changed permissions", path, [mode && `mode ${mode}`, owner && `owner ${owner}`, group && `group ${group}`, recursive && "recursive"].filter(Boolean).join(", ")]),
   serviceAction: spec("services", (unit: string, action: string) => [`${cap(action)} ${String(unit).replace(/\.service$/, "")}`, unit]),
   unitsApply: spec("services", (units: string[], mode: string) => [`${cap(mode)} ${list(units)}`, list(units)]),

@@ -13,6 +13,7 @@ export type AppId =
 /** Extra props an app is opened with (a start folder, a log search...). `n` changes on every re-open so a running window notices. */
 export interface AppLaunchProps {
   startPath?: string;
+  revealName?: string;
   /** a file to open in the editor */
   path?: string;
   /** the folder a terminal starts in */

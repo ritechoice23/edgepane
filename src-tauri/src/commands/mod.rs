@@ -33,6 +33,7 @@ pub struct AppState {
     reqs: Mutex<HashMap<String, ConnectReq>>,
     /// local port forwards that are running, keyed `connection|tunnel`
     pub(crate) tunnels: Mutex<HashMap<String, crate::tunnels::Running>>,
+    transfers: Mutex<HashMap<String, tokio::sync::watch::Sender<bool>>>,
 }
 
 impl AppState {
@@ -53,6 +54,7 @@ impl AppState {
             db: Default::default(),
             reqs: Mutex::new(HashMap::new()),
             tunnels: Mutex::new(HashMap::new()),
+            transfers: Mutex::new(HashMap::new()),
         }
     }
 
@@ -143,12 +145,14 @@ pub(crate) fn safe_name(s: &str) -> bool {
 }
 
 mod files;
+mod file_manager;
 mod services;
 mod packages;
 mod profiles;
 mod sudo;
 
 pub use files::*;
+pub use file_manager::*;
 pub use services::*;
 pub use packages::*;
 pub use profiles::*;

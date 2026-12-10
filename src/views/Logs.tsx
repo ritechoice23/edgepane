@@ -104,6 +104,7 @@ export default function Logs({ session, active, elevated, query }: AppViewProps)
     <div className="obs">
       <div className="logbar">
         <select value={file} onChange={(e) => setFile(e.target.value)} title="Where to read from">
+          {file && !FILES.some(([value]) => value === file) && <option value={file}>{file}</option>}
           {FILES.map(([v, l]) => (
             <option key={v} value={v}>
               {l}

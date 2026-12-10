@@ -18,6 +18,10 @@ use tokio::sync::mpsc;
 
 use crate::store::Store;
 
+#[cfg(test)]
+#[path = "ssh_file_transfer_test.rs"]
+mod file_transfer_test;
+
 // ---------------------------------------------------------------- known hosts
 
 /// Trust-on-first-use host key store: `host:port` -> SHA256 fingerprint.
@@ -673,47 +677,108 @@ impl Conn {
 
     // -------------------------------------------------------------- transfers
 
-    /// Stream a local file to `remote` (via `cat`), optionally under sudo.
-    pub async fn upload(&self, local: &str, remote: &str, sudo: bool) -> Result<(), String> {
-        let file = tokio::fs::File::open(local).await.map_err(|e| e.to_string())?;
-        let (line, prefix) = self.wrap_ui(&atomic_write_script(remote), sudo);
-        let mut ch = self.handle.channel_open_session().await.map_err(|e| e.to_string())?;
-        ch.exec(true, line.as_str()).await.map_err(|e| e.to_string())?;
-        if !prefix.is_empty() {
-            ch.data(&prefix[..]).await.map_err(|e| e.to_string())?;
-        }
-        ch.data(file).await.map_err(|e| e.to_string())?;
-        ch.eof().await.map_err(|e| e.to_string())?;
-        let (mut code, mut err) = (None, Vec::new());
-        while let Some(msg) = ch.wait().await {
-            match msg {
-                ChannelMsg::ExtendedData { data, .. } => err.extend_from_slice(&data[..]),
-                ChannelMsg::ExitStatus { exit_status } => code = Some(exit_status),
-                _ => {}
-            }
-        }
-        if code == Some(0) { Ok(()) } else { Err(String::from_utf8_lossy(&err).trim().to_string()) }
-    }
-
-    /// Stream `remote` (via `cat`) into a local file, optionally under sudo.
-    pub async fn download(&self, remote: &str, local: &str, sudo: bool) -> Result<(), String> {
+    pub async fn transfer_file(
+        &self,
+        request: &crate::commands::TransferRequest,
+        sudo: bool,
+        mut cancel: tokio::sync::watch::Receiver<bool>,
+        progress: impl Fn(u64, u64),
+    ) -> Result<(), String> {
         use std::io::Write;
-        let mut file = std::fs::File::create(local).map_err(|e| e.to_string())?;
-        let (line, prefix) = self.wrap_ui(&format!("cat {}", sq(remote)), sudo);
-        let stdin = if prefix.is_empty() { None } else { Some(prefix) };
-        let (mut err, mut werr) = (Vec::new(), None);
-        let code = self
-            .exec_with(&line, stdin, |s, d| match s {
-                Stream::Out => {
-                    if werr.is_none() {
-                        if let Err(e) = file.write_all(d) { werr = Some(e.to_string()); }
+        use tokio::io::AsyncReadExt;
+
+        let local = std::path::Path::new(&request.local);
+        let mut source = if request.upload {
+            let metadata = tokio::fs::symlink_metadata(local).await.map_err(|e| e.to_string())?;
+            if !metadata.is_file() { return Err("Choose a regular local file".into()); }
+            Some(tokio::fs::File::open(local).await.map_err(|e| e.to_string())?)
+        } else { None };
+        let total = match &source {
+            Some(file) => file.metadata().await.map_err(|e| e.to_string())?.len(),
+            None => request.size,
+        };
+        let mut staged = if request.upload { None } else {
+            if !request.replace && local.symlink_metadata().is_ok() {
+                return Err("Destination already exists".into());
+            }
+            let parent = local.parent().ok_or("Choose a local destination folder")?;
+            Some(tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?)
+        };
+        let command = if request.upload {
+            let check = crate::commands::upload_check(&request.remote, request.replace);
+            tokio::select! {
+                _ = cancel.changed() => return Err("Transfer canceled".into()),
+                result = self.run_ok_ui(&check, sudo) => { result?; }
+            }
+            crate::commands::upload_script(&request.remote, total, request.replace)
+        } else {
+            let path = sq(&request.remote);
+            format!("[ -f {path} ] || {{ echo 'Choose a regular remote file' >&2; exit 1; }}; cat -- {path}")
+        };
+        let (line, prefix) = self.wrap_ui(&command, sudo);
+        let mut channel = self.handle.channel_open_session().await.map_err(|e| e.to_string())?;
+        progress(0, total);
+        let result = tokio::select! {
+            biased;
+            _ = cancel.changed() => Err("Transfer canceled".to_string()),
+            result = async {
+                channel.exec(true, line.as_str()).await.map_err(|e| e.to_string())?;
+                if !prefix.is_empty() {
+                    channel.data(&prefix[..]).await.map_err(|e| e.to_string())?;
+                }
+                let mut bytes = 0;
+                let mut reported = std::time::Instant::now();
+                if let Some(source) = &mut source {
+                    let mut chunk = vec![0; 128 * 1024];
+                    loop {
+                        let len = source.read(&mut chunk).await.map_err(|e| e.to_string())?;
+                        if len == 0 { break; }
+                        channel.data(&chunk[..len]).await.map_err(|e| e.to_string())?;
+                        bytes += len as u64;
+                        if reported.elapsed() >= Duration::from_millis(150) {
+                            progress(bytes, total);
+                            reported = std::time::Instant::now();
+                        }
                     }
                 }
-                Stream::Err => err.extend_from_slice(d),
-            })
-            .await?;
-        if let Some(e) = werr { return Err(e); }
-        if code == Some(0) { Ok(()) } else { Err(String::from_utf8_lossy(&err).trim().to_string()) }
+                if request.upload {
+                    channel.eof().await.map_err(|e| e.to_string())?;
+                }
+                let (mut code, mut error) = (None, Vec::new());
+                while let Some(message) = channel.wait().await {
+                    match message {
+                        ChannelMsg::Data { data } => {
+                            if let Some(file) = &mut staged {
+                                file.write_all(&data).map_err(|e| e.to_string())?;
+                                bytes += data.len() as u64;
+                                if reported.elapsed() >= Duration::from_millis(150) {
+                                    progress(bytes, total);
+                                    reported = std::time::Instant::now();
+                                }
+                            }
+                        }
+                        ChannelMsg::ExtendedData { data, .. } if error.len() < 4096 => error.extend_from_slice(&data),
+                        ChannelMsg::ExitStatus { exit_status } => code = Some(exit_status),
+                        _ => {}
+                    }
+                }
+                if code != Some(0) {
+                    let error = String::from_utf8_lossy(&error);
+                    return Err(if error.trim().is_empty() { "Transfer did not finish".into() } else { error.trim().to_owned() });
+                }
+                if let Some(file) = staged.take() {
+                    file.as_file().sync_all().map_err(|e| e.to_string())?;
+                    let saved = if request.replace { file.persist(local) } else { file.persist_noclobber(local) };
+                    saved.map_err(|e| if e.error.kind() == std::io::ErrorKind::AlreadyExists {
+                        "Destination already exists".into()
+                    } else { e.error.to_string() })?;
+                }
+                progress(bytes, bytes);
+                Ok(())
+            } => result,
+        };
+        if result.is_err() { let _ = channel.close().await; }
+        result
     }
 
     /// Run `cmd` and write its stdout to a local file (backups). Returns stderr text on failure.
