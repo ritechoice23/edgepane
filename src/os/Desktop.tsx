@@ -246,8 +246,6 @@ export default function Desktop({ session, onDisconnect, active = true, servers 
     <div className="os">
       <TopBar
         session={session}
-        wins={wins}
-        focusId={focusId}
         elevated={elevated}
         setElevated={setElevated}
         onDisconnect={onDisconnect}
