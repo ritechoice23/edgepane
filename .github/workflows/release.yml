@@ -1,6 +1,6 @@
 name: Release
 
-# Push a tag like v0.4.0 to build EdgePane for Windows, macOS and Linux and attach everything to a DRAFT release.
+# Push a tag like v0.5.0 to build EdgePane for Windows, macOS and Linux and attach everything to a DRAFT release.
 # Run it by hand (Actions -> Release -> Run workflow) to prove all three platforms build and sign without publishing.
 
 on:

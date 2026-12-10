@@ -1,6 +1,6 @@
 export const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL ?? "https://edgepane.zionstack.com").replace(/\/$/, "");
 export const SITE_NAME = "EdgePane";
-export const VERSION = "0.4.0";
+export const VERSION = "0.5.0";
 export const REPO = "https://github.com/ritechoice23/edgepane";
 export const RELEASE_URL = `${REPO}/releases/latest`;
 const ASSET_URL = `${REPO}/releases/download/v${VERSION}`;
