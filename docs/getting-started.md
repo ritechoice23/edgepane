@@ -4,12 +4,12 @@
 
 | | Supported |
 |---|---|
-| **Computer running EdgePane** | Windows 10/11 x64 (the tested target). macOS and Linux builds are not yet tested or published. |
+| **Computer running EdgePane** | Windows 10/11 x64 is the tested target. Preview installers are available for macOS (Apple silicon and Intel) and Linux x64. |
 | **Servers it manages** | Linux over SSH with `systemd` and GNU userland. Tested paths: Ubuntu/Debian (`apt`, UFW) and Fedora/RHEL family (`dnf`, firewalld). |
 
 ## First connection
 
-1. Build EdgePane from source (see the [README](../README.md#build-from-source)). There is no published installer yet.
+1. Download and install EdgePane for your platform from [↗](https://github.com/ritechoice23/edgepane/releases/latest) **GitHub Releases**.
 2. **Add a server:** host, port, user, and a password, SSH key or your SSH agent.
    - A server behind a bastion can be reached "through" another saved server.
    - `Import servers` finds the hosts in your `~/.ssh/config`, PuTTY and FileZilla, or reads a CSV/JSON file. Saved passwords can come too, into the encrypted vault.

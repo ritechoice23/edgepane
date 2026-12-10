@@ -49,7 +49,7 @@ export default function Home() {
                 <a className="btn btn-primary" href={DOWNLOAD_URL}>Download for Windows</a>
                 <a className="btn btn-secondary" href={REPO} target="_blank" rel="noopener">View source</a>
               </div>
-              <p className="meta">v{VERSION} public preview. Windows only for now. Free and open source.</p>
+              <p className="meta">v{VERSION} public preview. Windows, macOS, and Linux. Free and open source.</p>
             </div>
             <ul className="facts">
               <li>Connects over SSH</li>
@@ -184,18 +184,18 @@ export default function Home() {
           <div className="dl-grid">
             <div>
               <h2 id="dl-title">Get EdgePane.</h2>
-              <p className="lead">EdgePane is a v0.3 public preview, Windows only for now. Expect rough edges and test on a non-production server first.</p>
+              <p className="lead">EdgePane is a public preview. Get the Windows installer here, or open the latest release for macOS and Linux packages.</p>
               <div className="actions">
-                <a className="btn btn-primary" href={DOWNLOAD_URL}>Download installer</a>
-                <a className="btn btn-secondary" href={`${REPO}/releases`} target="_blank" rel="noopener">All releases</a>
+                <a className="btn btn-primary" href={DOWNLOAD_URL}>Download for Windows</a>
+                <a className="btn btn-secondary" href={`${REPO}/releases/latest`} target="_blank" rel="noopener">All platforms</a>
               </div>
             </div>
             <dl className="spec">
               <div><dt>Version</dt><dd>{VERSION}</dd></div>
-              <div><dt>Runs on</dt><dd>Windows 10 and 11, x64</dd></div>
+              <div><dt>Runs on</dt><dd>Windows x64, macOS, and Linux x64</dd></div>
               <div><dt>Manages</dt><dd>Linux servers with systemd, over SSH</dd></div>
               <div><dt>Updates</dt><dd>Signed, in the background</dd></div>
-              <div><dt>Size</dt><dd>About 7 MB</dd></div>
+              <div><dt>Windows installer</dt><dd>About 7 MB</dd></div>
               <div><dt>License</dt><dd>MIT</dd></div>
             </dl>
           </div>
