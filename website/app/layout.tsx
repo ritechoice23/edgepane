@@ -1,7 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { GeistSans } from "geist/font/sans";
 import { GeistMono } from "geist/font/mono";
-import { AUTHOR, AUTHOR_URL, DESCRIPTION, REPO, SITE_NAME, SITE_URL, TITLE, VERSION } from "@/lib/site";
+import { AUTHOR, AUTHOR_URL, DESCRIPTION, RELEASE_URL, REPO, SITE_NAME, SITE_URL, TITLE, VERSION } from "@/lib/site";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -15,7 +15,7 @@ export const metadata: Metadata = {
   keywords: [
     "server management app",
     "Linux server GUI",
-    "SSH client for Windows",
+    "SSH client for Windows, macOS, and Linux",
     "manage Linux servers from desktop",
     "agentless server management",
     "MCP server for AI agents",
@@ -69,7 +69,7 @@ const jsonLd = {
       license: "https://opensource.org/licenses/MIT",
       url: SITE_URL,
       image: `${SITE_URL}/opengraph-image.png`,
-      downloadUrl: `${REPO}/releases/latest`,
+      downloadUrl: RELEASE_URL,
       offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
       author: { "@id": `${SITE_URL}/#org` },
     },

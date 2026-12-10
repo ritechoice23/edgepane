@@ -1,5 +1,5 @@
 import Image from "next/image";
-import { DOWNLOAD_URL, NAV, REPO } from "@/lib/site";
+import { NAV, REPO } from "@/lib/site";
 
 export function Nav() {
   return (
@@ -16,7 +16,7 @@ export function Nav() {
         </nav>
         <div className="header-cta">
           <a className="btn btn-sm btn-secondary" href={REPO} target="_blank" rel="noopener">GitHub</a>
-          <a className="btn btn-sm btn-primary" href={DOWNLOAD_URL}>Download</a>
+          <a className="btn btn-sm btn-primary" href="#download">Download</a>
         </div>
       </div>
     </header>

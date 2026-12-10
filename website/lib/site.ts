@@ -2,7 +2,30 @@ export const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL ?? "https://edgepane.z
 export const SITE_NAME = "EdgePane";
 export const VERSION = "0.4.0";
 export const REPO = "https://github.com/ritechoice23/edgepane";
-export const DOWNLOAD_URL = `${REPO}/releases/download/v${VERSION}/EdgePane_${VERSION}_x64-setup.exe`;
+export const RELEASE_URL = `${REPO}/releases/latest`;
+const ASSET_URL = `${REPO}/releases/download/v${VERSION}`;
+
+export const DOWNLOADS = [
+  {
+    platform: "Windows",
+    architecture: "Windows 10 and 11 · x64",
+    files: [{ label: "Installer (.exe)", href: `${ASSET_URL}/EdgePane_${VERSION}_x64-setup.exe` }],
+  },
+  {
+    platform: "macOS",
+    architecture: "Apple silicon and Intel",
+    files: [{ label: "Disk image (.dmg)", href: `${ASSET_URL}/EdgePane_${VERSION}_universal.dmg` }],
+  },
+  {
+    platform: "Linux",
+    architecture: "x64",
+    files: [
+      { label: "AppImage", href: `${ASSET_URL}/EdgePane_${VERSION}_amd64.AppImage` },
+      { label: ".deb", href: `${ASSET_URL}/EdgePane_${VERSION}_amd64.deb` },
+      { label: ".rpm", href: `${ASSET_URL}/EdgePane-${VERSION}-1.x86_64.rpm` },
+    ],
+  },
+];
 export const AUTHOR = "RTI Ritechoice Technology and Innovation";
 export const AUTHOR_URL = "https://x.com/riteChoice23";
 
@@ -45,7 +68,7 @@ export const APPS: { name: string; blurb: string }[] = [
 export const FAQS: { q: string; a: string }[] = [
   { q: "Do I need to install anything on my server?", a: "No. EdgePane connects over SSH and runs ordinary commands. There is no agent or control panel to install on the server." },
   { q: "Is it free?", a: "Yes. EdgePane is open source under the MIT license, and there is no account to create." },
-  { q: "Does it run on macOS or Linux?", a: "Yes. GitHub Releases offers preview installers for macOS (Apple silicon and Intel) and Linux x64. Windows 10 and 11 on x64 is the tested target." },
+  { q: "Which desktop platforms does EdgePane run on?", a: "EdgePane is available for Windows 10 and 11 (x64), macOS (Apple silicon and Intel), and Linux (x64)." },
   { q: "Which servers can it manage?", a: "Linux servers with systemd and GNU userland, over SSH. The tested paths are Ubuntu and Debian (apt, UFW) and the Fedora and RHEL family (dnf, firewalld)." },
   { q: "Where are my passwords stored?", a: "Only if you tick \"Save the login\", and then in an encrypted vault protected by a master password you choose. Nothing is saved by default." },
   { q: "What can an AI agent do on my servers?", a: "Nothing until you turn agents on. They start at Look only, which cannot change anything. At every level, running a shell command asks first, private keys, /etc/shadow and .env files cannot be read, and every action is logged." },
