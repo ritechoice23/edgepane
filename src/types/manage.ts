@@ -129,6 +129,28 @@ export interface Repos {
   repos: Repo[];
 }
 
+/** A known package-manager failure found in a job's log, and the repair EdgePane can run for it. */
+export interface JobFix {
+  id: string;
+  title: string;
+  detail: string;
+  /** Repository address for "disable-repo"; null for the rest. */
+  target: string | null;
+  /** The repositories it is about (an address, or a section name on dnf); empty for system-wide fixes. */
+  repos: string[];
+}
+
+/** What refreshing the package lists says about the repositories. */
+export interface RepoCheck {
+  /** Every repository refreshed without complaint. */
+  ok: boolean;
+  fixes: JobFix[];
+  /** The end of what the package manager printed. */
+  output: string;
+  /** Unix seconds. */
+  checkedAt: number;
+}
+
 export interface Cert {
   /** Primary certificate file (the full chain when there is one). */
   path: string;

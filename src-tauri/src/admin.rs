@@ -565,7 +565,11 @@ fn repo_file_ok(path: &str) -> bool {
 #[tauri::command]
 pub async fn repos_list(state: State<'_, AppState>, id: String) -> Res<Repos> {
     let c = conn(&state, &id)?;
-    let pm = detect_pm(&c).await?;
+    list_repos(&c).await
+}
+
+async fn list_repos(c: &Conn) -> Res<Repos> {
+    let pm = detect_pm(c).await?;
     let globs = match pm.as_str() {
         "apt-get" => "/etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources",
         "dnf" | "yum" => "/etc/yum.repos.d/*.repo",
@@ -634,12 +638,16 @@ pub async fn repo_toggle(
     section: Option<String>,
     enable: bool,
 ) -> Res<()> {
-    if !repo_file_ok(&file) {
+    let c = conn(&state, &id)?;
+    toggle_repo(&c, &file, &kind, index, section, enable).await
+}
+
+async fn toggle_repo(c: &Conn, file: &str, kind: &str, index: usize, section: Option<String>, enable: bool) -> Res<()> {
+    if !repo_file_ok(file) {
         return Err("Not a repository file".into());
     }
-    let c = conn(&state, &id)?;
-    let text = read_file(&c, &file).await?;
-    let updated = match kind.as_str() {
+    let text = read_file(c, file).await?;
+    let updated = match kind {
         "list" => toggle_deb_line(&text, index, enable)?,
         "sources" => toggle_sources(&text, index, enable)?,
         "repo" => {
@@ -649,8 +657,141 @@ pub async fn repo_toggle(
         }
         _ => return Err("Unknown repository type".into()),
     };
-    let o = c.run(&format!("cp -p -- {f} {f}.edgepane-bak && cat > {f}", f = sq(&file)), true, Some(updated.into_bytes())).await?;
+    write_repo_file(c, file, updated).await
+}
+
+/// Replace a repository file, keeping the previous version next to it as `.edgepane-bak`.
+async fn write_repo_file(c: &Conn, file: &str, text: String) -> Res<()> {
+    let o = c.run(&format!("cp -p -- {f} {f}.edgepane-bak && cat > {f}", f = sq(file)), true, Some(text.into_bytes())).await?;
     if o.code == Some(0) { Ok(()) } else { Err(fail_text(&o)) }
+}
+
+const STALE: &str = "That repository entry has changed. Reload the list.";
+const MAX_ENTRY: usize = 8 * 1024;
+
+/// The `[name]` of an rpm repo section header line.
+fn section_header(line: &str) -> Option<&str> {
+    let t = line.trim();
+    t.strip_prefix('[')?.strip_suffix(']')
+}
+
+/// Line range of one `[section]` in a .repo file: its header up to (not including) the next header.
+fn section_range(lines: &[&str], name: &str) -> Option<std::ops::Range<usize>> {
+    let start = lines.iter().position(|l| section_header(l) == Some(name))?;
+    let end = lines[start + 1..].iter().position(|l| section_header(l).is_some()).map(|n| start + 1 + n).unwrap_or(lines.len());
+    Some(start..end)
+}
+
+/// The exact text of one repository entry: a line (apt .list), a stanza (.sources) or a section (.repo).
+fn entry_text(kind: &str, text: &str, index: usize, section: Option<&str>) -> Res<String> {
+    match kind {
+        "list" => {
+            let l = text.lines().nth(index).filter(|l| parse_deb_line(l).is_some()).ok_or(STALE)?;
+            Ok(l.trim().to_string())
+        }
+        "sources" => text.split("\n\n").nth(index).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).ok_or_else(|| STALE.into()),
+        "repo" => {
+            let lines: Vec<&str> = text.lines().collect();
+            let r = section_range(&lines, section.ok_or("Missing repository id")?).ok_or(STALE)?;
+            Ok(lines[r].join("\n").trim_end().to_string())
+        }
+        _ => Err("Unknown repository type".into()),
+    }
+}
+
+/// `text` with one repository entry replaced by `new`, after checking `new` is still exactly one entry of the same kind.
+fn replace_entry(kind: &str, text: &str, index: usize, section: Option<&str>, new: &str) -> Res<String> {
+    let new = new.trim();
+    if new.is_empty() || new.len() > MAX_ENTRY || new.contains('\0') {
+        return Err("The entry is empty or too long".into());
+    }
+    let new = new.replace("\r\n", "\n");
+    match kind {
+        "list" => {
+            if new.contains('\n') || parse_deb_line(&new).is_none() {
+                return Err("A repository line is a single line such as: deb https://example.com/apt stable main".into());
+            }
+            let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+            lines.get(index).filter(|l| parse_deb_line(l).is_some()).ok_or(STALE)?;
+            lines[index] = new;
+            Ok(lines.join("\n") + "\n")
+        }
+        "sources" => {
+            if new.lines().any(|l| l.trim().is_empty()) || parse_repos("/etc/apt/sources.list.d/x.sources", &new).len() != 1 {
+                return Err("A .sources entry needs a URIs: line, and it cannot contain blank lines".into());
+            }
+            let mut stanzas: Vec<String> = text.split("\n\n").map(str::to_string).collect();
+            let s = stanzas.get_mut(index).filter(|s| !s.trim().is_empty()).ok_or(STALE)?;
+            *s = new;
+            Ok(stanzas.join("\n\n").trim_end().to_string() + "\n")
+        }
+        "repo" => {
+            let name = section.ok_or("Missing repository id")?;
+            let parsed = parse_repos("/etc/yum.repos.d/x.repo", &new);
+            let one = match parsed.as_slice() {
+                [r] if section_header(new.lines().next().unwrap_or("")).is_some() => r,
+                _ => return Err("A .repo entry is one [section] followed by its settings".into()),
+            };
+            let lines: Vec<&str> = text.lines().collect();
+            let r = section_range(&lines, name).ok_or(STALE)?;
+            let others: Vec<&str> = lines[..r.start].iter().chain(&lines[r.end..]).copied().collect();
+            if one.name != name && others.iter().any(|l| section_header(l) == Some(one.name.as_str())) {
+                return Err(format!("This file already has a repository called [{}]", one.name));
+            }
+            let mut out: Vec<String> = lines[..r.start].iter().map(|l| l.to_string()).collect();
+            out.extend(new.lines().map(str::to_string));
+            // keep a blank line before whatever follows
+            if r.end < lines.len() {
+                out.push(String::new());
+            }
+            out.extend(lines[r.end..].iter().skip_while(|l| l.trim().is_empty()).map(|l| l.to_string()));
+            Ok(out.join("\n") + "\n")
+        }
+        _ => Err("Unknown repository type".into()),
+    }
+}
+
+#[tauri::command]
+pub async fn repo_entry_get(state: State<'_, AppState>, id: String, file: String, kind: String, index: usize, section: Option<String>) -> Res<String> {
+    if !repo_file_ok(&file) {
+        return Err("Not a repository file".into());
+    }
+    let c = conn(&state, &id)?;
+    entry_text(&kind, &read_file(&c, &file).await?, index, section.as_deref())
+}
+
+#[tauri::command]
+pub async fn repo_entry_save(state: State<'_, AppState>, id: String, file: String, kind: String, index: usize, section: Option<String>, text: String) -> Res<()> {
+    if !repo_file_ok(&file) {
+        return Err("Not a repository file".into());
+    }
+    let c = conn(&state, &id)?;
+    let current = read_file(&c, &file).await?;
+    let updated = replace_entry(&kind, &current, index, section.as_deref(), &text)?;
+    write_repo_file(&c, &file, updated).await
+}
+
+pub(crate) fn same_repo_uri(entry: &str, wanted: &str) -> bool {
+    let norm = |u: &str| u.trim().trim_end_matches('/').to_ascii_lowercase();
+    let wanted = norm(wanted);
+    !wanted.is_empty() && entry.split_whitespace().any(|u| norm(u) == wanted)
+}
+
+/// Switch off every enabled entry whose address is `uri` (the one apt complained about). Returns the files changed.
+/// Entries are only commented out / flagged, never deleted, and `repo_toggle` keeps a `.edgepane-bak` copy.
+pub(crate) async fn disable_repos_for(c: &Conn, uri: &str) -> Res<Vec<String>> {
+    let found = list_repos(c).await?;
+    let mut changed: Vec<String> = Vec::new();
+    for r in found.repos.iter().filter(|r| r.enabled && same_repo_uri(&r.uri, uri)) {
+        toggle_repo(c, &r.file, &r.kind, r.index, r.section.clone(), false).await?;
+        if !changed.contains(&r.file) {
+            changed.push(r.file.clone());
+        }
+    }
+    if changed.is_empty() {
+        return Err(format!("{uri} is not an enabled entry in this server's repository files, so there is nothing to turn off here."));
+    }
+    Ok(changed)
 }
 
 #[tauri::command]
@@ -754,6 +895,48 @@ mod tests {
         assert_eq!(r[1].uri, "https://x.com/os");
         let ch = Change { key: "enabled".into(), value: "1".into(), section: Some("epel".into()) };
         assert!(apply_changes(t, Style::Eq, &[ch]).unwrap().contains("[epel]\nname=Extra Packages\nmetalink=https://mirrors.fedoraproject.org/metalink?repo=epel\nenabled = 1\n"));
+    }
+
+    #[test]
+    fn editing_a_list_line() {
+        let t = "# comment\ndeb http://a.com/x y main\n# deb http://b.com/x y main\n";
+        assert_eq!(entry_text("list", t, 1, None).unwrap(), "deb http://a.com/x y main");
+        assert_eq!(entry_text("list", t, 2, None).unwrap(), "# deb http://b.com/x y main");
+        assert!(entry_text("list", t, 0, None).is_err(), "a plain comment is not an entry");
+        let n = replace_entry("list", t, 1, None, "deb [signed-by=/k.gpg] https://a.com/x y main universe").unwrap();
+        assert_eq!(n, "# comment\ndeb [signed-by=/k.gpg] https://a.com/x y main universe\n# deb http://b.com/x y main\n");
+        assert!(replace_entry("list", t, 1, None, "deb http://a.com/x y main\nrm -rf /").is_err());
+        assert!(replace_entry("list", t, 1, None, "not a repository").is_err());
+        assert!(replace_entry("list", t, 0, None, "deb http://a.com/x y main").is_err());
+        assert!(replace_entry("list", t, 9, None, "deb http://a.com/x y main").is_err());
+    }
+
+    #[test]
+    fn editing_a_sources_stanza() {
+        let s = "Types: deb\nURIs: https://a.com\nSuites: x\n\nTypes: deb\nURIs: https://b.com\nSuites: y\nEnabled: no\n";
+        assert_eq!(entry_text("sources", s, 1, None).unwrap(), "Types: deb\nURIs: https://b.com\nSuites: y\nEnabled: no");
+        let n = replace_entry("sources", s, 0, None, "Types: deb\nURIs: https://c.com\nSuites: z\nComponents: main").unwrap();
+        assert!(n.starts_with("Types: deb\nURIs: https://c.com\nSuites: z\nComponents: main\n\nTypes: deb\nURIs: https://b.com"), "{n}");
+        assert!(n.ends_with("Enabled: no\n"));
+        assert!(replace_entry("sources", s, 0, None, "Types: deb\nSuites: z").is_err(), "needs URIs");
+        assert!(replace_entry("sources", s, 0, None, "Types: deb\nURIs: https://c.com\n\nTypes: deb\nURIs: https://d.com").is_err(), "one stanza only");
+    }
+
+    #[test]
+    fn editing_an_rpm_section() {
+        let t = "[epel]\nname=Extra\nbaseurl=https://x.com/epel\nenabled=1\n\n[baseos]\nname=BaseOS\nbaseurl=https://x.com/os\n";
+        assert_eq!(entry_text("repo", t, 0, Some("epel")).unwrap(), "[epel]\nname=Extra\nbaseurl=https://x.com/epel\nenabled=1");
+        assert_eq!(entry_text("repo", t, 0, Some("baseos")).unwrap(), "[baseos]\nname=BaseOS\nbaseurl=https://x.com/os");
+        let n = replace_entry("repo", t, 0, Some("epel"), "[epel]\nname=Extra\nbaseurl=https://mirror.example.com/epel\nenabled=0\ngpgcheck=1").unwrap();
+        assert_eq!(n, "[epel]\nname=Extra\nbaseurl=https://mirror.example.com/epel\nenabled=0\ngpgcheck=1\n\n[baseos]\nname=BaseOS\nbaseurl=https://x.com/os\n");
+        // the last section, and a rename
+        let n = replace_entry("repo", t, 0, Some("baseos"), "[base]\nbaseurl=https://y.com").unwrap();
+        assert!(n.ends_with("\n\n[base]\nbaseurl=https://y.com\n"), "{n}");
+        assert!(replace_entry("repo", t, 0, Some("epel"), "[baseos]\nbaseurl=https://y.com").is_err(), "name already used");
+        assert!(replace_entry("repo", t, 0, Some("epel"), "[a]\nbaseurl=x\n[b]\nbaseurl=y").is_err(), "one section only");
+        assert!(replace_entry("repo", t, 0, Some("epel"), "baseurl=https://y.com").is_err(), "needs a header");
+        assert!(replace_entry("repo", t, 0, Some("gone"), "[gone]\nbaseurl=x").is_err());
+        assert!(replace_entry("list", t, 0, None, &"x".repeat(MAX_ENTRY + 1)).is_err());
     }
 
     #[test]

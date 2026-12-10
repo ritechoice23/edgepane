@@ -50,10 +50,10 @@ export default function Firewall({ session, active, openApp }: FirewallProps) {
     if (active) load();
   }, [active, load]);
 
-  const { job, running, start, dismiss } = useJob((ok) => {
+  const { job, running, start, dismiss, panel } = useJob((ok) => {
     toast(ok ? "Firewall installed" : "That did not finish — see the log", ok ? "info" : "error");
     load();
-  });
+  }, id);
 
   const sshPorts = useMemo(() => (fw?.sshPorts?.length ? fw.sshPorts : [session.port]), [fw, session.port]);
   const sshPort = sshPorts[0];
@@ -157,7 +157,7 @@ export default function Firewall({ session, active, openApp }: FirewallProps) {
       </div>
 
       {error && <div className="error-box pre">{error}</div>}
-      <JobPanel job={job} onDismiss={dismiss} />
+      <JobPanel {...panel} />
       {!fw.active && !none && <div className="warn-box">Turning it on first allows SSH (port {sshPort}) so you stay connected, then applies your rules.</div>}
 
       {!none && (
