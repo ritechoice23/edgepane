@@ -1,28 +1,30 @@
 export const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL ?? "https://edgepane.zionstack.com").replace(/\/$/, "");
 export const SITE_NAME = "EdgePane";
-export const VERSION = "0.6.0";
+export const VERSION = "0.7.0";
 export const REPO = "https://github.com/ritechoice23/edgepane";
 export const RELEASE_URL = `${REPO}/releases/latest`;
-const ASSET_URL = `${REPO}/releases/download/v${VERSION}`;
+// Version-free names, so these links always serve the newest release. The release workflow publishes them
+// (scripts/release-assets.mjs, STABLE_INSTALLERS); only the VERSION above needs a manual bump.
+const ASSET_URL = `${REPO}/releases/latest/download`;
 
 export const DOWNLOADS = [
   {
     platform: "Windows",
     architecture: "Windows 10 and 11 · x64",
-    files: [{ label: "Installer (.exe)", href: `${ASSET_URL}/EdgePane_${VERSION}_x64-setup.exe` }],
+    files: [{ label: "Installer (.exe)", href: `${ASSET_URL}/EdgePane-windows-x64.exe` }],
   },
   {
     platform: "macOS",
     architecture: "Apple silicon and Intel",
-    files: [{ label: "Disk image (.dmg)", href: `${ASSET_URL}/EdgePane_${VERSION}_universal.dmg` }],
+    files: [{ label: "Disk image (.dmg)", href: `${ASSET_URL}/EdgePane-macos-universal.dmg` }],
   },
   {
     platform: "Linux",
     architecture: "x64",
     files: [
-      { label: "AppImage", href: `${ASSET_URL}/EdgePane_${VERSION}_amd64.AppImage` },
-      { label: ".deb", href: `${ASSET_URL}/EdgePane_${VERSION}_amd64.deb` },
-      { label: ".rpm", href: `${ASSET_URL}/EdgePane-${VERSION}-1.x86_64.rpm` },
+      { label: "AppImage", href: `${ASSET_URL}/EdgePane-linux-x64.AppImage` },
+      { label: ".deb", href: `${ASSET_URL}/EdgePane-linux-x64.deb` },
+      { label: ".rpm", href: `${ASSET_URL}/EdgePane-linux-x64.rpm` },
     ],
   },
 ];

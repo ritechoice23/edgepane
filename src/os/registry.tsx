@@ -36,7 +36,7 @@ export interface AppViewProps extends AppLaunchProps {
   winId: string;
   session: Session;
   elevated: boolean;
-  /** the user Files and the Editor act as while sudo is on (null is root) */
+  /** The explicit account choice. With sudo on, Files and the Editor otherwise use root. */
   runAs?: string | null;
   active: boolean;
   focused: boolean;
@@ -152,8 +152,8 @@ import { UiIcon } from "../components/Icons.tsx";
 
 // Every app the "OS" can launch. `single` apps reuse their one window.
 export const APPS: Record<AppId, AppDef> = {
-  files: { title: "Files", icon: "files", color: ["#4aa3ff", "#2f6df0"], w: 860, h: 540, Component: Files, desktop: true },
-  terminal: { title: "Terminal", icon: "terminal", color: ["#3b4252", "#12151c"], w: 780, h: 480, Component: Terminal, desktop: true },
+  files: { title: "Files", icon: "files", color: ["#4aa3ff", "#2f6df0"], w: 760, h: 480, Component: Files, desktop: true },
+  terminal: { title: "Terminal", icon: "terminal", color: ["#3b4252", "#12151c"], w: 780, h: 410, Component: Terminal, desktop: true },
   websites: { title: "Websites", icon: "websites", color: ["#2dd4bf", "#0e8f87"], w: 900, h: 580, Component: Sites, desktop: true, single: true },
   settings: { title: "Server Settings", icon: "settings", color: ["#94a3b8", "#4b5563"], w: 920, h: 600, Component: Settings, desktop: true, single: true },
   cron: { title: "Scheduled Tasks", icon: "clock", color: ["#fb923c", "#c2410c"], w: 860, h: 560, Component: Cron, desktop: true, single: true },
@@ -193,8 +193,8 @@ export interface AppIconProps {
 export function AppIcon({ app, size = 52, glyph }: AppIconProps) {
   const a = APPS[app];
   return (
-    <div className="app-icon" style={{ width: size, height: size, background: `linear-gradient(145deg, ${a.color[0]}, ${a.color[1]})` }}>
+    <span className="app-icon" aria-hidden="true" style={{ width: size, height: size, background: `linear-gradient(145deg, ${a.color[0]}, ${a.color[1]})` }}>
       <UiIcon name={glyph || a.icon} size={size * 0.52} stroke={1.6} />
-    </div>
+    </span>
   );
 }

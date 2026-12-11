@@ -19,7 +19,7 @@ const PlusIcon = () => (
   </svg>
 );
 
-/** Centered server pill + dropdown: switch between open servers, reopen saved ones, add another. */
+/** Switch between open servers, reopen saved ones, or add another. */
 interface ServerSwitcherProps {
   session: Session;
   servers: Session[];
@@ -64,18 +64,17 @@ export function ServerSwitcher({ session, servers, activeId, active, onSwitch, o
 
   const openIds = new Set(servers.map((x) => x.profileId));
   const others = saved.filter((p) => !openIds.has(p.id));
+  const warning = state(session.id);
   const pick = (fn: () => void) => () => {
     setOpen(false);
     fn();
   };
 
   return (
-    <div className="tb-center" ref={ref}>
-      <button className={`server-pill ${open ? "open" : ""}`} onClick={() => setOpen(!open)} title={`Switch server (${formatCombo(keys.serverMenu)})`}>
-        <span className="srv-mark" aria-hidden />
+    <div className="server-switcher" ref={ref}>
+      <button className={`server-pill ${open ? "open" : ""}`} onClick={() => setOpen(!open)} title={`Switch server (${formatCombo(keys.serverMenu)})`} aria-expanded={open}>
         <span className="srv-name">{session.label}</span>
-        {state(session.id) && <i className={`dot ${state(session.id)}`} title={state(session.id) === "bad" ? "Needs attention" : "Has warnings"} />}
-        {servers.length > 1 && <span className="srv-count">{servers.length}</span>}
+        {warning && <span className={`dot ${warning}`} role="img" aria-label={warning === "bad" ? "Needs attention" : "Has warnings"} />}
         <Chevron />
       </button>
       {open && (

@@ -2,6 +2,7 @@
 // Shared by the release workflow's collect step, the manifest builder and the verifier so they cannot disagree.
 //
 //   node scripts/release-assets.mjs collect --version 0.3.0 [--target src-tauri/target] [--out release-assets]
+//   node scripts/release-assets.mjs alias [--dir release-assets]
 
 import { copyFileSync, existsSync, mkdirSync, readdirSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -20,6 +21,36 @@ export const MANUAL_INSTALLERS = [
   { pattern: /_amd64\.deb$/, label: 'Debian package' },
   { pattern: /\.x86_64\.rpm$/, label: 'RPM package' },
 ]
+
+/**
+ * The same installers under names that never change, so a link to
+ * `releases/latest/download/<name>` always serves the newest release and nothing needs bumping.
+ * The README and the website link to exactly these names (release-assets.test.mjs checks they do).
+ * The updater keeps using the versioned files; these copies are for people.
+ */
+export const STABLE_INSTALLERS = [
+  { pattern: /_x64-setup\.exe$/, name: 'EdgePane-windows-x64.exe', label: 'Windows installer' },
+  { pattern: /_universal\.dmg$/, name: 'EdgePane-macos-universal.dmg', label: 'macOS disk image' },
+  { pattern: /_amd64\.AppImage$/, name: 'EdgePane-linux-x64.AppImage', label: 'Linux AppImage' },
+  { pattern: /_amd64\.deb$/, name: 'EdgePane-linux-x64.deb', label: 'Debian package' },
+  { pattern: /\.x86_64\.rpm$/, name: 'EdgePane-linux-x64.rpm', label: 'RPM package' },
+]
+
+/** Which versioned file each stable name is a copy of. Throws when an installer is missing or ambiguous, so a link can never 404. */
+export function stableAliases(names) {
+  const problems = []
+  const aliases = []
+  for (const installer of STABLE_INSTALLERS) {
+    const matches = names.filter(name => installer.pattern.test(name))
+    if (matches.length !== 1) {
+      problems.push(`${installer.label}: expected one file, found ${matches.length}${matches.length ? ` (${matches.join(', ')})` : ''}`)
+      continue
+    }
+    aliases.push({ from: matches[0], to: installer.name })
+  }
+  if (problems.length) throw new Error(`The stable download names cannot be made.\n${problems.join('\n')}`)
+  return aliases
+}
 
 export const REQUIRED_PLATFORMS = UPDATER_ASSETS.flatMap(asset => asset.platforms)
 
@@ -85,12 +116,22 @@ export function collectBundleFiles(target) {
   return files
 }
 
+/** Copy each installer in `dir` to its stable name. Run after the update manifest is written and verified: the manifest lists the versioned files only. */
+function alias(dir) {
+  const names = readdirSync(dir)
+  for (const { from, to } of stableAliases(names)) {
+    copyFileSync(join(dir, from), join(dir, to))
+    console.log(`${to} is a copy of ${from}`)
+  }
+}
+
 function main() {
   const [command, ...rest] = process.argv.slice(2)
   const args = {}
   for (let i = 0; i < rest.length; i += 2) args[rest[i].replace(/^--/, '')] = rest[i + 1]
+  if (command === 'alias') return alias(resolve(args.dir ?? 'release-assets'))
   if (command !== 'collect' || !args.version) {
-    console.error('Usage: node scripts/release-assets.mjs collect --version X.Y.Z [--target src-tauri/target] [--out release-assets]')
+    console.error('Usage: node scripts/release-assets.mjs collect --version X.Y.Z [--target src-tauri/target] [--out release-assets]\n       node scripts/release-assets.mjs alias [--dir release-assets]')
     process.exit(2)
   }
   const version = args.version.replace(/^v/, '')

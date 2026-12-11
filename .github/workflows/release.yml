@@ -129,6 +129,8 @@ jobs:
         with:
           name: release-manifest
           path: release-assets/latest.json
+      - name: Add the version-free copies the README and website link to
+        run: node scripts/release-assets.mjs alias --dir release-assets
       - name: Create the draft release
         if: github.ref_type == 'tag'
         env:

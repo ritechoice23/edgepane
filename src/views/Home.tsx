@@ -72,7 +72,7 @@ interface CardTagging {
   onTags: (next: string[]) => void;
 }
 
-function OpenCard({ s, onEnter, onClose, tagging }: { s: Session; onEnter: (id: string) => void; onClose: (id: string) => void; tagging: CardTagging }) {
+function OpenCard({ s, recent, onEnter, onClose, tagging }: { s: Session; recent: boolean; onEnter: (id: string) => void; onClose: (id: string) => void; tagging: CardTagging }) {
   const alerts = useAlerts(s.id);
 
   // false once a check failed (the server stopped answering)
@@ -114,7 +114,7 @@ function OpenCard({ s, onEnter, onClose, tagging }: { s: Session; onEnter: (id: 
   );
 
   return (
-    <article className={`srv-big ${state === "ok" ? "" : state} ${tagging.selected ? "picked" : ""}`} data-accent={s.accent}>
+    <article className={`srv-big ${state === "ok" ? "" : state} ${recent ? "recent" : ""} ${tagging.selected ? "picked" : ""}`} data-accent={s.accent}>
       <header>
         <input type="checkbox" className="srv-pick" checked={tagging.selected} onChange={tagging.onSelect} aria-label={`Select ${s.label} for actions on several servers`} title="Select, to run a command or update packages on several servers" />
         <BrandIcon id={osBrand(os)} size={36} />
@@ -191,6 +191,7 @@ function greeting() {
 /** The first page: your servers. Everything about the app itself lives in Settings. */
 export interface HomeProps {
   sessions: Session[];
+  recentSessionId: string | null;
   connecting: ConnectingState | null;
   onEnter: (id: string) => void;
   onCloseServer: (id: string) => void;
@@ -202,7 +203,7 @@ export interface HomeProps {
   onSettings: (section?: string) => void;
 }
 
-export default function Home({ sessions, connecting, onEnter, onCloseServer, onConnectProfile, onNewServer, onCancelConnect, onConnected, onAction, onSettings }: HomeProps) {
+export default function Home({ sessions, recentSessionId, connecting, onEnter, onCloseServer, onConnectProfile, onNewServer, onCancelConnect, onConnected, onAction, onSettings }: HomeProps) {
   const toast = useToast();
   const keys = useBindings();
   const [, setPref, resolved] = useThemePref();
@@ -342,7 +343,6 @@ export default function Home({ sessions, connecting, onEnter, onCloseServer, onC
                         )}
                       </div>
                     )}
-                    <span className="grow" />
                     <div className="open-bulk">
                       <span className="muted small">{targets.length ? `${targets.length} selected` : "Tick servers to act on several at once"}</span>
                       <button className="btn sm ghost" onClick={() => setPicked(targets.length ? new Set() : new Set(allIds))}>
@@ -363,7 +363,7 @@ export default function Home({ sessions, connecting, onEnter, onCloseServer, onC
                     <h2>Open now</h2>
                     <div className="srv-big-grid">
                       {visible.map((s) => (
-                        <OpenCard key={s.id} s={s} onEnter={onEnter} onClose={onCloseServer} tagging={{ selected: picked.has(s.id), onSelect: () => tick(s.id), tags: tags[s.key] || [], onTags: (n) => setServerTags(s.key, n) }} />
+                        <OpenCard key={s.id} s={s} recent={s.id === recentSessionId} onEnter={onEnter} onClose={onCloseServer} tagging={{ selected: picked.has(s.id), onSelect: () => tick(s.id), tags: tags[s.key] || [], onTags: (n) => setServerTags(s.key, n) }} />
                       ))}
                     </div>
                   </section>

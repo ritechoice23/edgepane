@@ -160,8 +160,8 @@ export default function Login({ initial, initialError, initialTrust, initialTrus
 
   return (
     <div className="login">
-      <button className="login-back" onClick={onBack}>
-        <UiIcon name="back" size={15} /> Servers
+      <button className="btn login-back" onClick={onBack}>
+        <UiIcon name="back" size={15} /> Back to servers
       </button>
       <form
         className="login-card"
@@ -203,14 +203,14 @@ export default function Login({ initial, initialError, initialTrust, initialTrus
               User
               <input value={form.user} onChange={set("user")} />
             </label>
-            <div className="seg">
-              <button type="button" className={form.auth === "password" ? "on" : ""} onClick={() => setForm({ ...form, auth: "password" })}>
+            <div className="seg login-auth" role="group" aria-label="SSH authentication method">
+              <button type="button" className={form.auth === "password" ? "on" : ""} aria-pressed={form.auth === "password"} onClick={() => setForm({ ...form, auth: "password" })}>
                 Password
               </button>
-              <button type="button" className={form.auth === "key" ? "on" : ""} onClick={() => setForm({ ...form, auth: "key" })}>
+              <button type="button" className={form.auth === "key" ? "on" : ""} aria-pressed={form.auth === "key"} onClick={() => setForm({ ...form, auth: "key" })}>
                 SSH key
               </button>
-              <button type="button" className={form.auth === "agent" ? "on" : ""} onClick={() => setForm({ ...form, auth: "agent" })} title="Use the keys loaded in the Windows OpenSSH agent or Pageant">
+              <button type="button" className={form.auth === "agent" ? "on" : ""} aria-pressed={form.auth === "agent"} onClick={() => setForm({ ...form, auth: "agent" })} title="Use the keys loaded in the Windows OpenSSH agent or Pageant">
                 SSH agent
               </button>
             </div>
@@ -226,11 +226,6 @@ export default function Login({ initial, initialError, initialTrust, initialTrus
               </select>
               {form.jump && <span className="hint">EdgePane signs in to that server first, then reaches this one from it. Its saved login is used.</span>}
             </label>
-            <div className="login-colour">
-              <span>Colour</span>
-              <AccentPicker value={resolveAccent(form.id, form.accent)} onPick={(a) => setForm({ ...form, accent: a })} label="Server colour" />
-              <span className="hint">Shows on this server's top bar, focused window and card, so you can tell servers apart at a glance.</span>
-            </div>
           </div>
         )}
 
@@ -269,17 +264,23 @@ export default function Login({ initial, initialError, initialTrust, initialTrus
           {(save || saved) && form.auth !== "agent" && (
             <label className="check">
               <input type="checkbox" checked={saveLogin} onChange={(e) => setSaveLogin(e.target.checked)} />
-              Save the login on this computer so I don’t have to type it again (stored encrypted in the vault, protected by a master password you choose)
+              Save login in the encrypted vault
             </label>
           )}
         </div>
 
+        {edit && (
+          <details className="login-colour">
+            <summary>Server colour</summary>
+            <AccentPicker value={resolveAccent(form.id, form.accent)} onPick={(a) => setForm({ ...form, accent: a })} label="Server colour" />
+          </details>
+        )}
         {error && <div className="error-box">{error}</div>}
         <button className="btn primary login-go" disabled={!canSubmit || busy}>
           {busy ? "Connecting…" : "Connect"}
         </button>
         {saved && (
-          <button type="button" className="login-edit" onClick={() => setEdit(!edit)}>
+          <button type="button" className="login-edit" aria-expanded={edit} onClick={() => setEdit(!edit)}>
             {edit ? "Hide connection details" : "Edit connection details"}
           </button>
         )}

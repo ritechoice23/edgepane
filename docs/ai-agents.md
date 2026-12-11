@@ -13,7 +13,7 @@ AI agents are optional and **off by default**. When you turn them on, tools such
 | Level | What an agent can do |
 |---|---|
 | **Look only** (default) | Read health, logs, services, files and the activity log. Nothing can be changed. |
-| **Ask me first** | Every change waits in EdgePane for your approval. No answer within 5 minutes counts as no. |
+| **Ask me first** | Every change waits for your approval. Unanswered requests expire after 4 minutes. |
 | **Allow safe changes** | Service start, stop and restart, and file edits run directly (the previous version of an edited file is kept). Running a command still asks first. |
 
 Whatever the level:
@@ -22,6 +22,14 @@ Whatever the level:
 - Private keys, `/etc/shadow` and `.env` files cannot be read by agents.
 - Everything an agent does is recorded in the activity log and listed under **Settings → AI agents**.
 - The token can be replaced at any time with **New token**. Agents that EdgePane set up get the new token automatically.
+
+## Approving a request
+
+When your AI client supports MCP form elicitation, the approval appears in the conversation. Read the action, target server and whether it needs root access before giving a decision. EdgePane also keeps the request in the notification bell. If the request still needs your attention, EdgePane displays an approval panel. On Windows, a background notification opens the relevant request when clicked.
+
+Select **Approve once** or **Decline**. Approval applies to that request, and clicking from another surface cannot run it a second time. Activity shows the approval decision, the execution stage and the final outcome. An approved command or package installation that takes longer than a few seconds returns a job ID. The agent can use `agent_job_status` in the same MCP session to check progress and retrieve the result. If the session ends, check Activity for the final outcome.
+
+For package problems, `package_diagnostics` reads disk usage, package processes and systemd jobs without requesting sudo. On APT servers, `install_package` can install a package and verify its systemd unit after a single approval.
 
 ## How it is protected
 

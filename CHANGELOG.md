@@ -2,6 +2,17 @@
 
 The text under each version heading is what the in-app update card shows (up to eight lines), so keep the first lines short and plain.
 
+## 0.7.0
+
+Review AI requests where you work and follow each action in Activity.
+
+- Approve or decline requests in compatible AI clients or from EdgePane. Windows can open the request from a notification.
+- Follow approvals, progress and final outcomes in Activity. Job output stays with the AI session that started it.
+- Diagnose package problems and approve an APT install with an optional service check in one request.
+- See the outcome of package installs and removals in Activity, including failures.
+- Open terminals as the selected account and keep shell output separate across connected servers.
+- Navigate the refreshed desktop, server switcher and user menu with clearer window titles and keyboard-accessible shortcuts.
+
 ## 0.6.0
 
 A new look, and help when package jobs fail.

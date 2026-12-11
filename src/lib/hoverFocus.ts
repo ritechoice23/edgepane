@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 
 /**
  * Focus follows the pointer: resting the pointer on a window makes it the active one and brings it
- * to the front, exactly as a click would (keyboard, shortcuts and the accent edge move to it).
+ * to the front, exactly as a click would (keyboard focus, shortcuts and the dock indicator).
  * On by default; Settings > Appearance turns it off.
  */
 

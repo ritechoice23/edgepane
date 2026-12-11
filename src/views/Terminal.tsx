@@ -32,7 +32,7 @@ const RC_KEY = "edgepane.term.rightClick";
 const readRc = (): RightClick => (localStorage.getItem(RC_KEY) === "menu" ? "menu" : "paste");
 
 /** One shell per window. `cwd` starts the shell in a folder (e.g. "Terminal here"). */
-export default function Terminal({ session, winId, cwd, cmd, runAs, active, focused, setTitle }: TerminalProps) {
+export default function Terminal({ session, winId, cwd, cmd, active, focused, setTitle }: TerminalProps) {
   const toast = useToast();
   const host = useRef<HTMLDivElement>(null);
   const fitRef = useRef<FitAddon | null>(null);
@@ -48,7 +48,9 @@ export default function Terminal({ session, winId, cwd, cmd, runAs, active, focu
   askRef.current = ask;
   const [picking, setPicking] = useState(false);
 
-  const send = useCallback((text: string) => api.shellInput(session.id, winId, text).catch(() => {}), [session.id, winId]);
+  // Shell events are shared across desktops, whose window ids each start at w1.
+  const term = `${session.id}:${winId}`;
+  const send = useCallback((text: string) => api.shellInput(session.id, term, text).catch(() => {}), [session.id, term]);
 
   const copySelection = useCallback(async () => {
     const x = xtermRef.current;
@@ -69,16 +71,15 @@ export default function Terminal({ session, winId, cwd, cmd, runAs, active, focu
   }, [toast]);
 
   const fillSudo = useCallback(async () => {
-    await api.shellSudoFill(session.id, winId);
+    await api.shellSudoFill(session.id, term);
     tail.current = "";
     setAsk(null);
     xtermRef.current?.focus();
-  }, [session.id, winId]);
+  }, [session.id, term]);
   const fillRef = useRef(fillSudo);
   fillRef.current = fillSudo;
 
   useEffect(() => {
-    const term = winId;
     const el = host.current;
     if (!el) return;
     const xterm = new XTerm({
@@ -122,35 +123,39 @@ export default function Terminal({ session, winId, cwd, cmd, runAs, active, focu
     window.addEventListener("themechange", onTheme);
 
     const unsubs: (() => void)[] = [];
+    let disposed = false;
+    let opened = false;
     let closed = false;
     const decoder = new TextDecoder();
 
     (async () => {
-      unsubs.push(
-        await listen<ShellEvent>("shell-data", (e) => {
-          if (e.payload.term !== term) return;
+      try {
+        const offData = await listen<ShellEvent>("shell-data", (e) => {
+          if (disposed || e.payload.term !== term) return;
           const bytes = Uint8Array.from(atob(e.payload.data), (c) => c.charCodeAt(0));
           xterm.write(bytes);
           // watch for sudo's password prompt (only the end of the output counts)
           tail.current = (tail.current + decoder.decode(bytes, { stream: true })).slice(-400);
           const who = sudoPromptUser(tail.current);
           setAsk(who && who === session.user && !session.isRoot ? who : null);
-        })
-      );
-      unsubs.push(
-        await listen<ShellEvent>("shell-closed", (e) => {
-          if (e.payload.term !== term) return;
+        });
+        if (disposed) return offData();
+        unsubs.push(offData);
+        const offClosed = await listen<ShellEvent>("shell-closed", (e) => {
+          if (disposed || e.payload.term !== term) return;
           closed = true;
           setAsk(null);
           xterm.write("\r\n\x1b[90m[session closed]\x1b[0m\r\n");
-        })
-      );
-      try {
+        });
+        if (disposed) return offClosed();
+        unsubs.push(offClosed);
         await api.shellOpen(session.id, term, xterm.cols, xterm.rows);
-        if (cwd) api.shellInput(session.id, term, ` cd ${quote(cwd)} && clear\n`);
-        if (cmd) api.shellInput(session.id, term, ` ${cmd}\n`);
+        opened = true;
+        if (disposed) return await api.shellClose(session.id, term);
+        if (cwd) await api.shellInput(session.id, term, ` cd ${quote(cwd)} && clear\n`);
+        if (cmd && !disposed && !closed) await api.shellInput(session.id, term, ` ${cmd}\n`);
       } catch (err) {
-        xterm.write(`\x1b[31m${err}\x1b[0m\r\n`);
+        if (!disposed) xterm.write(`\x1b[31m${err}\x1b[0m\r\n`);
       }
     })();
 
@@ -168,17 +173,18 @@ export default function Terminal({ session, winId, cwd, cmd, runAs, active, focu
     ro.observe(el);
 
     return () => {
+      disposed = true;
       ro.disconnect();
       window.removeEventListener("themechange", onTheme);
       title.dispose();
       data.dispose();
       resize.dispose();
       unsubs.forEach((u) => u());
-      if (!closed) api.shellClose(session.id, term).catch(() => {});
+      if (opened && !closed) api.shellClose(session.id, term).catch(() => {});
       xterm.dispose();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [winId, session.id]);
+  }, [term, session.id]);
 
   useEffect(() => {
     if (active) setTimeout(() => fitRef.current?.fit(), 0);

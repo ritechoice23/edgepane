@@ -1,4 +1,5 @@
 use super::*;
+use tauri::{Emitter, Manager};
 
 // The package list lives in catalog.json (embedded below; a copy in the data folder overrides it).
 const BUILTIN_CATALOG: &str = include_str!("../../catalog.json");
@@ -238,6 +239,27 @@ pub async fn apps_catalog(state: State<'_, AppState>, id: String) -> Res<Catalog
     Ok(Catalog { pm, source: source.into(), revision: file.revision, apps })
 }
 
+pub(crate) fn apt_install_command(quoted_packages: &str) -> String {
+    format!("export DEBIAN_FRONTEND=noninteractive; apt-get update -y && apt-get -o DPkg::Lock::Timeout=60 install -y {quoted_packages}")
+}
+
+async fn run_package_job(app: AppHandle, conn: std::sync::Arc<crate::ssh::Conn>, server: crate::store::ConnMeta, job: String, cmd: String, pm: String, packages: Vec<String>, install: bool) {
+    let (code, error) = conn.stream_job(&app, &job, &cmd, true).await;
+    let action = match (install, code == 0) {
+        (true, true) => "Installed packages",
+        (true, false) => "Package install failed",
+        (false, true) => "Removed packages",
+        (false, false) => "Package removal failed",
+    };
+    let detail = error.as_ref().map_or_else(|| format!("{pm}, exit code {code}"), |error| format!("{pm}: {error}"));
+    app.state::<AppState>().store.audit(&crate::store::Audit {
+        ts: crate::store::now(), server: server.key, label: server.label, category: "software".into(),
+        action: action.into(), target: packages.join(", "), ok: code == 0, detail, ..Default::default()
+    });
+    let _ = app.emit("agent-activity", ());
+    let _ = app.emit("job-done", serde_json::json!({ "job": job, "code": code, "error": error }));
+}
+
 #[tauri::command]
 pub async fn app_install(
     app: AppHandle,
@@ -253,14 +275,15 @@ pub async fn app_install(
     let idx = pm_index(&pm).ok_or("Unsupported package manager")?;
     let pk = packages.iter().map(|p| sq(p)).collect::<Vec<_>>().join(" ");
     let cmd = match idx {
-        0 => format!("export DEBIAN_FRONTEND=noninteractive; apt-get update -y && apt-get install -y {pk}"),
+        0 => apt_install_command(&pk),
         1 => format!("{pm} install -y {pk}"),
         2 => format!("pacman -Sy --noconfirm {pk}"),
         3 => format!("apk add {pk}"),
         _ => format!("zypper --non-interactive install {pk}"),
     };
     let c = conn(&state, &id)?;
-    tokio::spawn(async move { c.run_job(&app, &job, &cmd, true).await });
+    let server = crate::store::meta(&state, &id);
+    tokio::spawn(run_package_job(app, c, server, job, cmd, pm, packages, true));
     Ok(())
 }
 
@@ -286,7 +309,8 @@ pub async fn app_remove(
         _ => format!("zypper --non-interactive remove {pk}"),
     };
     let c = conn(&state, &id)?;
-    tokio::spawn(async move { c.run_job(&app, &job, &cmd, true).await });
+    let server = crate::store::meta(&state, &id);
+    tokio::spawn(run_package_job(app, c, server, job, cmd, pm, packages, false));
     Ok(())
 }
 

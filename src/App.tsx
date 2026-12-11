@@ -2,11 +2,12 @@ import { setConnected } from "./appState.ts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, errText, listen } from "./api.ts";
 import type { Alert } from "./types/security.ts";
-import type { ConnectReq, Connected, ConnState, PendingInfo, Profile, Session } from "./types/core.ts";
+import type { ConnectReq, Connected, ConnState, Profile, Session } from "./types/core.ts";
 import { resolveAccent } from "./lib/accent.ts";
 import type { Accent } from "./lib/accent.ts";
 import { connStateText, jumpMessage, parseJumpError } from "./lib/jump.ts";
 import { holdPopup } from "./lib/quiet.ts";
+import { AgentApprovalBanner } from "./components/AgentApproval.tsx";
 import type { NotificationAction } from "./components/Notifications.tsx";
 import { ToastProvider, useToast } from "./components/Toast.tsx";
 import { useVault, VaultProvider } from "./components/Vault.tsx";
@@ -62,6 +63,10 @@ function Shell() {
   const [launch, setLaunch] = useState<LaunchRequest | null>(null);
   const sref = useRef({ sessions, activeId });
   sref.current = { sessions, activeId };
+  const lastActiveId = useRef<string | null>(null);
+  useEffect(() => {
+    if (activeId !== null) lastActiveId.current = activeId;
+  }, [activeId]);
   useEffect(() => setConnected(sessions.length), [sessions]);
   // Connection details live in memory only for this run, so switching back to a server is instant
   // without ever writing a password to disk.
@@ -99,14 +104,6 @@ function Shell() {
   }, [toast]);
 
   // An agent asking permission needs a human, whichever window is in front.
-  useEffect(() => {
-    let off: (() => void) | undefined;
-    const seen = new Set<string>();
-    listen<PendingInfo[]>("agent-approval", (e) => {
-      for (const p of e.payload) if (!seen.has(p.id)) (seen.add(p.id), toast(`An AI agent wants to ${p.summary}. Open the bell to answer.`, "error"));
-    }).then((f) => (off = f)).catch(() => {});
-    return () => off?.();
-  }, [toast]);
 
   const switchTo = useCallback((id: string) => setActiveId(id), []);
   const goHome = useCallback(() => setActiveId(null), []);
@@ -252,6 +249,7 @@ function Shell() {
         <div className="desk-layer active">
           <Home
             sessions={sessions}
+            recentSessionId={lastActiveId.current}
             connecting={connecting}
             onEnter={switchTo}
             onCloseServer={closeSession}
@@ -264,6 +262,7 @@ function Shell() {
           />
         </div>
       )}
+      <AgentApprovalBanner />
       {settings && <SettingsDialog section={settings} onSection={setSettings} onClose={() => setSettings(null)} />}
     </>
   );
