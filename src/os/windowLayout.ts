@@ -1,5 +1,41 @@
+import type { WinState } from "./registry.tsx";
+
 const DESKTOP_GUTTER = 16;
 const CASCADE_STEP = 28;
+const SNAP_EDGE = 24;
+
+export type SnapSide = "left" | "right";
+
+export function snapSideAt(x: number, y: number, desk: Pick<DOMRect, "left" | "right" | "top" | "bottom">): SnapSide | null {
+  if (y < desk.top || y >= desk.bottom) return null;
+  if (x >= desk.left && x < desk.left + SNAP_EDGE) return "left";
+  if (x <= desk.right && x > desk.right - SNAP_EDGE) return "right";
+  return null;
+}
+
+export function snapWindow(windows: WinState[], id: string, side: SnapSide, floatingPosition?: Pick<WinState, "x" | "y">): WinState[] {
+  const target = windows.find((window) => window.id === id && !window.min && !window.closing);
+  if (!target) return windows;
+
+  // A repeated keyboard shortcut restores the floating bounds. A drop always snaps.
+  if (!floatingPosition && !target.max && target.snap === side) {
+    return windows.map((window) => window === target ? { ...window, snap: undefined } : window);
+  }
+
+  let partner: WinState | undefined;
+  for (const window of windows) {
+    if (window !== target && window.max && !window.min && !window.closing && (!partner || window.z > partner.z)) {
+      partner = window;
+    }
+  }
+
+  const opposite = side === "left" ? "right" : "left";
+  return windows.map((window) => {
+    if (window === target) return { ...window, ...floatingPosition, max: false, snap: side };
+    if (window === partner) return { ...window, max: false, snap: opposite };
+    return window;
+  });
+}
 
 /** Leave the shortcuts visible where space permits, then stagger overlapping windows. */
 export function placeWindow(width: number, height: number, launcherRight: number, preferredWidth: number, preferredHeight: number, index: number) {

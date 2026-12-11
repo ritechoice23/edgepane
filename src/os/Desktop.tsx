@@ -15,7 +15,8 @@ import MissionControl from "./MissionControl.tsx";
 import ErrorBoundary from "../components/ErrorBoundary.tsx";
 import ContextMenu from "../components/ContextMenu.tsx";
 import type { ContextMenuItem } from "../components/ContextMenu.tsx";
-import { placeWindow } from "./windowLayout.ts";
+import { placeWindow, snapWindow } from "./windowLayout.ts";
+import type { SnapSide } from "./windowLayout.ts";
 import { terminalStartupCommand } from "../lib/termsudo.ts";
 
 
@@ -46,12 +47,14 @@ export interface DesktopProps {
   onAccent: (id: string, accent: Accent) => void;
   onHome: () => void;
   onAction: (a: NotifAction) => void;
+  dockPins: AppId[];
+  onToggleDockPin: (app: AppId) => void;
   onSettings: (section?: string) => void;
   launch: LaunchRequest | null;
   onLaunched?: () => void;
 }
 
-export default function Desktop({ session, onDisconnect, active = true, servers = [], activeId, onSwitch, onAddServer, onCloseServer, onAccent, onHome, onAction, onSettings, launch, onLaunched }: DesktopProps) {
+export default function Desktop({ session, onDisconnect, active = true, servers = [], activeId, onSwitch, onAddServer, onCloseServer, onAccent, onHome, onAction, dockPins, onToggleDockPin, onSettings, launch, onLaunched }: DesktopProps) {
   const [wins, setWins] = useState<WinState[]>([]);
   const [focusId, setFocusId] = useState<string | null>(null);
   const { elevated, setElevated, toggle: toggleSudo, runAs, setRunAs } = useSudo(session);
@@ -64,6 +67,7 @@ export default function Desktop({ session, onDisconnect, active = true, servers 
   const guards = useRef<Record<string, CloseGuard>>({});
   const deskRef = useRef<HTMLDivElement>(null);
   const iconsRef = useRef<HTMLDivElement>(null);
+  const dockRef = useRef<HTMLElement>(null);
   const winsRef = useRef(wins);
   winsRef.current = wins;
 
@@ -88,11 +92,11 @@ export default function Desktop({ session, onDisconnect, active = true, servers 
   }, [focus]);
 
   const topVisible = (list: WinState[], except?: string): string | null =>
-    list.filter((w) => !w.min && w.id !== except).sort((a, b) => b.z - a.z)[0]?.id ?? null;
+    list.filter((w) => !w.min && !w.closing && w.id !== except).sort((a, b) => b.z - a.z)[0]?.id ?? null;
 
   const openApp = useCallback((app: AppId, props: AppLaunchProps = {}) => {
     const a = APPS[app];
-    const existing = a.single && winsRef.current.find((w) => w.app === app);
+    const existing = a.single && winsRef.current.find((w) => w.app === app && !w.closing);
     zRef.current += 1;
     if (existing) {
       // Re-opening a single-window app with new props (a search hit) hands them to the running window.
@@ -128,17 +132,14 @@ export default function Desktop({ session, onDisconnect, active = true, servers 
   }, [patch]);
 
   const minimize = useCallback((id: string) => {
-    patch(id, { minimizing: true });
-    setTimeout(() => {
-      setWins((l) => {
-        const next = l.map((w) => (w.id === id ? { ...w, min: true, minimizing: false } : w));
-        setFocusId((cur) => (cur === id ? topVisible(next, id) : cur));
-        return next;
-      });
-    }, 220);
+    patch(id, { min: true });
+    setFocusId((cur) => cur === id ? topVisible(winsRef.current, id) : cur);
   }, [patch]);
 
   const toggleMax = useCallback((id: string) => setWins((l) => l.map((w) => (w.id === id ? { ...w, max: !w.max } : w))), []);
+  const applySnap = useCallback((id: string, side: SnapSide, floatingPosition?: Pick<WinState, "x" | "y">) => {
+    setWins((list) => snapWindow(list, id, side, floatingPosition));
+  }, []);
 
   // Show Desktop: hide every window, or bring back the ones it hid.
   const hidden = useRef<string[]>([]);
@@ -204,10 +205,12 @@ export default function Desktop({ session, onDisconnect, active = true, servers 
       else if (id === "maximizeWindow") cur && toggleMax(cur);
       else if (id === "nextWindow") cycle(1);
       else if (id === "prevWindow") cycle(-1);
+      else if (id === "snapWindowLeft") cur && applySnap(cur, "left");
+      else if (id === "snapWindowRight") cur && applySnap(cur, "right");
     };
     window.addEventListener("edgepane:action", on);
     return () => window.removeEventListener("edgepane:action", on);
-  }, [active, openApp, focus, close, minimize, toggleMax, showDesktop, toggleSudo, session.isRoot]);
+  }, [active, openApp, focus, close, minimize, toggleMax, applySnap, showDesktop, toggleSudo, session.isRoot]);
 
   const desktopIcons: DesktopIcon[] = [
     ...APP_LIST.filter(([, a]) => a.desktop).map(([id, a]) => ({ key: id, app: id, label: a.title, props: {} })),
@@ -217,6 +220,10 @@ export default function Desktop({ session, onDisconnect, active = true, servers 
   // Right-click: the menu depends on what was clicked. Windows own their own menus (a window that has none
   // gets no menu at all); only the bare desktop and its icons answer here.
   const closeMenu = useCallback(() => setMenu(null), []);
+  const pinAction = (app: AppId): ContextMenuItem => ({
+    label: dockPins.includes(app) ? "Unpin from Dock" : "Pin to Dock",
+    run: () => onToggleDockPin(app),
+  });
 
   const ctx = (e: ReactMouseEvent<HTMLDivElement>) => {
     const t = e.target as Element;
@@ -232,7 +239,11 @@ export default function Desktop({ session, onDisconnect, active = true, servers 
       const i = desktopIcons.find((d) => d.key === icon.dataset.key);
       if (i) {
         setSelIcon(i.key);
-        setMenu({ x: e.clientX, y: e.clientY, items: [{ label: "Open", run: () => openApp(i.app, i.props) }] });
+        const { left, bottom } = icon.getBoundingClientRect();
+        setMenu({ x: e.clientX || left, y: e.clientY || bottom, items: [
+          { label: "Open", run: () => openApp(i.app, i.props) },
+          i.key !== "home" && pinAction(i.app),
+        ] });
         return;
       }
     }
@@ -256,6 +267,12 @@ export default function Desktop({ session, onDisconnect, active = true, servers 
     { sep: true },
     { label: "Disconnect", run: onDisconnect },
   ];
+
+  const openWindows = wins.filter((w) => !w.closing);
+  const autoHideDock = openWindows.some((w) => w.max && !w.min);
+  const pinnedItems = dockPins.map((app) => ({ app, win: openWindows.find((w) => w.app === app), key: app }));
+  const pinnedWindows = new Set(pinnedItems.map((item) => item.win?.id));
+  const dockItems = [...pinnedItems, ...openWindows.filter((w) => !pinnedWindows.has(w.id)).map((w) => ({ app: w.app, win: w, key: w.id }))];
 
   return (
     <div className="os" data-accent={session.accent}>
@@ -317,6 +334,7 @@ export default function Desktop({ session, onDisconnect, active = true, servers 
               onFocus={() => focus(w.id)}
               onHover={() => hoverFocus(w.id)}
               onChange={(p) => patch(w.id, p)}
+              onSnap={(side, floatingPosition) => applySnap(w.id, side, floatingPosition)}
               onClose={() => close(w.id)}
               onMinimize={() => minimize(w.id)}
               onMaximize={() => toggleMax(w.id)}
@@ -341,28 +359,51 @@ export default function Desktop({ session, onDisconnect, active = true, servers 
           );
         })}
 
-        {wins.length > 0 && (
-          <div className={`dock ${wins.some((w) => w.max && !w.min) ? "auto" : ""}`} onContextMenu={(e) => e.stopPropagation()}>
-            {wins.filter((w) => !w.closing).map((w) => (
-              <button
-                key={w.id}
-                className={`dock-item ${w.min ? "min" : ""} ${focusId === w.id && !w.min ? "on" : ""}`}
-                title={`${w.title}${w.min ? " (minimized)" : ""}`}
-                aria-label={w.title}
-                aria-pressed={focusId === w.id && !w.min}
-                onClick={() => (w.min || focusId !== w.id ? focus(w.id) : minimize(w.id))}
-              >
-                <AppIcon app={w.app} size={34} />
-              </button>
-            ))}
-          </div>
-        )}
-
         {mc && <MissionControl wins={wins} focusId={focusId} focus={focus} close={close} openApp={openApp} onClose={() => setMc(false)} />}
         {spot && <Spotlight session={session} elevated={elevated || session.isRoot} openApp={openApp} onHome={onHome} onSettings={onSettings} onDisconnect={onDisconnect} onClose={() => setSpot(false)} />}
 
-        {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={closeMenu} />}
       </div>
+      {active && dockItems.length > 0 && <div className={`dock-tray${autoHideDock ? " auto-hide" : ""}`} inert={spot || mc}>
+        {autoHideDock && <button
+          type="button"
+          className="dock-handle"
+          title="Show app dock"
+          aria-label="Show app dock"
+          onClick={() => dockRef.current?.querySelector("button")?.focus()}
+        />}
+        <nav ref={dockRef} className="dock" aria-label="App dock" onContextMenu={(e) => e.preventDefault()}>
+          {dockItems.map(({ app, win, key }) => {
+            const selected = !!win && focusId === win.id && !win.min;
+            const title = win ? `${win.title}${win.min ? " (minimized)" : ""}` : `Open ${APPS[app].title}`;
+            return <button
+              key={key}
+              type="button"
+              className={`dock-item ${win ? "running" : ""} ${win?.min ? "min" : ""} ${selected ? "on" : ""}`}
+              title={title}
+              aria-label={title}
+              aria-pressed={win ? selected : undefined}
+              onClick={(e) => {
+                if (e.detail > 0) e.currentTarget.blur();
+                if (!win) openApp(app);
+                else if (selected) minimize(win.id);
+                else focus(win.id);
+              }}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                const { left, bottom } = e.currentTarget.getBoundingClientRect();
+                setMenu({ x: e.clientX || left, y: e.clientY || bottom, items: [
+                  !APPS[app].single && { label: `New ${APPS[app].title} window`, run: () => openApp(app) },
+                  pinAction(app),
+                  win && { label: "Close Window", run: () => close(win.id) },
+                ] });
+              }}
+            >
+              <AppIcon app={app} size={34} />
+            </button>;
+          })}
+        </nav>
+      </div>}
+      {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={closeMenu} />}
     </div>
   );
 }

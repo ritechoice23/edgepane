@@ -1,6 +1,6 @@
 export const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL ?? "https://edgepane.zionstack.com").replace(/\/$/, "");
 export const SITE_NAME = "EdgePane";
-export const VERSION = "0.7.0";
+export const VERSION = "0.8.0";
 export const REPO = "https://github.com/ritechoice23/edgepane";
 export const RELEASE_URL = `${REPO}/releases/latest`;
 // Version-free names, so these links always serve the newest release. The release workflow publishes them

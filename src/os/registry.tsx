@@ -3,6 +3,7 @@ import type { ComponentType, LazyExoticComponent } from "react";
 import type { Session } from "../types/core.ts";
 import type { LogQuery } from "../types/security.ts";
 import type { UiIconName } from "../components/Icons.tsx";
+import type { SnapSide } from "./windowLayout.ts";
 
 /** Every app the desktop can launch. */
 export type AppId =
@@ -70,8 +71,8 @@ export interface WinState {
   z: number;
   min: boolean;
   max: boolean;
+  snap?: SnapSide;
   closing?: boolean;
-  minimizing?: boolean;
 }
 
 /** What a notification's button asks the app shell to do. */
@@ -180,7 +181,7 @@ export const APPS: Record<AppId, AppDef> = {
 
 export const APP_LIST = Object.entries(APPS) as [AppId, AppDef][];
 
-export const isAppId = (s: string): s is AppId => !!(APPS as Record<string, AppDef | undefined>)[s];
+export const isAppId = (s: string): s is AppId => Object.hasOwn(APPS, s);
 
 export const PINNED: AppId[] = ["files", "terminal", "overview", "websites", "services", "firewall", "fail2ban", "certificates", "users", "software", "database", "docker", "kubernetes", "pm2", "backups", "tunnels", "updates", "cron", "monitor", "activity", "logs", "security", "settings"];
 

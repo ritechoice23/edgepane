@@ -16,8 +16,20 @@ import { AppUpdateProvider } from "./appUpdate.tsx";
 import UpdatePrompt from "./components/UpdatePrompt.tsx";
 import SettingsDialog from "./views/SettingsDialog.tsx";
 import Desktop from "./os/Desktop.tsx";
+import { isAppId } from "./os/registry.tsx";
+import type { AppId } from "./os/registry.tsx";
 import { actionForEvent, recorder } from "./shortcuts.ts";
 import { getPref, resolve, setPref } from "./theme.ts";
+
+const DOCK_PINS_KEY = "edgepane.dockPins";
+
+function readDockPins(): AppId[] {
+  try {
+    const pins: unknown = JSON.parse(localStorage.getItem(DOCK_PINS_KEY) ?? "null");
+    if (Array.isArray(pins)) return [...new Set(pins.filter((pin): pin is AppId => typeof pin === "string" && isAppId(pin)))];
+  } catch { /* use the default pins if local preferences are unavailable */ }
+  return ["files", "terminal", "services", "logs"];
+}
 
 /** What a connect attempt used: the full request, or just where a saved server lives (its secrets came from the vault). */
 export type ConnectedReq = ConnectReq | Pick<ConnectReq, "host" | "port" | "user">;
@@ -61,6 +73,13 @@ function Shell() {
   const [settings, setSettings] = useState<string | null>(null); // null | section id of the open Settings dialog
   const [connecting, setConnecting] = useState<ConnectingState | null>(null);
   const [launch, setLaunch] = useState<LaunchRequest | null>(null);
+  const [dockPins, setDockPins] = useState(readDockPins);
+  useEffect(() => {
+    try { localStorage.setItem(DOCK_PINS_KEY, JSON.stringify(dockPins)); } catch { /* this session can still use the dock */ }
+  }, [dockPins]);
+  const toggleDockPin = useCallback((app: AppId) => {
+    setDockPins((pins) => pins.includes(app) ? pins.filter((pin) => pin !== app) : [...pins, app]);
+  }, []);
   const sref = useRef({ sessions, activeId });
   sref.current = { sessions, activeId };
   const lastActiveId = useRef<string | null>(null);
@@ -240,6 +259,8 @@ function Shell() {
             onHome={goHome}
             onSettings={openSettings}
             onAction={runAction}
+            dockPins={dockPins}
+            onToggleDockPin={toggleDockPin}
             launch={launch?.conn === s.id ? launch : null}
             onLaunched={() => setLaunch(null)}
           />
