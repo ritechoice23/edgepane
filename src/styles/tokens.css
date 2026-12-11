@@ -63,7 +63,9 @@
   --h-sm: 22px;
   --h-bar: 28px; /* the desktop top bar */
   --h-title: 36px; /* a window title bar */
-  --bar-edge: 2px; /* the accent line on a focused window and the server strip */
+  --bar-edge: 2px; /* server switcher, cards and dock focus indicator */
+  --h-app-bar: 38px;
+  --h-field: 36px;
 
   /* ---- motion ---- */
   --ease: cubic-bezier(0.22, 0.8, 0.24, 1);
@@ -103,7 +105,6 @@
   --swatch-light-2: #d9dfee;
 
   /* ---- blur ---- */
-  --blur-chrome: 24px;
   --blur-sheet: 28px;
 
   /* brand blue. --accent is a FILL (white text on it passes 4.5:1); --accent-text is the same hue
@@ -140,9 +141,8 @@
   --surface-3: #262c3e;
   --glass: rgba(40, 44, 66, 0.52); /* menus, sheets, spotlight */
   --glass-strong: rgba(30, 33, 48, 0.88);
-  --win-bg: #161a25;
-  --win-bar: #1d2230;
-  --bar-bg: rgba(16, 18, 30, 0.55);
+  --chrome: #1a1f2d;
+  --fleet-card: #1c2235;
   --bar-fg: #eef1fa;
 
   --text: #e8ecf6;
@@ -182,6 +182,7 @@
   --shadow-win: 0 10px 30px rgba(0, 0, 0, 0.45), 0 0 0 0.5px #000, inset 0 1px 0 var(--edge-soft);
   --shadow-win-focus: 0 30px 80px rgba(0, 0, 0, 0.65), 0 0 0 0.5px #000, inset 0 1px 0 var(--edge);
   --shadow-pop: 0 18px 50px rgba(0, 0, 0, 0.55), inset 0 1px 0 var(--edge), inset 0 0 0 1px var(--edge-soft);
+  --shadow-card: 0 3px 10px rgba(0, 0, 0, 0.18);
 
   --desk-fg: #ffffff;
   --desk-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
@@ -221,9 +222,8 @@
   --surface-3: #e1e5f0;
   --glass: rgba(255, 255, 255, 0.55);
   --glass-strong: rgba(255, 255, 255, 0.86);
-  --win-bg: #ffffff;
-  --win-bar: #eff1f8;
-  --bar-bg: rgba(255, 255, 255, 0.5);
+  --chrome: #e8edf8;
+  --fleet-card: #f5f6fc;
   --bar-fg: #1c2132;
 
   --text: #1b2030;
@@ -265,6 +265,7 @@
   --shadow-win: 0 10px 32px rgba(30, 40, 100, 0.26), 0 0 0 0.5px rgba(15, 20, 60, 0.38), inset 0 1px 0 var(--edge);
   --shadow-win-focus: 0 28px 70px rgba(30, 40, 100, 0.38), 0 0 0 0.5px rgba(15, 20, 60, 0.45), inset 0 1px 0 var(--edge);
   --shadow-pop: 0 16px 44px rgba(30, 40, 100, 0.3), inset 0 1px 0 var(--edge), inset 0 0 0 1px var(--edge-soft);
+  --shadow-card: 0 2px 7px rgba(30, 40, 100, 0.09);
 
   --desk-fg: #1b2030;
   --desk-shadow: 0 1px 0 rgba(255, 255, 255, 0.5);

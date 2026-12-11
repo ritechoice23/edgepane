@@ -27,6 +27,16 @@ export const safeUserName = (u: string) => /^[A-Za-z0-9_][A-Za-z0-9._$-]{0,31}$/
  */
 export function switchUserCommand(user: string, isRoot: boolean): string | null {
   if (!safeUserName(user)) return null;
-  if (isRoot) return ` su - ${user}`;
-  return user === "root" ? " sudo -i" : ` sudo -iu ${user}`;
+  if (isRoot) return ` su - '${user}'`;
+  return user === "root" ? " sudo -i" : ` sudo -iu '${user}'`;
+}
+
+/** Tool launches keep their own command or working directory. Plain terminals follow the chosen account. */
+export function terminalStartupCommand(
+  { cmd, cwd }: { cmd?: string; cwd?: string },
+  account: { user: string; isRoot: boolean },
+  selectedUser: string | null,
+): string | undefined {
+  if (cmd !== undefined || cwd || !selectedUser || selectedUser === account.user) return cmd;
+  return switchUserCommand(selectedUser, account.isRoot)?.trim();
 }

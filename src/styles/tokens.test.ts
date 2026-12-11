@@ -58,11 +58,13 @@ for (const [name, t] of Object.entries(themes)) {
   };
 
   // text on the surfaces it is set on
-  for (const bg of ["--surface", "--surface-2", "--bg"]) {
+  for (const bg of ["--surface", "--surface-2", "--bg", "--fleet-card"]) {
     check("--text", bg, 7, "body text");
     check("--text-2", bg, 4.5, "secondary text");
   }
   check("--text-3", "--surface", 3, "tertiary text is metadata only; never the only carrier of meaning");
+  check("--text-3", "--fleet-card", 3, "server card metadata");
+  check("--bar-fg", "--chrome", 7, "toolbar text and icons");
 
   // brand accent: button labels and selected rows
   check("--accent-fg", "--accent", 4.5, "label on a primary button");
@@ -74,13 +76,14 @@ for (const [name, t] of Object.entries(themes)) {
     check(`${c}-fg`, c, 4.5, "label on a solid status fill (danger button, close hover, count badge)");
   }
   check("--accent-text", "--surface", 4.5, "links and accent-coloured text");
-  for (const bg of ["--surface", "--surface-2", "--bg"]) check("--ctl-edge", bg, 3, "the outline of an unchecked checkbox or radio");
+  for (const bg of ["--surface", "--surface-2", "--bg", "--fleet-card"]) check("--ctl-edge", bg, 3, "the outline of an unchecked checkbox or radio");
   check("--agent", "--surface", 4.5, "the AI agent tag");
 
   // server accents: visible as a line on every surface; legible text sits on them
   for (const a of ACCENTS) {
-    check(`--ac-${a}`, "--surface", 3, `${a} accent line on a window`);
-    check(`--ac-${a}`, "--surface-2", 3, `${a} accent line on a title bar or menu`);
+    check(`--ac-${a}`, "--chrome", 3, `${a} on the server switcher`);
+    check(`--ac-${a}`, "--surface-2", 3, `${a} on the dock`);
+    check(`--ac-${a}`, "--fleet-card", 3, `${a} on Home and sign-in cards`);
     const r = ratio(t["--ac-fg"], t[`--ac-${a}`]);
     assert.ok(r >= 4.5, `${name}: --ac-fg on --ac-${a} is ${r.toFixed(2)}:1, needs 4.5:1 (selected icon label)`);
   }

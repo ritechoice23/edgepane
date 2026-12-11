@@ -36,6 +36,7 @@ export interface AppNotification {
   /** set while the alert is snoozed: when it comes back (-1 = when the problem clears) */
   snoozedUntil?: number;
   action: NotificationAction;
+  approval?: PendingInfo;
 }
 
 // One shared store behind the bell, the notification list and the Home page badge:
@@ -76,10 +77,22 @@ function start() {
   if (started) return;
   started = true;
   api.alertsActive().then(setAlerts).catch(() => setAlerts([]));
-  api.agentPending().then((p) => ((approvals = p || []), publish())).catch(() => {});
   try {
     listen<Alert[]>("alerts-changed", (e) => setAlerts(e.payload)).catch(() => {});
-    listen<PendingInfo[] | null>("agent-approval", (e) => ((approvals = e.payload || []), publish())).catch(() => {});
+    let revision = 0;
+    listen<PendingInfo[]>("agent-approval", (e) => {
+      revision += 1;
+      approvals = e.payload;
+      publish();
+    }).then(() => {
+      const initialRevision = revision;
+      return api.agentPending().then((pending) => {
+        if (revision === initialRevision) {
+          approvals = pending;
+          publish();
+        }
+      });
+    }).catch(() => {});
   } catch {
     /* not running inside the desktop shell */
   }
@@ -143,10 +156,11 @@ export function describeApproval(p: PendingInfo): AppNotification {
     severity: "crit",
     title: `An AI agent wants to ${p.summary}`,
     body: p.detail || "It is waiting for you to approve or decline.",
-    server: "",
+    server: p.server,
     ts: p.since,
     resolved: false,
     action: { label: "Review request", page: "agents" },
+    approval: p,
   };
 }
 
@@ -156,6 +170,10 @@ export function useNotifications() {
   const active = [...s.approvals.map(describeApproval), ...s.alerts.map(describeAlert)].sort((a, b) => (a.kind === b.kind ? b.ts - a.ts : a.kind === "approval" ? -1 : 1));
   const done = s.resolved.map(describeAlert);
   return { active, resolved: done, snoozed: s.snoozed.map(describeAlert), count: active.length, crit: active.some((n) => n.severity === "crit") };
+}
+
+export function usePendingApprovals() {
+  return useSyncExternalStore(subscribe, get).approvals;
 }
 
 /** Active alerts across every connected server. Pass a connection id to filter. */

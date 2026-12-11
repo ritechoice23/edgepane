@@ -1,6 +1,6 @@
 [package]
 name = "edgepane"
-version = "0.6.0"
+version = "0.7.0"
 license = "MIT"
 homepage = "https://edgepane.zionstack.com"
 authors = ["RTI Ritechoice Technology and Innovation <daramolatunde23@gmail.com>"]
@@ -27,7 +27,7 @@ futures-util = "0.3"
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "mysql", "mysql-rsa", "postgres"] }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61.2", features = ["Win32_System_DataExchange", "Win32_System_Ole", "Win32_UI_Shell"] }
+windows-sys = { version = "0.61.2", features = ["Win32_System_DataExchange", "Win32_System_Ole", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(windows)'.dev-dependencies]
 windows-sys = { version = "0.61.2", features = ["Win32_System_Memory"] }

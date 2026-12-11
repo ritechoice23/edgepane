@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, errText, listen } from "../api.ts";
+import { api, errText } from "../api.ts";
 import { useToast } from "../components/Toast.tsx";
 import { ago } from "../lib/format.ts";
-import type { AgentInfo, AgentLevel, AuditEntry, PendingInfo } from "../types/core.ts";
+import type { AgentInfo, AgentLevel, AuditEntry } from "../types/core.ts";
+import { AgentApproval } from "../components/AgentApproval.tsx";
+import { usePendingApprovals } from "../notifications.ts";
 import AgentSetup from "./AgentSetup.tsx";
 
 /** Unsaved edits of the agent access settings; the port stays text while it is being typed. */
@@ -26,7 +28,7 @@ export default function Agents({ active }: AgentsProps) {
   const toast = useToast();
   const [info, setInfo] = useState<AgentInfo | null>(null);
   const [draft, setDraft] = useState<AgentDraft | null>(null);
-  const [pending, setPending] = useState<PendingInfo[]>([]);
+  const pending = usePendingApprovals();
   const [recent, setRecent] = useState<AuditEntry[]>([]);
   const [show, setShow] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -48,13 +50,6 @@ export default function Agents({ active }: AgentsProps) {
   useEffect(() => {
     load();
   }, [load]);
-
-  useEffect(() => {
-    let off: (() => void) | undefined;
-    listen<PendingInfo[]>("agent-approval", (e) => setPending(e.payload)).then((f) => (off = f)).catch(() => {});
-    api.agentPending().then(setPending).catch(() => {});
-    return () => off?.();
-  }, []);
 
   useEffect(() => {
     if (!active) return;
@@ -82,7 +77,6 @@ export default function Agents({ active }: AgentsProps) {
     }
   };
 
-  const decide = (id: string, approve: boolean) => api.agentDecide(id, approve).catch((e) => toast(errText(e), "error"));
   const rotate = async () => {
     try {
       // Agents we set up keep working: they get the new token straight away.
@@ -103,23 +97,7 @@ export default function Agents({ active }: AgentsProps) {
         <div className="pref-sec">
           <h3>Waiting for your approval</h3>
           <div className="pref-box">
-            {pending.map((p) => (
-              <div key={p.id} className="approval">
-                <div>
-                  <b>An AI agent wants to {p.summary}</b>
-                  <span className="muted small"> · {ago(p.since)}</span>
-                  {p.detail && <code>{p.detail}</code>}
-                </div>
-                <div className="tl-tags">
-                  <button className="btn" onClick={() => decide(p.id, false)}>
-                    Decline
-                  </button>
-                  <button className="btn primary" onClick={() => decide(p.id, true)}>
-                    Approve
-                  </button>
-                </div>
-              </div>
-            ))}
+            {pending.map((request) => <AgentApproval key={request.id} request={request} />)}
           </div>
         </div>
       )}

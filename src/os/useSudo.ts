@@ -8,7 +8,7 @@ export interface SudoControls {
   elevated: boolean;
   setElevated: (on: boolean) => void;
   toggle: () => void;
-  /** the user they act as while sudo is on; null is root */
+  /** Explicitly chosen account. Null keeps the default for each tool. */
   runAs: string | null;
   setRunAs: (user: string | null) => void;
 }

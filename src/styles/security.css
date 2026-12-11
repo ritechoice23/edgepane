@@ -6,7 +6,6 @@
 .row-inline > input { flex: 1; }
 .modal .seg button { text-transform: none; }
 .check { display: inline-flex; align-items: center; gap: 7px; cursor: pointer; }
-.check input { width: auto; margin: 0; }
 textarea { resize: vertical; }
 
 /* ---- firewall ---- */
@@ -66,7 +65,7 @@ textarea { resize: vertical; }
 
 /* ---- top-bar user menu ---- */
 .user-wrap { position: relative; }
-.user-pop { position: absolute; top: 28px; right: 0; width: 350px; max-width: 92vw; max-height: 78vh; overflow: auto; background: var(--glass); background-image: var(--sheen); -webkit-backdrop-filter: blur(30px) saturate(1.8); backdrop-filter: blur(30px) saturate(1.8); border: 1px solid var(--hair); border-radius: var(--r-md); box-shadow: var(--shadow-pop); z-index: var(--z-menu); animation: pop 0.12s ease-out; color: var(--text); white-space: normal; padding: 4px; }
+.user-pop { position: absolute; top: var(--h-bar); right: 0; width: 350px; max-width: 92vw; max-height: 78vh; overflow: auto; background: var(--surface-2); border: 1px solid var(--hair); border-radius: var(--r-md); box-shadow: var(--shadow-card); z-index: var(--z-menu); animation: pop var(--dur-1) ease-out; color: var(--text); white-space: normal; padding: var(--sp-1); }
 .topbar .user-pop, .topbar .user-pop * { white-space: normal; }
 .user-head { display: flex; align-items: center; gap: 11px; padding: 10px 10px 12px; }
 .user-sec { display: flex; flex-direction: column; gap: 8px; padding: 10px; border-top: 1px solid var(--hair); }
@@ -98,3 +97,21 @@ textarea { resize: vertical; }
 .term-sudo-row { display: flex; align-items: center; gap: 8px; }
 .term-sudo-row input { flex: 1; min-width: 0; }
 .term-sudo kbd { margin-left: 6px; }
+.agent-approval-banner {
+  position: fixed;
+  z-index: var(--z-float);
+  top: calc(var(--h-bar) + 16px);
+  right: 16px;
+  width: min(420px, calc(100vw - 32px));
+  padding: 12px;
+  background: var(--surface-2);
+  color: var(--text);
+  border: 1px solid var(--hair-strong);
+  border-radius: var(--r-md);
+  box-shadow: var(--shadow-pop);
+}
+.agent-approval-banner > [role="status"] { font-weight: 600; padding: 2px 10px 6px; }
+.agent-approval-card { display: grid; gap: 6px; min-width: 0; padding: 10px; border-bottom: 1px solid var(--hair); }
+.agent-approval-card:last-child { border-bottom: 0; }
+.agent-approval-card pre { margin: 0; padding: 8px; max-height: 30vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--surface); border-radius: var(--r-sm); }
+.agent-approval-actions { display: flex; gap: 8px; justify-content: flex-end; }

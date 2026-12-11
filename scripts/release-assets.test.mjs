@@ -3,10 +3,11 @@ import crypto from 'node:crypto'
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { spawnSync } from 'node:child_process'
 import test from 'node:test'
 import { buildUpdateManifest, platformsFromDirectory } from './create-update-manifest.mjs'
 import { cargoVersion, versionProblems } from './check-release-version.mjs'
-import { collectBundleFiles, findUpdaterAssets, isPublishedAsset, missingManualInstallers, releaseName } from './release-assets.mjs'
+import { STABLE_INSTALLERS, collectBundleFiles, findUpdaterAssets, isPublishedAsset, missingManualInstallers, releaseName, stableAliases } from './release-assets.mjs'
 import { checkRelease } from './verify-update-artifacts.mjs'
 
 const files = [
@@ -129,4 +130,49 @@ test('version files must agree with each other, the tag and the changelog', () =
   assert.match(versionProblems({ ...files, tauriConf: '{"version":"0.2.0"}' }, 'v0.3.0').join('\n'), /tauri\.conf\.json says 0\.2\.0/)
   assert.match(versionProblems(files, 'v0.4.0').join('\n'), /tag v0\.4\.0 does not match/)
   assert.match(versionProblems({ ...files, changelog: '## 0.2.0\nOld' }, undefined).join('\n'), /no "## 0\.3\.0" section/)
+})
+
+test('every installer gets a version-free copy, and the updater files and signatures do not', () => {
+  assert.deepEqual(stableAliases(files), [
+    { from: 'EdgePane_0.3.0_x64-setup.exe', to: 'EdgePane-windows-x64.exe' },
+    { from: 'EdgePane_0.3.0_universal.dmg', to: 'EdgePane-macos-universal.dmg' },
+    { from: 'EdgePane_0.3.0_amd64.AppImage', to: 'EdgePane-linux-x64.AppImage' },
+    { from: 'EdgePane_0.3.0_amd64.deb', to: 'EdgePane-linux-x64.deb' },
+    { from: 'EdgePane-0.3.0-1.x86_64.rpm', to: 'EdgePane-linux-x64.rpm' },
+  ])
+  for (const { name } of STABLE_INSTALLERS) assert.ok(!/\d+\.\d+\.\d+/.test(name), `${name} must not contain a version`)
+})
+
+test('a missing or doubled installer stops the release instead of publishing a link that 404s', () => {
+  assert.throws(() => stableAliases(files.filter(name => !name.endsWith('.deb'))), /Debian package: expected one file, found 0/)
+  assert.throws(() => stableAliases([...files, 'EdgePane_0.2.0_amd64.deb']), /Debian package: expected one file, found 2/)
+})
+
+test('the alias command copies the files into the release folder and leaves the originals', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'edgepane-alias-'))
+  try {
+    for (const name of files) writeFileSync(join(dir, name), name)
+    const run = spawnSync(process.execPath, [join(import.meta.dirname, 'release-assets.mjs'), 'alias', '--dir', dir], { encoding: 'utf8' })
+    assert.equal(run.status, 0, run.stderr)
+    const after = readdirSync(dir)
+    for (const name of files) assert.ok(after.includes(name), `${name} is kept`)
+    for (const { name, pattern } of STABLE_INSTALLERS) {
+      assert.ok(after.includes(name), `${name} is made`)
+      const original = files.find(file => pattern.test(file))
+      assert.equal(readFileSync(join(dir, name), 'utf8'), original)
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('the README and the website link to the latest release by the published names, never to a pinned version', () => {
+  const published = new Set(STABLE_INSTALLERS.map(({ name }) => name))
+  const root = join(import.meta.dirname, '..')
+  for (const file of ['README.md', 'website/lib/site.ts']) {
+    const text = readFileSync(join(root, file), 'utf8')
+    assert.ok(!/releases\/download\/v/.test(text), `${file} links to a pinned version; use releases/latest/download`)
+    const linked = [...text.matchAll(/EdgePane[-_][\w.-]*\.(?:exe|dmg|AppImage|deb|rpm)/g)].map(match => match[0])
+    assert.deepEqual(new Set(linked), published, `${file} must link every installer, by its stable name`)
+  }
 })

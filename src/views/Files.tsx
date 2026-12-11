@@ -147,7 +147,7 @@ export default function Files({ session, elevated, runAs, startPath, revealName,
   }, [load, runAs, revealName, session.home, startPath]);
 
   useEffect(() => {
-    titleSetter.current(path === "/" ? "Computer" : remoteName(path));
+    titleSetter.current(`Files · ${path === "/" ? "Computer" : path}`);
     if (tab.index >= 0) localStorage.setItem(`${key}:last`, path);
   }, [key, path, tab.index]);
 

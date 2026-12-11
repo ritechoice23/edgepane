@@ -3,6 +3,8 @@ import { UiIcon } from "./Icons.tsx";
 import { useToast } from "./Toast.tsx";
 import { ago } from "../lib/format.ts";
 import { clearResolved, useNotifications } from "../notifications.ts";
+import { AgentApproval } from "./AgentApproval.tsx";
+import type { PendingInfo } from "../types/core.ts";
 
 /** What a notification's button does: open an app on a server (`conn` + `app`), or go to a Home / Settings `page`. */
 export interface NotificationAction {
@@ -26,6 +28,7 @@ export interface NotificationItem {
   /** set while snoozed: when it comes back (-1 = when the problem clears) */
   snoozedUntil?: number;
   action: NotificationAction;
+  approval?: PendingInfo;
 }
 
 export interface NotificationsProps {
@@ -129,7 +132,7 @@ export default function Notifications({ onAction, compact = false, limit }: Noti
         </div>
       )}
       {shown.map((n) => (
-        <Card key={n.id} n={n} onAction={onAction} compact={compact} />
+        n.approval ? <AgentApproval key={n.id} request={n.approval} /> : <Card key={n.id} n={n} onAction={onAction} compact={compact} />
       ))}
       {limit && active.length > limit && <div className="note-more">+{active.length - limit} more</div>}
       {!compact && snoozed.length > 0 && (

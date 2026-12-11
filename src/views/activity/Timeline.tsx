@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { api, errText } from "../../api.ts";
+import { api, errText, listen } from "../../api.ts";
 import { useToast } from "../../components/Toast.tsx";
 import Modal from "../../components/Modal.tsx";
 import { CATS, SOURCES, catColor, catLabel } from "../../activity.ts";
@@ -130,7 +130,12 @@ export function Timeline({ session, active, elevated }: ActivityProps) {
     if (!active) return;
     const t = setTimeout(load, text ? 250 : 0);
     const i = setInterval(load, 15000);
-    return () => (clearTimeout(t), clearInterval(i));
+    const activity = listen("agent-activity", () => void load());
+    return () => {
+      clearTimeout(t);
+      clearInterval(i);
+      void activity.then((off) => off()).catch(() => {});
+    };
   }, [active, load, text]);
 
   const exportAs = async (fmt: "csv" | "jsonl") => {
@@ -144,13 +149,21 @@ export function Timeline({ session, active, elevated }: ActivityProps) {
   const snapFor = (r: AuditEntry): Snap | null | undefined => (r.ok ? snaps.find((s) => s.path === r.target && Math.abs(s.ts - r.ts) <= 20) : null);
 
   const days = useMemo(() => {
-    const out: { label: string; items: AuditEntry[] }[] = [];
-    for (const r of rows) {
-      const label = dayLabel(r.ts);
-      if (out[out.length - 1]?.label !== label) out.push({ label, items: [] });
-      out[out.length - 1].items.push(r);
+    const days: { label: string; items: { latest: AuditEntry; history: AuditEntry[] }[] }[] = [];
+    const requests = new Map<string, AuditEntry[]>();
+    for (const row of rows) {
+      const history = row.requestId ? requests.get(row.requestId) : undefined;
+      if (history) {
+        history.push(row);
+        continue;
+      }
+      const label = dayLabel(row.ts);
+      if (days.at(-1)?.label !== label) days.push({ label, items: [] });
+      const events = [row];
+      days.at(-1)?.items.push({ latest: row, history: events });
+      if (row.requestId) requests.set(row.requestId, events);
     }
-    return out;
+    return days;
   }, [rows]);
 
   return (
@@ -198,10 +211,10 @@ export function Timeline({ session, active, elevated }: ActivityProps) {
         {days.map((d) => (
           <div key={d.label}>
             <div className="tl-day">{d.label}</div>
-            {d.items.map((r, i) => {
+            {d.items.map(({ latest: r, history }, i) => {
               const snap = snapFor(r);
               return (
-                <div key={`${r.ts}-${i}`} className="tl-row">
+                <div key={r.requestId ?? `${r.ts}-${i}`} className="tl-row">
                   <span className="tl-time">{clock(r.ts)}</span>
                   <i className="tl-dot" style={{ background: catColor(r.category) }} title={catLabel(r.category)} />
                   <div className="tl-main">
@@ -211,9 +224,20 @@ export function Timeline({ session, active, elevated }: ActivityProps) {
                       {scope === "all" && <>{r.label} · </>}
                       {r.detail}
                     </div>
+                    {r.requestId && (
+                      <details className="tl-sub">
+                        <summary>{r.client || "AI agent"} · Request details</summary>
+                        <ul>
+                          {[...history].reverse().map((event, index) => (
+                            <li key={index}>{clock(event.ts)} · {event.action}{event.detail && ` · ${event.detail}`}</li>
+                          ))}
+                        </ul>
+                        <span>Request ID {r.requestId}</span>
+                      </details>
+                    )}
                   </div>
                   <div className="tl-tags">
-                    {!r.ok && <span className="tag bad">failed</span>}
+                    {!r.ok && !r.requestId && <span className="tag bad">failed</span>}
                     {r.source !== "ui" && <span className={`tag ${r.source}`}>{SOURCES[r.source] || r.source}</span>}
                     {snap && (
                       <button className="btn sm" onClick={() => setOpen(snap)}>

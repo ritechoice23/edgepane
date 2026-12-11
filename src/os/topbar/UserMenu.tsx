@@ -19,10 +19,10 @@ export const PersonIcon = () => (
 
 const STATE_TEXT: Record<SudoState, [string, "ok" | "warn" | "bad"]> = {
   ok: ["Works", "ok"],
-  password: ["Needs your password", "warn"],
-  wrong: ["Saved password was refused", "bad"],
-  denied: ["Not allowed for this account", "bad"],
-  missing: ["sudo is not installed", "bad"],
+  password: ["Password required", "warn"],
+  wrong: ["Password rejected", "bad"],
+  denied: ["Not allowed", "bad"],
+  missing: ["Not installed", "bad"],
   error: ["Could not check", "warn"],
 };
 
@@ -36,8 +36,7 @@ export interface UserMenuProps {
 }
 
 /**
- * The person icon in the top bar: who you are on this server, the sudo switch, the sudo password, and which user
- * Files and the Editor act as. Anything you would do with sudo or su in a terminal can be done from here.
+ * The signed-in account, sudo controls, and the account selected for tools.
  */
 export function UserMenu({ session, elevated, setElevated, runAs, setRunAs, openApp }: UserMenuProps) {
   const keys = useBindings();
@@ -98,7 +97,7 @@ export function UserMenu({ session, elevated, setElevated, runAs, setRunAs, open
 
   return (
     <div className="menu user-wrap" ref={ref}>
-      <button className={`menu-btn ${open ? "open" : ""}`} onClick={() => setOpen(!open)} title={`${session.user}: sudo and users`} aria-label="User menu">
+      <button className={`menu-btn ${open ? "open" : ""}`} onClick={() => setOpen(!open)} title={`${session.user}: sudo and users`} aria-label="User menu" aria-expanded={open}>
         <PersonIcon />
       </button>
       {open && (
@@ -114,27 +113,17 @@ export function UserMenu({ session, elevated, setElevated, runAs, setRunAs, open
           {!root && (
             <div className="user-sec">
               <div className="user-line">
-                <div className="grow">
-                  <div className="user-title">Sudo</div>
-                  <div className="muted small">{elevated ? "Files and the Editor run with administrator rights." : "Turn on to see and change protected files."}</div>
-                </div>
-                <span className="muted small">{formatCombo(keys.toggleSudo)}</span>
+                <div className="grow user-title">Sudo</div>
+                <kbd>{formatCombo(keys.toggleSudo)}</kbd>
                 <Switch on={elevated} onChange={setElevated} label="Sudo" />
               </div>
               <div className="user-line">
                 <span className={`pill ${stateTone}`}>{stateText}</span>
                 <span className="grow" />
                 {info?.hasPassword ? (
-                  <>
-                    <span className="muted small">Password saved for this session</span>
-                    <button className="btn sm" onClick={forget}>
-                      Forget
-                    </button>
-                  </>
+                  <button className="btn sm" onClick={forget}>Forget password</button>
                 ) : (
-                  <button className="btn sm" onClick={() => setPwDialog(true)}>
-                    {state === "wrong" || state === "password" ? "Enter sudo password…" : "Save sudo password…"}
-                  </button>
+                  <button className="btn sm" onClick={() => setPwDialog(true)}>Set password…</button>
                 )}
               </div>
             </div>
@@ -142,15 +131,10 @@ export function UserMenu({ session, elevated, setElevated, runAs, setRunAs, open
 
           <div className="user-sec">
             <div className="user-line">
-              <div className="grow">
-                <div className="user-title">Act as another user</div>
-                <div className="muted small">
-                  {acting === null ? "Pick a user and Sudo turns on for you." : `Files and the Editor are acting as ${acting}.`}
-                </div>
-              </div>
+              <div className="grow user-title">Act as another user</div>
               {runAs && (
                 <button className="btn sm" onClick={() => setRunAs(null)}>
-                  Back to root
+                  Reset user
                 </button>
               )}
             </div>
@@ -158,14 +142,13 @@ export function UserMenu({ session, elevated, setElevated, runAs, setRunAs, open
               serverId={id}
               current={acting}
               maxHeight={190}
-              onPick={(u: LoginUser) => setRunAs(u.name === "root" ? null : u.name)}
+              onPick={(u: LoginUser) => setRunAs(root && u.name === "root" ? null : u.name)}
               extra={(u) => (
-                <button className="tbtn" title={`Open a terminal as ${u.name}`} aria-label={`Open a terminal as ${u.name}`} onClick={() => terminalAs(u.name)}>
+                <button className="tbtn" disabled={!u.login} title={`Open a terminal as ${u.name}`} aria-label={`Open a terminal as ${u.name}`} onClick={() => terminalAs(u.name)}>
                   <UiIcon name="terminal" size={14} />
                 </button>
               )}
             />
-            <div className="muted small">The terminal button opens a shell as that user (like sudo -iu). If sudo asks for a password, a prompt offers to fill it in.</div>
           </div>
 
           <div className="user-sec last">

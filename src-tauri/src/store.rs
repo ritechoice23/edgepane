@@ -412,11 +412,15 @@ pub struct Audit {
     pub ok: bool,
     pub detail: String,
     pub snap: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub client: Option<String>,
 }
 
 impl Default for Audit {
     fn default() -> Self {
-        Self { v: 1, ts: 0, server: String::new(), label: String::new(), source: "ui".into(), category: String::new(), action: String::new(), target: String::new(), ok: true, detail: String::new(), snap: None }
+        Self { v: 1, ts: 0, server: String::new(), label: String::new(), source: "ui".into(), category: String::new(), action: String::new(), target: String::new(), ok: true, detail: String::new(), snap: None, request_id: None, client: None }
     }
 }
 
@@ -457,7 +461,7 @@ pub fn meta(state: &AppState, id: &str) -> ConnMeta {
 #[allow(clippy::too_many_arguments)]
 pub fn audit_for(state: &AppState, conn_id: &str, source: &str, category: &str, action: &str, target: &str, ok: bool, detail: &str, snap: Option<String>) {
     let m = meta(state, conn_id);
-    state.store.audit(&Audit { v: 1, ts: now(), server: m.key, label: m.label, source: source.into(), category: category.into(), action: action.into(), target: target.into(), ok, detail: detail.into(), snap });
+    state.store.audit(&Audit { v: 1, ts: now(), server: m.key, label: m.label, source: source.into(), category: category.into(), action: action.into(), target: target.into(), ok, detail: detail.into(), snap, ..Audit::default() });
 }
 
 /// Read the current remote content (when it exists) and keep it as a previous version.
@@ -632,9 +636,9 @@ pub async fn audit_export(state: State<'_, AppState>, query: AuditQuery, format:
     let stamp = ymd(now());
     let path = if format == "csv" {
         let esc = |s: &str| format!("\"{}\"", s.replace('"', "\"\""));
-        let mut out = String::from("time,server,source,category,action,target,ok,detail\n");
+        let mut out = String::from("time,server,source,category,action,target,ok,detail,request_id,client\n");
         for r in &rows {
-            out.push_str(&format!("{},{},{},{},{},{},{},{}\n", r.ts, esc(&r.label), r.source, r.category, esc(&r.action), esc(&r.target), r.ok, esc(&r.detail)));
+            out.push_str(&format!("{},{},{},{},{},{},{},{},{},{}\n", r.ts, esc(&r.label), r.source, r.category, esc(&r.action), esc(&r.target), r.ok, esc(&r.detail), esc(r.request_id.as_deref().unwrap_or("")), esc(r.client.as_deref().unwrap_or(""))));
         }
         let p = dir.join(format!("audit-{stamp}-{}.csv", now()));
         fs::write(&p, out).map_err(|e| e.to_string())?;

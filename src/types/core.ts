@@ -358,6 +358,8 @@ export interface AuditEntry {
   detail: string;
   /** id of the file version captured before the change */
   snap: string | null;
+  requestId?: string;
+  client?: string;
 }
 
 /** What the UI may record itself (agent entries are written by Rust only). */
@@ -414,6 +416,9 @@ export interface PendingInfo {
   server: string;
   summary: string;
   detail: string;
+  client: string;
+  inline: boolean;
+  expiresAt: number;
   /** unix seconds */
   since: number;
 }

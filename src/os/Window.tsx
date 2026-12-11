@@ -90,11 +90,13 @@ export default function Window({ win, focused, onFocus, onChange, onClose, onMin
       onPointerLeave={stopHover}
     >
       <div className="win-title" onPointerDown={startDrag} onDoubleClick={onMaximize}>
+        <AppIcon app={win.app} size={18} />
+        <span className="win-name">{win.title}</span>
         <div className="win-btns">
           <button className="wc min" onClick={onMinimize} title="Minimize window" aria-label="Minimize window">
             <svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M2.5 6h7" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" /></svg>
           </button>
-          <button className="wc max" onClick={onMaximize} title={win.max ? "Restore" : "Maximize"} aria-label="Maximize">
+          <button className="wc max" onClick={onMaximize} title={win.max ? "Restore" : "Maximize"} aria-label={win.max ? "Restore window" : "Maximize window"}>
             <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
               {win.max ? <path d="M4 4V2.5h5.5V8H8M2.5 4H8v5.5H2.5z" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" /> : <rect x="2.5" y="2.5" width="7" height="7" rx="1.5" stroke="currentColor" strokeWidth="1.3" />}
             </svg>
@@ -103,8 +105,6 @@ export default function Window({ win, focused, onFocus, onChange, onClose, onMin
             <svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M3 3l6 6M9 3L3 9" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" /></svg>
           </button>
         </div>
-        <AppIcon app={win.app} size={18} />
-        <span className="win-name">{win.title}</span>
       </div>
       <div className="win-body">{children}</div>
       {!win.max && DIRS.map((d) => <div key={d} className={`rz rz-${d}`} onPointerDown={startResize(d)} />)}

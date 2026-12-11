@@ -15,6 +15,8 @@ import MissionControl from "./MissionControl.tsx";
 import ErrorBoundary from "../components/ErrorBoundary.tsx";
 import ContextMenu from "../components/ContextMenu.tsx";
 import type { ContextMenuItem } from "../components/ContextMenu.tsx";
+import { placeWindow } from "./windowLayout.ts";
+import { terminalStartupCommand } from "../lib/termsudo.ts";
 
 
 interface DesktopIcon {
@@ -61,6 +63,7 @@ export default function Desktop({ session, onDisconnect, active = true, servers 
   const seq = useRef(0);
   const guards = useRef<Record<string, CloseGuard>>({});
   const deskRef = useRef<HTMLDivElement>(null);
+  const iconsRef = useRef<HTMLDivElement>(null);
   const winsRef = useRef(wins);
   winsRef.current = wins;
 
@@ -102,13 +105,13 @@ export default function Desktop({ session, onDisconnect, active = true, servers 
     const id = `w${seq.current}`;
     const n = (seq.current - 1) % 8;
     const r = deskRef.current!.getBoundingClientRect();
-    const w = Math.min(a.w, r.width - 40);
-    const h = Math.min(a.h, r.height - 40);
-    const x = Math.max(10, Math.min(150 + n * 28, r.width - w - 10));
-    const y = Math.max(10, Math.min(24 + n * 28, r.height - h - 20));
-    setWins((l) => [...l, { id, app, props, title: a.title, x, y, w, h, z: zRef.current, min: false, max: false }]);
+    const icons = iconsRef.current;
+    const launcherRight = icons ? icons.offsetLeft + icons.offsetWidth : 0;
+    const bounds = placeWindow(r.width, r.height, launcherRight, a.w, a.h, n);
+    const launchProps = app === "terminal" ? { ...props, cmd: terminalStartupCommand(props, session, runAs) } : props;
+    setWins((l) => [...l, { id, app, props: launchProps, title: a.title, ...bounds, z: zRef.current, min: false, max: false }]);
     setFocusId(id);
-  }, []);
+  }, [session, runAs]);
 
   const close = useCallback((id: string) => {
     const guard = guards.current[id];
@@ -285,18 +288,22 @@ export default function Desktop({ session, onDisconnect, active = true, servers 
         }}
         onContextMenu={ctx}
       >
-        <div className="icons">
+        <div className="icons" ref={iconsRef}>
           {desktopIcons.map((i) => (
-            <div
+            <button
               key={i.key}
+              type="button"
               className={`dicon ${selIcon === i.key ? "sel" : ""}`}
               data-key={i.key}
               onPointerDown={(e) => (e.stopPropagation(), setSelIcon(i.key))}
+              onClick={(e) => {
+                if (e.detail === 0) openApp(i.app, i.props);
+              }}
               onDoubleClick={() => openApp(i.app, i.props)}
             >
               <AppIcon app={i.app} glyph={i.glyph} />
-              <span>{i.label}</span>
-            </div>
+              <span className="dicon-label">{i.label}</span>
+            </button>
           ))}
         </div>
 
