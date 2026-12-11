@@ -1,8 +1,10 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent, ReactNode } from "react";
 import { HOVER_FOCUS_DELAY_MS } from "../lib/hoverFocus.ts";
 import { AppIcon } from "./registry.tsx";
 import type { WinState } from "./registry.tsx";
+import { snapSideAt } from "./windowLayout.ts";
+import type { SnapSide } from "./windowLayout.ts";
 
 const MIN_W = 380;
 const MIN_H = 240;
@@ -15,6 +17,7 @@ export interface WindowProps {
   focused: boolean;
   onFocus: () => void;
   onChange: (patch: Partial<WinState>) => void;
+  onSnap: (side: SnapSide, floatingPosition: Pick<WinState, "x" | "y">) => void;
   onClose: () => void;
   onMinimize: () => void;
   onMaximize: () => void;
@@ -24,29 +27,74 @@ export interface WindowProps {
 }
 
 /** A draggable, resizable window. Content stays mounted while minimized. */
-export default function Window({ win, focused, onFocus, onChange, onClose, onMinimize, onMaximize, onHover, children }: WindowProps) {
+export default function Window({ win, focused, onFocus, onChange, onSnap, onClose, onMinimize, onMaximize, onHover, children }: WindowProps) {
   const ref = useRef<HTMLDivElement>(null);
   const hoverTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const gesture = useRef<() => void>(undefined);
+  const [preview, setPreview] = useState<SnapSide | null>(null);
   const stopHover = () => clearTimeout(hoverTimer.current);
   useEffect(() => stopHover, []);
+  useEffect(() => () => gesture.current?.(), []);
 
-  const track = (move: (ev: PointerEvent) => void) => {
+  const track = (pointerId: number, move: (ev: PointerEvent) => void, finish?: (ev: PointerEvent) => void, cancel?: () => void) => {
+    gesture.current?.();
     document.body.classList.add("dragging");
-    const up = () => {
+    const cleanup = () => {
       document.body.classList.remove("dragging");
-      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointermove", moving);
       window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", cancelled);
+      window.removeEventListener("blur", cancelled);
+      gesture.current = undefined;
     };
-    window.addEventListener("pointermove", move);
+    const moving = (ev: PointerEvent) => { if (ev.pointerId === pointerId) move(ev); };
+    const up = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      cleanup();
+      finish?.(ev);
+    };
+    const cancelled = (ev: Event) => {
+      if (ev instanceof PointerEvent && ev.pointerId !== pointerId) return;
+      cleanup();
+      cancel?.();
+    };
+    gesture.current = cleanup;
+    window.addEventListener("pointermove", moving);
     window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", cancelled);
+    window.addEventListener("blur", cancelled);
   };
 
   const startDrag = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (e.button !== 0 || (e.target as Element).closest(".win-btns")) return;
     onFocus();
-    if (win.max) return;
-    const sx = e.clientX, sy = e.clientY, ox = win.x, oy = win.y;
-    track((ev) => onChange({ x: ox + ev.clientX - sx, y: Math.max(0, oy + ev.clientY - sy) }));
+    const desk = ref.current!.parentElement!;
+    const title = e.currentTarget.getBoundingClientRect();
+    const wasExpanded = win.snap || win.max;
+    const { clientX: sx, clientY: sy } = e;
+    const original = { x: win.x, y: win.y, snap: win.snap, max: win.max };
+    let moved = false;
+    track(e.pointerId, (ev) => {
+      if (!moved && Math.hypot(ev.clientX - sx, ev.clientY - sy) < 5) return;
+      moved = true;
+      const area = desk.getBoundingClientRect();
+      const x = wasExpanded ? ev.clientX - area.left - ((sx - title.left) / title.width) * win.w : win.x + ev.clientX - sx;
+      const y = wasExpanded ? ev.clientY - area.top - (sy - title.top) : win.y + ev.clientY - sy;
+      onChange({
+        x: Math.max(96 - win.w, Math.min(x, area.width - 96)),
+        y: Math.max(0, Math.min(y, area.height - title.height)),
+        snap: undefined,
+        max: false,
+      });
+      setPreview(snapSideAt(ev.clientX, ev.clientY, area));
+    }, (ev) => {
+      const snap = moved ? snapSideAt(ev.clientX, ev.clientY, desk.getBoundingClientRect()) : null;
+      if (snap) onSnap(snap, { x: original.x, y: original.y });
+      setPreview(null);
+    }, () => {
+      if (moved) onChange(original);
+      setPreview(null);
+    });
   };
 
   const startResize = (dir: Dir) => (e: ReactPointerEvent<HTMLDivElement>) => {
@@ -55,7 +103,7 @@ export default function Window({ win, focused, onFocus, onChange, onClose, onMin
     onFocus();
     const sx = e.clientX, sy = e.clientY;
     const { x, y, w, h } = win;
-    track((ev) => {
+    track(e.pointerId, (ev) => {
       const dx = ev.clientX - sx, dy = ev.clientY - sy;
       const p: Partial<WinState> = {};
       if (dir.includes("e")) p.w = Math.max(MIN_W, w + dx);
@@ -72,15 +120,16 @@ export default function Window({ win, focused, onFocus, onChange, onClose, onMin
     });
   };
 
-  const style = win.max
+  const style = win.max || win.snap
     ? { zIndex: win.z }
     : { left: win.x, top: win.y, width: win.w, height: win.h, zIndex: win.z };
 
-  return (
+  return <>
+    {preview && <div className={`snap-preview tile-${preview}`} aria-hidden="true" />}
     <div
       ref={ref}
       data-winid={win.id}
-      className={`win ${focused ? "focused" : ""} ${win.max ? "max" : ""} ${win.closing ? "closing" : ""} ${win.minimizing ? "minimizing" : ""}`}
+      className={`win ${focused ? "focused" : ""} ${win.max ? "max" : win.snap ? `tile-${win.snap}` : ""} ${win.closing ? "closing" : ""}`}
       style={{ ...style, display: win.min ? "none" : "flex" }}
       onPointerDown={onFocus}
       onPointerEnter={() => {
@@ -89,7 +138,9 @@ export default function Window({ win, focused, onFocus, onChange, onClose, onMin
       }}
       onPointerLeave={stopHover}
     >
-      <div className="win-title" onPointerDown={startDrag} onDoubleClick={onMaximize}>
+      <div className="win-title" onPointerDown={startDrag} onDoubleClick={(e) => {
+        if (!(e.target as Element).closest(".win-btns")) onMaximize();
+      }}>
         <AppIcon app={win.app} size={18} />
         <span className="win-name">{win.title}</span>
         <div className="win-btns">
@@ -107,7 +158,7 @@ export default function Window({ win, focused, onFocus, onChange, onClose, onMin
         </div>
       </div>
       <div className="win-body">{children}</div>
-      {!win.max && DIRS.map((d) => <div key={d} className={`rz rz-${d}`} onPointerDown={startResize(d)} />)}
+      {!win.max && !win.snap && DIRS.map((d) => <div key={d} className={`rz rz-${d}`} onPointerDown={startResize(d)} />)}
     </div>
-  );
+  </>;
 }

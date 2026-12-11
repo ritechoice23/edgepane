@@ -99,21 +99,30 @@ kbd { font-family: var(--font); font-size: var(--fs-xs); background: var(--fill)
 .sudo { height: 20px; padding: 0 10px; }
 
 /* ---------------------------------------------------------------------- dock */
+.dock-tray { position: absolute; inset-inline: 0; bottom: var(--sp-1); z-index: var(--z-dock); display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; pointer-events: none; }
 .dock {
-  position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); z-index: var(--z-dock);
-  display: flex; gap: var(--sp-3); padding: var(--sp-2) var(--sp-3); max-width: 92%; overflow-x: auto;
+  grid-area: 1 / 1; z-index: 1; display: flex; gap: var(--sp-2); padding: var(--sp-1) var(--sp-2); max-width: 92%; overflow-x: auto; pointer-events: auto;
   background: var(--surface-2); border: 1px solid var(--hair-strong); border-radius: var(--r-lg); box-shadow: var(--shadow-pop);
-  transition: transform var(--dur-2) var(--ease);
 }
-.dock.auto { transform: translate(-50%, calc(100% - 5px)); }
-.dock.auto:hover { transform: translate(-50%, 0); }
-.dock.auto::before { content: ""; position: absolute; left: 0; right: 0; top: -14px; height: 14px; }
+.dock-handle {
+  grid-area: 1 / 1; align-self: end; display: grid; place-items: center; width: var(--h-ctl); height: var(--h-sm);
+  padding: 0; border: 0; border-radius: var(--r-pill); background: transparent; pointer-events: auto; cursor: pointer;
+}
+.dock-handle::before { content: ""; width: var(--sp-2); height: var(--sp-2); border-radius: 50%; background: var(--text-2); box-shadow: 0 0 0 1px var(--surface); }
+.dock-tray.auto-hide .dock {
+  margin-bottom: var(--sp-3); opacity: 0; visibility: hidden; pointer-events: none;
+  transition: opacity var(--dur-1) var(--ease), visibility var(--dur-1);
+}
+.dock-tray.auto-hide:focus-within .dock { opacity: 1; visibility: visible; pointer-events: auto; }
+@media (hover: hover) {
+  .dock-tray.auto-hide:hover .dock { opacity: 1; visibility: visible; pointer-events: auto; }
+}
 .dock-item { position: relative; background: none; border: 0; padding: 0 0 var(--sp-2); border-radius: var(--r-md); cursor: pointer; flex: none; }
 .dock-item:focus-visible { outline-offset: 0; }
-.dock-item:hover .app-icon { transform: translateY(-2px); }
-.app-icon { transition: transform 0.12s; }
+.dock-item:hover .app-icon { filter: brightness(1.08); }
 .dock-item.min .app-icon { opacity: 0.55; }
 .dock-item::after { content: ""; position: absolute; inset-inline: 25%; bottom: 0; height: var(--bar-edge); border-radius: var(--r-pill); transition: background var(--dur-2) var(--ease); }
+.dock-item.running:not(.on)::after { background: var(--text-3); }
 
 /* -------------------------------------------------------------------- motion */
 .mc-x:hover { color: var(--bad-fg); }

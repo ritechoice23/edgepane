@@ -53,6 +53,8 @@ const BASE_ACTIONS: Action[] = [
   { id: "maximizeWindow", group: "Windows", label: "Maximize / restore window", def: "Ctrl+Alt+Enter" },
   { id: "nextWindow", group: "Windows", label: "Next window", def: "Ctrl+Alt+ArrowRight" },
   { id: "prevWindow", group: "Windows", label: "Previous window", def: "Ctrl+Alt+ArrowLeft" },
+  { id: "snapWindowLeft", group: "Windows", label: "Snap window left / restore", def: "Ctrl+Alt+Shift+ArrowLeft" },
+  { id: "snapWindowRight", group: "Windows", label: "Snap window right / restore", def: "Ctrl+Alt+Shift+ArrowRight" },
 
   { id: "serverMenu", group: "Servers", label: "Open server switcher", def: "Alt+S" },
   { id: "nextServer", group: "Servers", label: "Next server", def: "Alt+BracketRight" },

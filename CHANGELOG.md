@@ -2,6 +2,15 @@
 
 The text under each version heading is what the in-app update card shows (up to eight lines), so keep the first lines short and plain.
 
+## 0.8.0
+
+Arrange windows your way, and choose what lives in the dock.
+
+- Snap a window to the left or right half by dragging it to a screen edge, or with Ctrl+Alt+Shift and the arrow keys.
+- Pin your favourite apps to the dock, or unpin them, from the right-click menu.
+- Right-click a dock icon for a new window, pin, or close.
+- All Windows previews show snapped and maximized windows correctly.
+
 ## 0.7.0
 
 Review AI requests where you work and follow each action in Activity.

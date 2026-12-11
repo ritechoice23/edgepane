@@ -10,20 +10,21 @@ const TH = 120;
 function Thumb({ w }: { w: WinState }) {
   const host = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    const src = document.querySelector<HTMLElement>(`[data-winid="${w.id}"]`);
     const el = host.current;
-    if (!src || !el) return;
+    const desk = el?.closest<HTMLElement>(".desk");
+    const src = desk?.querySelector<HTMLElement>(`[data-winid="${w.id}"]`);
+    if (!src || !el || !desk) return;
     const clone = src.cloneNode(true) as HTMLElement;
     clone.querySelectorAll(".rz").forEach((n) => n.remove());
-    const W = w.max ? src.parentElement!.clientWidth : w.w;
-    const H = w.max ? src.parentElement!.clientHeight : w.h;
+    const W = w.max ? desk.clientWidth : w.snap ? desk.clientWidth / 2 : w.w;
+    const H = w.max || w.snap ? desk.clientHeight : w.h;
     const k = Math.min(TW / W, TH / H);
-    Object.assign(clone.style, { display: "flex", position: "absolute", left: "0", top: "0", width: `${W}px`, height: `${H}px`, transform: `scale(${k})`, transformOrigin: "0 0", pointerEvents: "none", animation: "none", inset: "auto", borderRadius: "10px" });
-    clone.classList.remove("closing", "minimizing", "max");
+    Object.assign(clone.style, { display: "flex", position: "absolute", inset: "auto", left: "0", top: "0", width: `${W}px`, height: `${H}px`, transform: `scale(${k})`, transformOrigin: "0 0", pointerEvents: "none", animation: "none", borderRadius: "10px" });
+    clone.classList.remove("closing", "max", "tile-left", "tile-right");
     el.style.width = `${W * k}px`;
     el.style.height = `${H * k}px`;
     el.replaceChildren(clone);
-  }, [w.id, w.w, w.h, w.max]);
+  }, [w.id, w.w, w.h, w.max, w.snap]);
   return <div className="mc-thumb" ref={host} aria-hidden="true" />;
 }
 
