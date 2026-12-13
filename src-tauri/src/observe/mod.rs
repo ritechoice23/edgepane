@@ -386,6 +386,11 @@ Dec  8 10:01:00 h sshd[2]: Accepted publickey for deploy from 9.9.9.9 port 5 ssh
         assert!(log_script(&LogQ { unit: "x; rm -rf /".into(), ..Default::default() }).is_err());
         assert!(log_script(&LogQ { file: "/etc/shadow".into(), ..Default::default() }).is_err());
         assert!(log_script(&LogQ { file: "/var/log/syslog".into(), ..Default::default() }).is_ok());
+        for path in ["/proc/example.log", "/dev/example.log", "/var/../x.log", "/tmp/a\nb.log", "//tmp/a.log"] {
+            assert!(!supported_log_file(path));
+        }
+        let custom = log_script(&LogQ { file: "/srv/site logs/app.log".into(), ..Default::default() }).unwrap();
+        assert!(custom.contains("readlink /proc/self/fd/3") && custom.contains("<&3"));
     }
 
     /// `n` samples a few minutes apart, the disk climbing by `per_day` percent a day from `start`.

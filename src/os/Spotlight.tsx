@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
 import { APP_LIST, AppIcon } from "./registry.tsx";
 import type { AppId, OpenApp } from "./registry.tsx";
@@ -107,14 +107,14 @@ export default function Spotlight({ session, elevated, openApp, onHome, onSettin
   }, [session.id]);
 
   // Files and log lines live on the server: ask only once typing pauses, and ignore answers that are already stale.
-  useEffect(() => {
+  useLayoutEffect(() => {
+    const n = ++seq.current;
+    setFiles([]);
+    setLogs([]);
     if (t.length < MIN_REMOTE || t.startsWith("/")) {
-      setFiles([]);
-      setLogs([]);
       setBusy(false);
       return;
     }
-    const n = ++seq.current;
     setBusy(true);
     const timer = setTimeout(async () => {
       const [f, l] = await Promise.allSettled([
@@ -126,7 +126,10 @@ export default function Spotlight({ session, elevated, openApp, onHome, onSettin
       setLogs(l.status === "fulfilled" ? l.value.split("\n").filter((x) => x.trim() && !x.startsWith("-- ")) : []);
       setBusy(false);
     }, 350);
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      seq.current++;
+    };
   }, [q, t, session.id, elevated]);
 
   const base = useMemo(() => {
@@ -210,8 +213,9 @@ export default function Spotlight({ session, elevated, openApp, onHome, onSettin
 
   const cur = Math.min(i, Math.max(results.length - 1, 0));
   const choose = (r: Row | undefined) => {
+    if (!r) return;
     onClose();
-    r?.run();
+    r.run();
   };
   const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "Escape") onClose();

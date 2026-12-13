@@ -1225,6 +1225,8 @@ dependencies = [
  "futures-util",
  "getrandom 0.3.4",
  "keyring",
+ "objc2-app-kit",
+ "objc2-foundation",
  "russh",
  "serde",
  "serde_json",

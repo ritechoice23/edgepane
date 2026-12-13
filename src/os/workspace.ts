@@ -1,4 +1,5 @@
 import type { AppId, AppLaunchProps, WinState } from "./registry.tsx";
+import { fitWindow } from "./windowLayout.ts";
 
 const MAX_WINDOWS = 64;
 const record = (value: unknown): Record<string, unknown> => value && typeof value === "object" ? value as Record<string, unknown> : {};
@@ -51,12 +52,10 @@ export function restoreWorkspace(raw: string | null, apps: Partial<Record<string
       || ![x, y, w, h, z].every(Number.isFinite)) continue;
     const props = savedProps(app as AppId, saved.props);
     if (app === "editor" && !props.path) continue;
-    const fitWidth = Math.min(width, Math.max(380, w));
-    const fitHeight = Math.min(height, Math.max(240, h));
     restored.push({
       id: `w${restored.length + 1}`, app: app as AppId, props, title: apps[app]!.title,
-      x: Math.max(0, Math.min(x, width - fitWidth)), y: Math.max(0, Math.min(y, height - fitHeight)),
-      w: fitWidth, h: fitHeight, z, min: saved.min === true, max: saved.max === true,
+      ...fitWindow({ x, y, w, h }, width, height),
+      z, min: saved.min === true, max: saved.max === true,
       snap: saved.snap === "left" || saved.snap === "right" ? saved.snap : undefined,
     });
   }

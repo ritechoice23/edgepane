@@ -24,8 +24,21 @@ const LOG_FILES: [&str; 15] = [
 
 pub(crate) fn supported_log_file(path: &str) -> bool {
     LOG_FILES.contains(&path) || (path.starts_with('/')
+        && path.len() <= 4096
+        && !path.chars().any(char::is_control)
+        && !matches!(path.split('/').nth(1), Some("proc" | "sys" | "dev"))
         && path.to_ascii_lowercase().ends_with(".log")
-        && !path.split('/').any(|part| part == "." || part == ".." || part.contains('\0')))
+        && !path[1..].split('/').any(|part| matches!(part, "" | "." | "..")))
+}
+
+// Validate the open descriptor and read that same descriptor. A configured
+// log path must not redirect an elevated read to another file.
+fn read_log(path: &str, count: u32) -> String {
+    let path = sq(path);
+    format!(r#"[ -f {path} ] && [ -r {path} ] && [ ! -L {path} ] &&
+        exec 3< {path} &&
+        [ -f /proc/self/fd/3 ] && [ "$(readlink /proc/self/fd/3)" = {path} ]"#)
+        + &format!(" && tail -n {count} <&3")
 }
 
 /// Short label shown next to each line when every log is read at once.
@@ -59,10 +72,8 @@ fn all_logs_script(q: &LogQ, lines: u32, grep: &str, fetch: u32) -> Res<String> 
     if q.unit.is_empty() {
         for f in LOG_FILES {
             let label = log_label(f);
-            s.push_str(&format!(
-                "[ -r {p} ] && {{ tail -n {fetch} -- {p} 2>/dev/null{grep} | tail -n {lines} | sed 's/^/[{label}] /'; }}\n",
-                p = sq(f)
-            ));
+            let read = read_log(f, fetch);
+            s.push_str(&format!("( {read} ) 2>/dev/null{grep} | tail -n {lines} | sed 's/^/[{label}] /'\n"));
         }
     }
     s.push_str("true");
@@ -94,8 +105,8 @@ pub(super) fn log_script(q: &LogQ) -> Res<String> {
         if !supported_log_file(&q.file) {
             return Err("That log file is not available".into());
         }
-        let path = sq(&q.file);
-        return Ok(format!("[ -f {path} ] && [ -r {path} ] || {{ echo 'Log is not a readable regular file' >&2; exit 1; }}; tail -n {} -- {path}{grep} | tail -n {lines}", fetch.max(20000)));
+        let read = read_log(&q.file, fetch);
+        return Ok(format!("{read}{grep} | tail -n {lines} || {{ echo 'Choose a readable regular log file with a direct path' >&2; exit 1; }}"));
     }
     let unit = if q.unit.is_empty() {
         String::new()

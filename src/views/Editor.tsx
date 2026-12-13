@@ -87,13 +87,20 @@ export default function Editor({ session, elevated, runAs, path = "", setTitle, 
   }, [dirty, name]);
 
   useEffect(() => {
-    guard(() => !dirtyRef.current || confirm(`Close ${name} without saving?`));
+    guard(() => {
+      if (savingRef.current) {
+        toast(`Wait for ${name} to finish saving on ${session.label}.`, "error");
+        return false;
+      }
+      return !dirtyRef.current || confirm(`Discard unsaved changes to ${path} on ${session.label}?`);
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const lines = useMemo(() => text.split("\n").length, [text]);
   // Decided from the file as it was opened, so the toggle never vanishes while you edit.
   const form = useMemo(() => (state === "ready" ? detectForm(path, orig) : null), [state, path, orig]);
+  const plan = applyPlan(path, form);
   const showForm = !!form && view === "form";
   const setView = (v: EditorView) => {
     setViewState(v);
@@ -111,8 +118,11 @@ export default function Editor({ session, elevated, runAs, path = "", setTitle, 
     setSaveResult(null);
     try {
       const content = textRef.current;
-      const plan = elevated ? applyPlan(path, form) : null;
-      if (plan) {
+      if (plan && elevated && runAs) {
+        toast("Reset the selected account before applying a system configuration as root.", "error");
+        return;
+      }
+      if (plan && elevated) {
         // the server checks the new config first and the old file is restored if it refuses
         const r = await api.confWrite(session.id, path, content, plan.check, plan.units, plan.mode);
         setOrig(content);
@@ -121,9 +131,10 @@ export default function Editor({ session, elevated, runAs, path = "", setTitle, 
         window.dispatchEvent(new CustomEvent("edgepane:config-saved", { detail: { conn: session.id, path } }));
         toast(r.message);
       } else {
+        if (plan && !confirm(`Save ${path} on ${session.label} without validation or reload? Turn on sudo to validate and reload when saving.`)) return;
         await api.writeText(session.id, path, content, elevated);
         setOrig(content);
-        setSaveResult({ message: `Saved ${name}`, failed: false });
+        setSaveResult({ message: plan ? `Saved ${name} without validation or reload` : `Saved ${name}`, failed: false });
         toast(`Saved ${name}`);
       }
     } catch (e) {
@@ -180,11 +191,16 @@ export default function Editor({ session, elevated, runAs, path = "", setTitle, 
           </div>
         )}
         {elevated && (!session.isRoot || runAs) && <span className="pill warn">{runAs ? `as ${runAs}` : "sudo"}</span>}
-        <button className="btn sm" disabled={!dirty} onClick={() => setText(orig)}>
+        <button className="btn sm" disabled={!dirty || saving} onClick={() => {
+          if (confirm(`Discard unsaved changes to ${path}?`)) {
+            setText(orig);
+            setSaveResult(null);
+          }
+        }}>
           Revert
         </button>
         <button className="btn sm primary" disabled={!dirty || saving} onClick={save}>
-          {saving ? "Saving" : "Save"}
+          {saving ? "Saving" : plan && elevated ? "Save and reload" : "Save"}
         </button>
       </div>
       {showForm ? (

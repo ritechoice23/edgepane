@@ -38,12 +38,14 @@ export default function ApplyDialog({ kind, targets, onClose }: { kind: "command
       }),
     ];
     return () => {
+      jobRef.current = "";
       subs.forEach((s) => s.then((un) => un()));
       temp.current.splice(0).forEach((c) => api.disconnect(c).catch(() => {}));
     };
   }, []);
 
   const run = async () => {
+    if (jobRef.current || !targets.length) return;
     const id = uid();
     jobRef.current = id;
     setJob(id);
@@ -61,6 +63,10 @@ export default function ApplyDialog({ kind, targets, onClose }: { kind: "command
         }
         try {
           const c = await api.connectSaved(t.profile!.id);
+          if (jobRef.current !== id) {
+            await api.disconnect(c.id);
+            return;
+          }
           temp.current.push(c.id);
           ids.current[c.id] = tkey(t);
           conns.push(c.id);
@@ -71,6 +77,7 @@ export default function ApplyDialog({ kind, targets, onClose }: { kind: "command
         }
       })
     );
+    if (jobRef.current !== id) return;
     setResults(failed);
     if (conns.length === 0) return setDone(true);
     try {
@@ -97,7 +104,7 @@ export default function ApplyDialog({ kind, targets, onClose }: { kind: "command
             {done ? "Close" : "Cancel"}
           </button>
           {!job && (
-            <button className="btn primary" disabled={kind === "command" && !command.trim()} onClick={run}>
+            <button className="btn primary" disabled={!targets.length || (kind === "command" && !command.trim())} onClick={run}>
               {kind === "command" ? `Run on ${targets.length} ${targets.length === 1 ? "server" : "servers"}` : `Update ${targets.length} ${targets.length === 1 ? "server" : "servers"}`}
             </button>
           )}

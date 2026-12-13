@@ -3,7 +3,7 @@ import type { PointerEvent as ReactPointerEvent, ReactNode } from "react";
 import { HOVER_FOCUS_DELAY_MS } from "../lib/hoverFocus.ts";
 import { AppIcon } from "./registry.tsx";
 import type { WinState } from "./registry.tsx";
-import { snapSideAt } from "./windowLayout.ts";
+import { fitWindow, snapSideAt } from "./windowLayout.ts";
 import type { SnapSide } from "./windowLayout.ts";
 
 const MIN_W = 380;
@@ -81,7 +81,7 @@ export default function Window({ win, focused, onFocus, onChange, onSnap, onClos
       const x = wasExpanded ? ev.clientX - area.left - ((sx - title.left) / title.width) * win.w : win.x + ev.clientX - sx;
       const y = wasExpanded ? ev.clientY - area.top - (sy - title.top) : win.y + ev.clientY - sy;
       onChange({
-        x: Math.max(96 - win.w, Math.min(x, area.width - 96)),
+        x: Math.max(0, Math.min(x, area.width - win.w)),
         y: Math.max(0, Math.min(y, area.height - title.height)),
         snap: undefined,
         max: false,
@@ -102,6 +102,7 @@ export default function Window({ win, focused, onFocus, onChange, onSnap, onClos
     e.stopPropagation();
     onFocus();
     const sx = e.clientX, sy = e.clientY;
+    const desk = ref.current!.parentElement!;
     const { x, y, w, h } = win;
     track(e.pointerId, (ev) => {
       const dx = ev.clientX - sx, dy = ev.clientY - sy;
@@ -116,7 +117,7 @@ export default function Window({ win, focused, onFocus, onChange, onSnap, onClos
         p.h = Math.max(MIN_H, h - dy);
         p.y = Math.max(0, y + (h - p.h));
       }
-      onChange(p);
+      onChange(fitWindow({ x, y, w, h, ...p }, desk.clientWidth, desk.clientHeight));
     });
   };
 
@@ -132,6 +133,9 @@ export default function Window({ win, focused, onFocus, onChange, onSnap, onClos
       className={`win ${focused ? "focused" : ""} ${win.max ? "max" : win.snap ? `tile-${win.snap}` : ""} ${win.closing ? "closing" : ""}`}
       style={{ ...style, display: win.min ? "none" : "flex" }}
       onPointerDown={onFocus}
+      onFocus={(event) => {
+        if (event.currentTarget.contains(event.target) && !focused) onFocus();
+      }}
       onPointerEnter={() => {
         stopHover();
         if (onHover) hoverTimer.current = setTimeout(onHover, HOVER_FOCUS_DELAY_MS);

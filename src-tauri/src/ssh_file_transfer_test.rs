@@ -82,12 +82,25 @@ async fn file_transfers_stream_bytes_and_keep_old_content_on_failure_or_cancel()
     let received = server.received.clone();
     let task = tokio::spawn(async move { server.run_on_socket(config, &socket).await });
     let temp = tempfile::tempdir().unwrap();
-    let store = Arc::new(Store::new(temp.path(), temp.path()));
-    let known = Arc::new(KnownHosts::load(store, temp.path().join("known.json")));
-    let connection = Conn::connect(ConnectReq {
+    let state = crate::commands::AppState::new(temp.path().into(), temp.path().into());
+    let request = ConnectReq {
         host: "127.0.0.1".into(), port, user: "fixture".into(), auth: Auth::Password { password: "fixture".into() },
         sudo_password: None, run_as: None, accept_fingerprint: Some(fingerprint), jump_id: None, jump: None,
-    }, known).await.unwrap();
+    };
+    let connection = Conn::connect(request.clone(), state.known()).await.unwrap();
+    state.register_connection("fixture", connection, request);
+    assert!(state.req_of("fixture").unwrap().accept_fingerprint.is_none());
+    let original_connection = crate::commands::conn(&state, "fixture").unwrap();
+    original_connection.disconnect().await;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !original_connection.is_closed() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }).await.unwrap();
+    assert!(crate::reconnect::reconnect_once(&state, "fixture").await.unwrap());
+    let connection = crate::commands::conn(&state, "fixture").unwrap();
+    assert!(!Arc::ptr_eq(&connection, &original_connection));
+    assert_eq!(connection.run_ok("id -u", false).await.unwrap().trim(), "1000");
     let local = temp.path().join("local.bin");
     let original = vec![0, 1, 8, 255].repeat(65_536);
     std::fs::write(&local, &original).unwrap();

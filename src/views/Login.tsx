@@ -1,3 +1,4 @@
+import { machine } from "../lib/machine.ts";
 import { useEffect, useState } from "react";
 import type { ChangeEvent } from "react";
 import type { ConnectedReq } from "../App.tsx";
@@ -29,6 +30,8 @@ export interface ServerForm {
 
 export interface LoginProps {
   initial?: Profile;
+  editing?: boolean;
+  startup?: boolean;
   initialError?: string;
   /** host key fingerprint the person is being asked to trust */
   initialTrust?: string | null;
@@ -41,7 +44,7 @@ export interface LoginProps {
 export const blankServer = (): ServerForm => ({ id: uid(), name: "", host: "", port: 22, user: "root", auth: "password", keyPath: "", jump: "", accent: "" });
 
 /** Sign in to a server (saved or new) on a page of its own. */
-export default function Login({ initial, initialError, initialTrust, initialTrustJump, onConnected, onBack }: LoginProps) {
+export default function Login({ startup, editing, initial, initialError, initialTrust, initialTrustJump, onConnected, onBack }: LoginProps) {
   const toast = useToast();
   const vault = useVault();
   const saved = !!(initial && initial.host);
@@ -50,7 +53,9 @@ export default function Login({ initial, initialError, initialTrust, initialTrus
   const [sudoPw, setSudoPw] = useState("");
   const [save, setSave] = useState(true); // remember the server
   const [saveLogin, setSaveLogin] = useState(false); // opt-in: keeping the password / key in the encrypted vault
-  const [edit, setEdit] = useState(!saved);
+  const [edit, setEdit] = useState(!saved || !!editing);
+  const [reveal, setReveal] = useState(false);
+  const identity = machine(form.id);
   const [busy, setBusy] = useState(false);
   // `jump` is set when the fingerprint belongs to a bastion the connection goes through
   const [trust, setTrust] = useState<{ fp: string; saved?: boolean; jump?: { host: string; port: number } } | null>(
@@ -112,7 +117,8 @@ export default function Login({ initial, initialError, initialTrust, initialTrus
       const port = Number(form.port) || 22;
       onConnected(c, { host: form.host, port, user: form.user }, { id: form.id, name: form.name || `${form.user}@${form.host}`, host: form.host, port, user: form.user, auth: form.auth, keyPath: form.keyPath || null, jump: form.jump || null, accent: form.accent || null, meta: null });
     } catch (e) {
-      fail(errText(e), true);
+      if (errText(e) === "NO_SECRET") setError("No saved login. Enter your credentials to continue.");
+      else fail(errText(e), true);
     } finally {
       setBusy(false);
     }
@@ -160,17 +166,36 @@ export default function Login({ initial, initialError, initialTrust, initialTrus
 
   return (
     <div className="login">
-      <button className="btn login-back" onClick={onBack}>
-        <UiIcon name="back" size={15} /> Back to servers
+      <button className="btn login-back" disabled={busy} onClick={onBack}>
+        <UiIcon name="back" size={15} /> All machines
       </button>
       <form
-        className="login-card"
+        className={edit ? "login-card" : "machine-lock"}
         data-accent={resolveAccent(form.id, form.accent)}
         onSubmit={(e) => {
           e.preventDefault();
           if (canSubmit && !busy) connect();
         }}
       >
+        {!edit ? <>
+          <div className="login-id">
+            <span className="machine-avatar">{(identity.display || form.user).split(/\s+/).slice(0,2).map(n => n[0]).join("").toUpperCase()}</span>
+            <h1>{title}</h1>
+            {identity.display && <strong>{identity.display}</strong>}
+            <p>{form.user}@{form.host}{Number(form.port) !== 22 && ":" + form.port}</p>
+          </div>
+          <div className="unlock">
+            {form.auth !== "agent" && <>
+              <input autoFocus aria-label={form.auth === "key" ? "Key passphrase" : "Password"} placeholder={form.auth === "key" ? "Key passphrase (optional)" : "Enter password"} type={reveal ? "text" : "password"} value={secret} onChange={e => setSecret(e.target.value)} />
+              <button type="button" aria-pressed={reveal} onClick={() => setReveal(!reveal)}>{reveal ? "Hide" : "Show"}</button>
+            </>}
+            <button aria-label="Sign in" disabled={!canSubmit || busy}>{busy ? "..." : form.auth === "agent" ? "Sign in with agent" : "→"}</button>
+          </div>
+          {startup && form.auth !== "agent" && initial?.host === form.host && initial.user === form.user && Number(initial.port) === Number(form.port) &&
+            <button type="button" disabled={busy} onClick={() => viaVault()}>Use saved login</button>}
+          {error && <div role="alert" className="error-box">{error}</div>}
+          <button type="button" disabled={busy} onClick={() => { setReveal(false); setEdit(true); }}>Sign-in options</button>
+        </> : <>
         <div className="login-id">
           {saved ? (
             <BrandIcon id={osBrand(meta?.os)} size={56} />
@@ -179,7 +204,7 @@ export default function Login({ initial, initialError, initialTrust, initialTrus
               <UiIcon name="plus" size={26} />
             </div>
           )}
-          <h1>{saved ? title : "Add a server"}</h1>
+          <h1>{saved ? title : "Add machine"}</h1>
           <p>{saved ? `${form.user}@${form.host}${Number(form.port) !== 22 ? `:${form.port}` : ""}${meta?.os ? ` · ${meta.os}` : ""}` : "Enter its address and how you sign in."}</p>
         </div>
 
@@ -281,9 +306,10 @@ export default function Login({ initial, initialError, initialTrust, initialTrus
         </button>
         {saved && (
           <button type="button" className="login-edit" aria-expanded={edit} onClick={() => setEdit(!edit)}>
-            {edit ? "Hide connection details" : "Edit connection details"}
+            {edit ? "Return to sign-in" : "Edit connection details"}
           </button>
         )}
+        </>}
       </form>
 
       {trust && (

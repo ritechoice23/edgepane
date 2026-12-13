@@ -313,3 +313,13 @@
   --server-accent-soft: color-mix(in srgb, var(--server-accent) 16%, transparent);
   --server-accent-line: color-mix(in srgb, var(--server-accent) 55%, transparent);
 }
+
+:root {
+  --machine-night: #09162d;
+  --machine-dark: #041029db;
+  --machine-shade: #06132947;
+  --machine-line: #ffffff45;
+  --machine-glass: #ffffff17;
+  --machine-focus: #d8afff;
+  --machine-live: #40e39b;
+}

@@ -386,7 +386,7 @@ fn unit_script(units: &[String], mode: &str) -> Res<String> {
     }
     let list = units.join(" ");
     Ok(format!(
-        "for u in {list}; do if systemctl cat \"$u\" >/dev/null 2>&1; then if [ {mode} = reload ]; then systemctl reload \"$u\" 2>&1 || systemctl restart \"$u\" 2>&1; else systemctl restart \"$u\" 2>&1; fi; rc=$?; echo \"$u\"; exit $rc; fi; done; echo 'service not found'; exit 1"
+        "for u in {list}; do if systemctl cat \"$u\" >/dev/null 2>&1; then systemctl {mode} \"$u\" 2>&1; rc=$?; echo \"$u\"; exit $rc; fi; done; echo 'service not found'; exit 1"
     ))
 }
 
@@ -421,31 +421,7 @@ pub async fn conf_apply(
     let updated = apply_changes(&text, style, &changes)?;
     state.store.snap_put(&crate::store::meta(&state, &id).key, "file", &path, &text, "before settings change", true);
 
-    let bak = format!("{path}.edgepane-bak");
-    let o = c.run(&format!("cp -p -- {} {}", sq(&path), sq(&bak)), true, None).await?;
-    if o.code != Some(0) {
-        return Err(format!("Cannot back up {path}: {}", o.stderr.trim()));
-    }
-    let o = c.run(&format!("cat > {}", sq(&path)), true, Some(updated.into_bytes())).await?;
-    if o.code != Some(0) {
-        return Err(format!("Cannot write {path}: {}", o.stderr.trim()));
-    }
-    if let Some(cmd) = check {
-        let o = c.run(&cmd, true, None).await?;
-        if o.code != Some(0) {
-            let _ = c.run(&format!("cp -p -- {} {}", sq(&bak), sq(&path)), true, None).await;
-            return Err(format!("The server rejected this configuration, so nothing was changed.\n{}{}", o.stdout, o.stderr).trim().to_string());
-        }
-    }
-    if mode == "none" || units.is_empty() {
-        return Ok(ApplyResult { message: format!("Saved. A backup is at {bak}") });
-    }
-    let o = c.run(&unit_script(&units, &mode)?, true, None).await?;
-    if o.code == Some(0) {
-        Ok(ApplyResult { message: format!("Saved and {}ed", mode) })
-    } else {
-        Err(format!("Saved, but the service could not be {}ed: {}{}", mode, o.stdout, o.stderr).trim().to_string())
-    }
+    save_checked(&c, &path, updated, check, &units, &mode).await
 }
 
 /// Save a whole config file from the editor: back it up, write it, let the server check it, and put the
@@ -468,38 +444,94 @@ pub async fn conf_write(
     }
     let check = check_cmd(&check)?;
     let c = conn(&state, &id)?;
-    let old = read_conf_file(&c, &path).await.ok();
-    if let Some(text) = &old {
-        state.store.snap_put(&crate::store::meta(&state, &id).key, "file", &path, text, "before edit", true);
+    if c.acting().is_some() {
+        return Err("Reset the selected account before applying a system configuration as root.".into());
     }
-    let bak = format!("{path}.edgepane-bak");
-    if old.is_some() {
-        let o = c.run(&format!("cp -p -- {} {}", sq(&path), sq(&bak)), true, None).await?;
-        if o.code != Some(0) {
-            return Err(format!("Cannot back up {path}: {}", o.stderr.trim()));
-        }
+    let old = read_conf_file(&c, &path).await?;
+    state.store.snap_put(&crate::store::meta(&state, &id).key, "file", &path, &old, "before edit", true);
+    save_checked(&c, &path, content, check, &units, &mode).await
+}
+
+// Keep the rollback copy outside wildcard include directories. The remote shell
+// owns the rollback so a broken SSH link cannot skip a second restore command.
+fn checked_script(path: &str, size: usize, check: Option<&str>, apply: Option<&str>) -> String {
+    let file = sq(path);
+    let check = check.unwrap_or("true");
+    let apply = apply.unwrap_or("true");
+    format!(r#"umask 077
+file={file}
+[ -f "$file" ] || {{ echo 'The configuration file no longer exists' >&2; exit 1; }}
+exec 9< "$file" || exit 1
+flock -n 9 || {{ echo 'Could not lock the configuration for editing' >&2; exit 1; }}
+work=$(mktemp -d /tmp/edgepane-config.XXXXXXXX) || exit 1
+cleanup() {{ rm -f "$work/old" "$work/new"; rmdir "$work"; }}
+trap cleanup EXIT
+cat > "$work/new" && [ "$(wc -c < "$work/new")" -eq {size} ] || exit 1
+cp -p -- "$file" "$work/old" || exit 1
+rollback() {{
+    trap - EXIT HUP INT TERM
+    if cat "$work/old" > "$file"; then
+        echo 'The previous configuration was restored.' >&2
+        cleanup
+    else
+        echo "Rollback failed. Recovery copy: $work/old" >&2
+    fi
+    exit 1
+}}
+trap rollback EXIT HUP INT TERM
+cat "$work/new" > "$file" || exit 1
+( {check} ) || {{ echo 'Configuration validation failed.' >&2; exit 1; }}
+( {apply} ) || {{ echo 'Service action failed. Check the running service.' >&2; exit 1; }}
+trap - EXIT HUP INT TERM
+cleanup
+exit 0"#)
+}
+
+async fn save_checked(c: &crate::ssh::Conn, path: &str, content: String, check: Option<String>, units: &[String], mode: &str) -> Res<ApplyResult> {
+    let action = if mode == "none" || units.is_empty() { None } else { Some(unit_script(units, mode)?) };
+    let script = checked_script(path, content.len(), check.as_deref(), action.as_deref());
+    let result = c.run(&script, true, Some(content.into_bytes())).await?;
+    if result.code != Some(0) {
+        return Err(format!("Could not apply {path}.\n{}\n{}", result.stdout, result.stderr).trim().to_string());
     }
-    let o = c.run(&format!("cat > {}", sq(&path)), true, Some(content.into_bytes())).await?;
-    if o.code != Some(0) {
-        return Err(format!("Cannot write {path}: {}", o.stderr.trim()));
+    let message = if action.is_some() { format!("Saved and {mode}ed") } else { "Saved".into() };
+    Ok(ApplyResult { message })
+}
+
+#[cfg(test)]
+mod save_tests {
+    use super::*;
+
+    #[test]
+    fn reload_never_escalates_to_a_restart() {
+        let script = unit_script(&["nginx".into()], "reload").unwrap();
+        assert!(script.contains("systemctl reload"));
+        assert!(!script.contains("restart"));
     }
-    if let Some(cmd) = check {
-        let o = c.run(&cmd, true, None).await?;
-        if o.code != Some(0) {
-            if old.is_some() {
-                let _ = c.run(&format!("cp -p -- {} {}", sq(&bak), sq(&path)), true, None).await;
-            }
-            return Err(format!("The server rejected this configuration, so nothing was changed.\n{}{}", o.stdout, o.stderr).trim().to_string());
-        }
-    }
-    if mode != "reload" || units.is_empty() {
-        return Ok(ApplyResult { message: "Saved".into() });
-    }
-    let o = c.run(&unit_script(&units, "reload")?, true, None).await?;
-    if o.code == Some(0) {
-        Ok(ApplyResult { message: "Saved and reloaded".into() })
-    } else {
-        Err(format!("Saved, but the service could not be reloaded: {}{}", o.stdout, o.stderr).trim().to_string())
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn failed_validation_and_reload_restore_the_previous_configuration() {
+        use std::process::{Command, Stdio};
+        use std::io::Write;
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("test.conf");
+        std::fs::write(&file, "old").unwrap();
+        let run = |check: &str, action: &str| {
+            let script = checked_script("test.conf", 3, Some(check), Some(action));
+            let mut child = Command::new("sh").current_dir(dir.path()).args(["-c", &script])
+                .stdin(Stdio::piped()).spawn().unwrap();
+            child.stdin.take().unwrap().write_all(b"new").unwrap();
+            child.wait().unwrap().success()
+        };
+        assert!(!run("false", "touch reloaded"));
+        assert!(!dir.path().join("reloaded").exists());
+        assert_eq!(std::fs::read(&file).unwrap(), b"old");
+        assert!(!run("true", "false"));
+        assert_eq!(std::fs::read(&file).unwrap(), b"old");
+        assert!(run("grep -qx new test.conf", "touch reloaded"));
+        assert!(dir.path().join("reloaded").exists());
+        assert_eq!(std::fs::read(&file).unwrap(), b"new");
     }
 }
 
