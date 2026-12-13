@@ -22,16 +22,17 @@ interface Confirm {
 const verbs: Record<string, string> = { start: "started", stop: "stopped", restart: "restarted", reload: "reloaded", delete: "deleted" };
 
 /** Node apps run by PM2: what is on the server, control over it, and a way to start more. */
-export default function Pm2({ session, active, openApp }: AppViewProps) {
+export default function Pm2({ session, active, openApp, pm2Name, n }: AppViewProps) {
   const id = session.id;
   const toast = useToast();
   const [status, setStatus] = useState<Pm2Status | null>(null);
   const [statusErr, setStatusErr] = useState("");
-  const [user, setUser] = useState("");
+  const [user, setUser] = useState(pm2Name ? session.user : "");
   const [listing, setListing] = useState<Pm2Listing | null>(null);
   const [error, setError] = useState("");
   const [sites, setSites] = useState<Site[]>([]);
-  const [filter, setFilter] = useState("");
+  const [filter, setFilter] = useState(pm2Name ?? "");
+  const [exactName, setExactName] = useState(pm2Name);
   const [busy, setBusy] = useState("");
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [logs, setLogs] = useState<Pm2Group | null>(null);
@@ -42,6 +43,16 @@ export default function Pm2({ session, active, openApp }: AppViewProps) {
   const [installing, setInstalling] = useState(false);
   const userRef = useRef(user);
   userRef.current = user;
+
+  // A search hit opens this window on one app: show just it.
+  useEffect(() => {
+    if (!pm2Name) return;
+    setUser(session.user);
+    setExactName(pm2Name);
+    setFilter(pm2Name);
+    setDetails(null);
+    setLogs(null);
+  }, [pm2Name, n, session.user]);
 
   const loadStatus = useCallback(async () => {
     try {
@@ -98,7 +109,7 @@ export default function Pm2({ session, active, openApp }: AppViewProps) {
   }, [active, ready, loadSites]);
 
   const groups = useMemo(() => groupProcs(listing?.procs ?? []), [listing]);
-  const shown = groups.filter((g) => !filter || `${g.name} ${g.cwd} ${g.ports.join(" ")}`.toLowerCase().includes(filter.toLowerCase()));
+  const shown = groups.filter((g) => exactName ? g.name === exactName : !filter || `${g.name} ${g.cwd} ${g.ports.join(" ")}`.toLowerCase().includes(filter.toLowerCase()));
   const online = groups.filter((g) => g.status === "online").length;
   const trouble = groups.filter((g) => tone(g.status) === "bad" || g.status === "waiting restart").length;
   const siteOf = (g: Pm2Group) => sitesOnPorts(g.ports, sites);
@@ -312,7 +323,7 @@ export default function Pm2({ session, active, openApp }: AppViewProps) {
       )}
 
       <div className="toolbar">
-        <input className="dk-search" placeholder="Search apps" value={filter} onChange={(e) => setFilter(e.target.value)} />
+        <input className="dk-search" placeholder="Search apps" value={filter} onChange={(e) => { setExactName(undefined); setFilter(e.target.value); }} />
         <span className="grow" />
         {boot === "on" && (
           <button className="btn sm ghost" disabled={busy === "startup"} onClick={() => toggleStartup(false)} title="Stop starting PM2 when the server boots">
@@ -355,7 +366,7 @@ export default function Pm2({ session, active, openApp }: AppViewProps) {
                     </span>
                   ))}
                   {web.map((s) => (
-                    <button key={s.id} className="pill ok pm-site" title="Open this website in Websites" onClick={() => openApp("websites")}>
+                    <button key={s.id} className="pill ok pm-site" title="Open this website in Websites" onClick={() => openApp("websites", { siteId: s.id })}>
                       {s.domains[0] || s.name}
                     </button>
                   ))}

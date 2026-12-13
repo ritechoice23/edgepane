@@ -17,10 +17,16 @@ pub struct LogQ {
     pub(super) sudo: bool,
 }
 
-const LOG_FILES: [&str; 14] = [
+const LOG_FILES: [&str; 15] = [
     "/var/log/syslog", "/var/log/messages", "/var/log/auth.log", "/var/log/secure", "/var/log/kern.log", "/var/log/dmesg", "/var/log/nginx/error.log", "/var/log/nginx/access.log",
-    "/var/log/apache2/error.log", "/var/log/httpd/error_log", "/var/log/mysql/error.log", "/var/log/fail2ban.log", "/var/log/ufw.log", "/var/log/cron",
+    "/var/log/apache2/error.log", "/var/log/httpd/error_log", "/var/log/httpd/access_log", "/var/log/mysql/error.log", "/var/log/fail2ban.log", "/var/log/ufw.log", "/var/log/cron",
 ];
+
+pub(crate) fn supported_log_file(path: &str) -> bool {
+    LOG_FILES.contains(&path) || (path.starts_with('/')
+        && path.to_ascii_lowercase().ends_with(".log")
+        && !path.split('/').any(|part| part == "." || part == ".." || part.contains('\0')))
+}
 
 /// Short label shown next to each line when every log is read at once.
 fn log_label(path: &str) -> &str {
@@ -85,9 +91,7 @@ pub(super) fn log_script(q: &LogQ) -> Res<String> {
         return all_logs_script(q, lines, &grep, fetch);
     }
     if !q.file.is_empty() {
-        if !LOG_FILES.contains(&q.file.as_str()) && !(q.file.starts_with('/')
-            && q.file.to_ascii_lowercase().ends_with(".log")
-            && !q.file.split('/').any(|part| part == "." || part == ".." || part.contains('\0'))) {
+        if !supported_log_file(&q.file) {
             return Err("That log file is not available".into());
         }
         let path = sq(&q.file);

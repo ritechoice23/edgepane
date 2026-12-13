@@ -38,11 +38,11 @@ function Line({ text, q }: { text: string; q: string }) {
   );
 }
 
-export default function Logs({ session, active, elevated, query }: AppViewProps) {
+export default function Logs({ session, active, elevated, query, logSources, configPath, setTitle }: AppViewProps) {
   const toast = useToast();
   const id = session.id;
   const [file, setFile] = useState(query?.file ?? "");
-  const [unit, setUnit] = useState("");
+  const [unit, setUnit] = useState(query?.unit ?? "");
   const [level, setLevel] = useState("");
   const [since, setSince] = useState<LogSince>(query?.text ? "" : "1h");
   const [text, setText] = useState(query?.text ?? "");
@@ -61,9 +61,16 @@ export default function Logs({ session, active, elevated, query }: AppViewProps)
   useEffect(() => {
     if (!query) return;
     setFile(query.file ?? "");
+    setUnit(query.unit ?? "");
     setText(query.text ?? "");
-    if (query.text) setSince("");
+    setSince(query.since ?? (query.text ? "" : "1h"));
   }, [query]);
+
+  useEffect(() => {
+    setTitle(file && !isAll(file) ? `Logs: ${file.split("/").pop()}` : unit ? `Logs: ${unit}` : "Logs");
+    // The per-window title callback is recreated by Desktop.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [file, unit]);
 
   useEffect(() => {
     api.servicesList(id).then((l) => setUnits(l.map((s) => s.unit))).catch(() => {});
@@ -94,8 +101,27 @@ export default function Logs({ session, active, elevated, query }: AppViewProps)
     return () => clearInterval(t);
   }, [active, live, load]);
 
+  // A config saved beside this window was validated and reloaded: show the newest lines after a moment, so the reload's own entries are there.
+  useEffect(() => {
+    if (!active || !configPath) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const onSaved = (e: Event) => {
+      const details = (e as CustomEvent<{ conn: string; path: string }>).detail;
+      if (details?.conn !== id || details.path !== configPath) return;
+      stick.current = true;
+      clearTimeout(timer);
+      timer = setTimeout(load, 800);
+    };
+    window.addEventListener("edgepane:config-saved", onSaved);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("edgepane:config-saved", onSaved);
+    };
+  }, [active, configPath, id, load]);
+
   const rows = useMemo(() => out.split("\n").filter((l) => l.trim() && !l.startsWith("-- ")), [out]);
   const sources = useMemo(() => new Set(rows.map((l) => SRC.exec(l)?.[1]).filter((x) => x && x !== "journal")).size, [rows]);
+  const customFile = file && !FILES.some(([value]) => value === file) && !logSources?.some((source) => source.file === file);
   useEffect(() => {
     if (stick.current && box.current) box.current.scrollTop = box.current.scrollHeight;
   }, [rows]);
@@ -104,8 +130,11 @@ export default function Logs({ session, active, elevated, query }: AppViewProps)
     <div className="obs">
       <div className="logbar">
         <select value={file} onChange={(e) => setFile(e.target.value)} title="Where to read from">
-          {file && !FILES.some(([value]) => value === file) && <option value={file}>{file}</option>}
-          {FILES.map(([v, l]) => (
+          {customFile && <option value={file}>{file}</option>}
+          {!!logSources?.length && <optgroup label="Website logs">
+            {logSources.map((source) => <option key={source.file} value={source.file}>{source.label}: {source.file}</option>)}
+          </optgroup>}
+          {FILES.filter(([value]) => !logSources?.some((source) => source.file === value)).map(([v, l]) => (
             <option key={v} value={v}>
               {l}
             </option>

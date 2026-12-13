@@ -17,6 +17,7 @@ export interface Site {
   upstream: string | null;
   /** First certificate file the site's config points at. */
   cert: string | null;
+  logs?: { file: string; label: string }[];
 }
 
 export interface WebServer {

@@ -7,6 +7,7 @@ import type { Site } from "../types/manage.ts";
 import type { Pm2Proc } from "../types/ops.ts";
 import type { UserRow } from "../types/security.ts";
 import { api } from "../api.ts";
+import { openWebsiteWorkspace, preferredLog, serviceLogQuery } from "../lib/related.ts";
 
 /** Search everything: apps and settings instantly, then (as you type) services, websites, users, files and log lines on the server. */
 
@@ -159,19 +160,26 @@ export default function Spotlight({ session, elevated, openApp, onHome, onSettin
     lists.services
       .filter((s) => has(t, s.unit, s.description))
       .slice(0, 5)
-      .forEach((s) => out.push({ key: "s" + s.unit, group: "Services", label: s.unit.replace(/\.service$/, ""), sub: `${s.active}${s.sub ? ` (${s.sub})` : ""}${s.description ? ` · ${s.description}` : ""}`, app: "services", run: () => openApp("services") }));
+      .forEach((s) => {
+        out.push({ key: "s" + s.unit, group: "Services", label: s.unit.replace(/\.service$/, ""), sub: `${s.active}${s.sub ? ` (${s.sub})` : ""}${s.description ? ` · ${s.description}` : ""}`, app: "services", run: () => openApp("services", { unit: s.unit }) });
+        out.push({ key: "sl" + s.unit, group: "Services", label: `${s.unit.replace(/\.service$/, "")} logs`, sub: "Open its journal in Logs", app: "logs", run: () => openApp("logs", { query: serviceLogQuery(s.unit) }) });
+      });
     lists.sites
       .filter((s) => has(t, s.name, s.root, s.upstream, ...(s.domains || [])))
       .slice(0, 5)
-      .forEach((s) => out.push({ key: "w" + s.id, group: "Websites", label: s.domains?.[0] || s.name, sub: `${s.enabled ? "Enabled" : "Disabled"} · ${s.kind || s.server}${s.root ? ` · ${s.root}` : ""}`, app: "websites", run: () => openApp("websites") }));
+      .forEach((s) => {
+        out.push({ key: "w" + s.id, group: "Websites", label: s.domains?.[0] || s.name, sub: `${s.enabled ? "Enabled" : "Disabled"} · ${s.kind || s.server}${s.root ? ` · ${s.root}` : ""}`, app: "websites", run: () => openApp("websites", { siteId: s.id }) });
+        const log = preferredLog(s.logs);
+        out.push({ key: "wc" + s.id, group: "Websites", label: `${s.domains?.[0] || s.name} ${log ? "config + logs" : "config + service logs"}`, sub: `${s.file} beside ${log?.file ?? "the shared web service journal"}`, app: "editor", run: () => openWebsiteWorkspace(s, openApp) });
+      });
     nodeApps(lists.apps)
       .filter((a) => has(t, a.name, a.cwd, a.script, ...a.ports.map((p) => `:${p}`)))
       .slice(0, 5)
-      .forEach((a) => out.push({ key: "n" + a.name, group: "Node apps", label: a.name, sub: [a.status, a.ports.length ? a.ports.map((p) => `:${p}`).join(" ") : "", a.cwd].filter(Boolean).join(" · "), app: "pm2", run: () => openApp("pm2") }));
+      .forEach((a) => out.push({ key: "n" + a.name, group: "Node apps", label: a.name, sub: [a.status, a.ports.length ? a.ports.map((p) => `:${p}`).join(" ") : "", a.cwd].filter(Boolean).join(" · "), app: "pm2", run: () => openApp("pm2", { pm2Name: a.name }) }));
     lists.users
       .filter((u) => word(u.name) || has(t, u.fullName, u.home))
       .slice(0, 4)
-      .forEach((u) => out.push({ key: "u" + u.name, group: "Users", label: u.name, sub: u.system ? "System account" : "User account", app: "users", run: () => openApp("users") }));
+      .forEach((u) => out.push({ key: "u" + u.name, group: "Users", label: u.name, sub: u.system ? "System account" : "User account", app: "users", run: () => openApp("users", { userName: u.name }) }));
     files.slice(0, 12).forEach((p) =>
       out.push({ key: "f" + p, group: "Files", label: p.split("/").pop() || p, sub: dirname(p), app: "files", run: () => openApp("files", { startPath: dirname(p), revealName: p.split("/").pop() }) })
     );

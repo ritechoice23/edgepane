@@ -5,6 +5,7 @@ import { useToast } from "../components/Toast.tsx";
 import { UiIcon } from "../components/Icons.tsx";
 import type { Service, ServiceAction } from "../types/core.ts";
 import type { AppViewProps } from "../os/registry.tsx";
+import { sameUnit, serviceLogQuery, unitBase } from "../lib/related.ts";
 
 const level = (line: string) => (/\b(error|fail(ed|ure)?|fatal|panic|denied|critical)\b/i.test(line) ? "err" : /\bwarn(ing)?\b/i.test(line) ? "warn" : "");
 
@@ -58,12 +59,13 @@ function LogView({ id, unit, onClose }: LogViewProps) {
   );
 }
 
-export default function Services({ session, active }: AppViewProps) {
+export default function Services({ session, active, unit: target, n, openApp }: AppViewProps) {
   const toast = useToast();
   const id = session.id;
   const [list, setList] = useState<Service[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [q, setQ] = useState("");
+  const [exactUnit, setExactUnit] = useState(target);
   const [only, setOnly] = useState("all");
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
@@ -83,6 +85,15 @@ export default function Services({ session, active }: AppViewProps) {
   useEffect(() => {
     if (active) load();
   }, [active, load]);
+
+  // A search hit opens this window on one unit: show just it, wherever it was filtered out.
+  useEffect(() => {
+    if (!target) return;
+    setExactUnit(target);
+    setQ(unitBase(target));
+    setOnly("all");
+    setLogs(null);
+  }, [target, n]);
 
   const act = async (unit: string, action: ServiceAction) => {
     setBusy(unit);
@@ -111,9 +122,9 @@ export default function Services({ session, active }: AppViewProps) {
       list.filter(
         (s) =>
           (only === "all" || (only === "running" ? s.active === "active" : s.active === "failed")) &&
-          (s.unit + s.description).toLowerCase().includes(q.toLowerCase())
+          (exactUnit ? sameUnit(s.unit, exactUnit) : (s.unit + s.description).toLowerCase().includes(q.toLowerCase()))
       ),
-    [list, q, only]
+    [list, q, only, exactUnit]
   );
 
   return (
@@ -131,7 +142,7 @@ export default function Services({ session, active }: AppViewProps) {
       </div>
 
       <div className="toolbar">
-        <input className="search" placeholder="Search services…" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input className="search" placeholder="Search services…" value={q} onChange={(e) => { setExactUnit(undefined); setQ(e.target.value); }} />
         <div className="seg">
           {["all", "running", "failed"].map((o) => (
             <button key={o} className={only === o ? "on" : ""} onClick={() => setOnly(o)}>
@@ -191,6 +202,9 @@ export default function Services({ session, active }: AppViewProps) {
                 )}
                 <button className="tbtn" title="View logs" onClick={() => setLogs(s.unit)}>
                   <UiIcon name="list" size={14} />
+                </button>
+                <button className="tbtn" title="Open in the Logs window" onClick={() => openApp("logs", { query: serviceLogQuery(s.unit) })}>
+                  <UiIcon name="logs" size={14} />
                 </button>
               </div>
             </div>

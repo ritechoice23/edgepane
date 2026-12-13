@@ -53,6 +53,10 @@ export default function Editor({ session, elevated, runAs, path = "", setTitle, 
   const [orig, setOrig] = useState("");
   const [state, setState] = useState<"loading" | "ready" | "error">("loading");
   const [error, setError] = useState("");
+  const [retry, setRetry] = useState(0);
+  const [saveResult, setSaveResult] = useState<{ message: string; failed: boolean } | null>(null);
+  const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
   const [pos, setPos] = useState({ ln: 1, col: 1 });
   const [view, setViewState] = useState<EditorView>(savedView);
   const ta = useRef<HTMLTextAreaElement>(null);
@@ -67,12 +71,15 @@ export default function Editor({ session, elevated, runAs, path = "", setTitle, 
   const lang = LANGS[ext] || (name.startsWith(".") ? "Config" : "Plain Text");
 
   useEffect(() => {
+    let current = true;
+    setState("loading");
     api
       .readText(session.id, path, elevated)
-      .then((t) => (setText(t), setOrig(t), setState("ready")))
-      .catch((e) => (setError(errText(e)), setState("error")));
+      .then((t) => { if (current) (setText(t), setOrig(t), setState("ready")); })
+      .catch((e) => { if (current) (setError(errText(e)), setState("error")); });
+    return () => { current = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [path]);
+  }, [session.id, path, retry]);
 
   useEffect(() => {
     setTitle(`${dirty ? "● " : ""}${name}`);
@@ -98,6 +105,10 @@ export default function Editor({ session, elevated, runAs, path = "", setTitle, 
   };
 
   const save = async () => {
+    if (savingRef.current || textRef.current === orig) return;
+    savingRef.current = true;
+    setSaving(true);
+    setSaveResult(null);
     try {
       const content = textRef.current;
       const plan = elevated ? applyPlan(path, form) : null;
@@ -105,14 +116,23 @@ export default function Editor({ session, elevated, runAs, path = "", setTitle, 
         // the server checks the new config first and the old file is restored if it refuses
         const r = await api.confWrite(session.id, path, content, plan.check, plan.units, plan.mode);
         setOrig(content);
+        setSaveResult({ message: r.message, failed: false });
+        // a Logs window beside this one reloads to show what the reload wrote
+        window.dispatchEvent(new CustomEvent("edgepane:config-saved", { detail: { conn: session.id, path } }));
         toast(r.message);
       } else {
         await api.writeText(session.id, path, content, elevated);
         setOrig(content);
+        setSaveResult({ message: `Saved ${name}`, failed: false });
         toast(`Saved ${name}`);
       }
     } catch (e) {
-      toast(errText(e), "error");
+      const message = errText(e);
+      setSaveResult({ message, failed: true });
+      toast(message, "error");
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
     }
   };
 
@@ -130,7 +150,8 @@ export default function Editor({ session, elevated, runAs, path = "", setTitle, 
       <div className="center">
         <div className="error-box">
           {error}
-          {!elevated && " — turn on Sudo in the top bar and reopen."}
+          {!elevated && " Turn on Sudo in the top bar if the file requires it."}
+          <button className="btn sm" onClick={() => setRetry((value) => value + 1)}>Retry</button>
         </div>
       </div>
     );
@@ -162,8 +183,8 @@ export default function Editor({ session, elevated, runAs, path = "", setTitle, 
         <button className="btn sm" disabled={!dirty} onClick={() => setText(orig)}>
           Revert
         </button>
-        <button className="btn sm primary" disabled={!dirty} onClick={save}>
-          Save
+        <button className="btn sm primary" disabled={!dirty || saving} onClick={save}>
+          {saving ? "Saving" : "Save"}
         </button>
       </div>
       {showForm ? (
@@ -209,6 +230,7 @@ export default function Editor({ session, elevated, runAs, path = "", setTitle, 
           />
         </div>
       )}
+      {saveResult && <div className={saveResult.failed ? "error-box pre" : "muted small"} role={saveResult.failed ? "alert" : "status"}>{saveResult.message}</div>}
       <div className="editor-status small">
         <span>{showForm ? "Form view" : lang}</span>
         <span className="grow" />
