@@ -13,10 +13,62 @@ pub async fn clipboard_files(include_paths: bool) -> Res<FileClipboard> {
     return tokio::task::spawn_blocking(move || windows::read(include_paths))
         .await
         .map_err(|error| error.to_string())?;
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    return macos::read(&objc2_app_kit::NSPasteboard::generalPasteboard(), include_paths);
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = include_paths;
         Ok(FileClipboard::default())
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod macos {
+    use super::*;
+    use objc2_app_kit::{NSPasteboard, NSPasteboardTypeFileURL};
+    use objc2_foundation::NSURL;
+
+    pub(super) fn read(board: &NSPasteboard, include_paths: bool) -> Res<FileClipboard> {
+        let revision = board.changeCount();
+        let mut paths = Vec::new();
+        if include_paths {
+            if let Some(items) = board.pasteboardItems() {
+                for item in items.iter() {
+                    // AppKit owns this constant. Only Finder file URLs are eligible for upload.
+                    let Some(raw) = item.stringForType(unsafe { NSPasteboardTypeFileURL }) else { continue };
+                    let Some(url) = NSURL::URLWithString(&raw) else { continue };
+                    if !url.isFileURL() || url.host().is_some_and(|h| !h.is_empty() && h.to_string() != "localhost") {
+                        continue;
+                    }
+                    if let Some(path) = url.path() {
+                        let path = path.to_string();
+                        if Path::new(&path).is_absolute() && !path.contains('\0') {
+                            paths.push(path);
+                        }
+                    }
+                }
+            }
+            if revision != board.changeCount() {
+                return Err("The clipboard changed. Try pasting again.".into());
+            }
+        }
+        Ok(FileClipboard { revision: Some(revision as u32), paths })
+    }
+
+    #[test]
+    fn finder_file_urls_use_a_private_pasteboard() {
+        use objc2_foundation::NSString;
+        let board = NSPasteboard::pasteboardWithUniqueName();
+        let before = read(&board, false).unwrap();
+        board.clearContents();
+        let url = NSString::from_str("file:///tmp/EdgePane%20caf%C3%A9.txt");
+        assert!(board.setString_forType(&url, unsafe { NSPasteboardTypeFileURL }));
+        let after = read(&board, true).unwrap();
+        assert_ne!(before.revision, after.revision);
+        assert_eq!(after.paths, ["/tmp/EdgePane café.txt"]);
+        assert!(read(&board, false).unwrap().paths.is_empty());
+        board.clearContents();
+        assert!(read(&board, true).unwrap().paths.is_empty());
     }
 }
 

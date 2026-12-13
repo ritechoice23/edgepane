@@ -83,6 +83,12 @@ impl AppState {
         self.known.clone()
     }
 
+    pub(crate) fn register_connection(&self, id: &str, conn: Conn, mut request: ConnectReq) {
+        request.accept_fingerprint = None;
+        self.reqs.lock().unwrap().insert(id.to_owned(), request);
+        self.conns.lock().unwrap().insert(id.to_owned(), Arc::new(conn));
+    }
+
     /// Swap in a fresh connection under the same id, so every open window keeps working after a reconnect.
     /// Returns false when the connection was closed on purpose in the meantime.
     pub(crate) fn replace_conn(&self, id: &str, conn: Conn) -> bool {
@@ -246,8 +252,7 @@ async fn open_session(app: &AppHandle, state: &AppState, req: ConnectReq) -> Res
     let user = req.user.clone();
     let key = store::server_key(&req.user, &req.host, req.port);
     let label = format!("{}@{}", req.user, req.host);
-    let mut remember = req.clone();
-    remember.accept_fingerprint = None;
+    let remember = req.clone();
     let conn = Conn::connect(req, state.known.clone()).await?;
     let home = conn
         .run_ok("printf %s \"$HOME\"", false)
@@ -261,9 +266,8 @@ async fn open_session(app: &AppHandle, state: &AppState, req: ConnectReq) -> Res
             .map(|d| d.as_nanos())
             .unwrap_or(0)
     );
-    state.conns.lock().unwrap().insert(id.clone(), Arc::new(conn));
+    state.register_connection(&id, conn, remember);
     state.meta.lock().unwrap().insert(id.clone(), ConnMeta { key: key.clone(), label });
-    state.reqs.lock().unwrap().insert(id.clone(), remember);
     store::audit_for(state, &id, "system", "session", "Connected", &key, true, "", None);
     crate::observe::start(&app, &id);
     crate::reconnect::start(&app, &id);
