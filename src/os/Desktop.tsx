@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, Suspense } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, Suspense } from "react";
 import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from "react";
 import { APPS, APP_LIST, AppIcon, isAppId, preloadApps } from "./registry.tsx";
 import type { AppId, AppLaunchProps, CloseGuard, NotifAction, WinState } from "./registry.tsx";
@@ -15,9 +15,11 @@ import MissionControl from "./MissionControl.tsx";
 import ErrorBoundary from "../components/ErrorBoundary.tsx";
 import ContextMenu from "../components/ContextMenu.tsx";
 import type { ContextMenuItem } from "../components/ContextMenu.tsx";
-import { placeWindow, snapWindow } from "./windowLayout.ts";
+import { fitWindow, placeWindow, snapWindow } from "./windowLayout.ts";
 import type { SnapSide } from "./windowLayout.ts";
 import { terminalStartupCommand } from "../lib/termsudo.ts";
+import { restoreWorkspace, serializeWorkspace } from "./workspace.ts";
+import { registerWorkspaceGuard } from "../appState.ts";
 
 
 interface DesktopIcon {
@@ -26,6 +28,10 @@ interface DesktopIcon {
   label: string;
   props: AppLaunchProps;
   glyph?: UiIconName;
+}
+
+function topVisible(list: WinState[], except?: string): string | null {
+  return list.filter((w) => !w.min && !w.closing && w.id !== except).sort((a, b) => b.z - a.z)[0]?.id ?? null;
 }
 
 /** An app a notification wants opened on this server. */
@@ -70,6 +76,68 @@ export default function Desktop({ session, onDisconnect, active = true, servers 
   const dockRef = useRef<HTMLElement>(null);
   const winsRef = useRef(wins);
   winsRef.current = wins;
+  const workspaceKey = session.profileId ? `edgepane.workspace.v1.${session.profileId}.${session.key}` : null;
+  const [workspaceReady, setWorkspaceReady] = useState(false);
+
+  useLayoutEffect(() => {
+    if (workspaceKey && deskRef.current) {
+      try {
+        const { clientWidth, clientHeight } = deskRef.current;
+        const windows = restoreWorkspace(localStorage.getItem(workspaceKey), APPS, clientWidth, clientHeight);
+        seq.current = windows.length;
+        zRef.current = 10 + windows.length;
+        setWins(windows);
+        setFocusId(topVisible(windows));
+      } catch { /* workspaces still function without local storage */ }
+    }
+    setWorkspaceReady(true);
+  }, [workspaceKey]);
+
+  useLayoutEffect(() => {
+    const desk = deskRef.current;
+    if (!desk) return;
+    const observer = new ResizeObserver(() => {
+      const { clientWidth, clientHeight } = desk;
+      if (!clientWidth || !clientHeight) return;
+      setWins((windows) => windows.map((w) => ({
+        ...w, ...fitWindow(w, clientWidth, clientHeight),
+      })));
+    });
+    observer.observe(desk);
+    return () => observer.disconnect();
+  }, []);
+
+  const saveWorkspace = useCallback(() => {
+    if (!workspaceKey) return;
+    try {
+      const next = serializeWorkspace(winsRef.current);
+      if (localStorage.getItem(workspaceKey) !== next) localStorage.setItem(workspaceKey, next);
+    } catch { /* workspaces still function without local storage */ }
+  }, [workspaceKey]);
+
+  const canCloseWindows = useCallback(() =>
+    winsRef.current.every((w) => w.closing || guards.current[w.id]?.() !== false), []);
+
+  useLayoutEffect(() => registerWorkspaceGuard(session.id, () => {
+    if (!canCloseWindows()) return false;
+    saveWorkspace();
+    return true;
+  }), [session.id, canCloseWindows, saveWorkspace]);
+
+  useEffect(() => {
+    if (!workspaceReady || !workspaceKey) return;
+    const timer = setTimeout(saveWorkspace, 200);
+    return () => clearTimeout(timer);
+  }, [wins, workspaceReady, workspaceKey, saveWorkspace]);
+
+  useEffect(() => {
+    if (!workspaceReady || !workspaceKey) return;
+    window.addEventListener("pagehide", saveWorkspace);
+    return () => {
+      window.removeEventListener("pagehide", saveWorkspace);
+      saveWorkspace();
+    };
+  }, [workspaceReady, workspaceKey, saveWorkspace]);
 
   const patch = useCallback((id: string, p: Partial<WinState>) => setWins((l) => l.map((w) => (w.id === id ? { ...w, ...p } : w))), []);
 
@@ -91,17 +159,15 @@ export default function Desktop({ session, onDisconnect, active = true, servers 
     if (ok) focus(id);
   }, [focus]);
 
-  const topVisible = (list: WinState[], except?: string): string | null =>
-    list.filter((w) => !w.min && !w.closing && w.id !== except).sort((a, b) => b.z - a.z)[0]?.id ?? null;
-
-  const openApp = useCallback((app: AppId, props: AppLaunchProps = {}) => {
+  const openApp = useCallback((app: AppId, props: AppLaunchProps = {}, side?: SnapSide) => {
     const a = APPS[app];
-    const existing = a.single && winsRef.current.find((w) => w.app === app && !w.closing);
-    zRef.current += 1;
+    const existing = winsRef.current.find((w) => w.app === app && !w.closing && (a.single || (side && app === "editor" && w.props.path === props.path)));
+    const z = ++zRef.current;
     if (existing) {
       // Re-opening a single-window app with new props (a search hit) hands them to the running window.
       const fresh = Object.keys(props).length ? { props: { ...props, n: Date.now() } } : {};
-      setWins((l) => l.map((w) => (w.id === existing.id ? { ...w, ...fresh, min: false, z: zRef.current } : w)));
+      const tile = side ? { snap: side, max: false } : {};
+      setWins((l) => l.map((w) => (w.id === existing.id ? { ...w, ...fresh, ...tile, min: false, z } : w)));
       setFocusId(existing.id);
       return;
     }
@@ -113,7 +179,7 @@ export default function Desktop({ session, onDisconnect, active = true, servers 
     const launcherRight = icons ? icons.offsetLeft + icons.offsetWidth : 0;
     const bounds = placeWindow(r.width, r.height, launcherRight, a.w, a.h, n);
     const launchProps = app === "terminal" ? { ...props, cmd: terminalStartupCommand(props, session, runAs) } : props;
-    setWins((l) => [...l, { id, app, props: launchProps, title: a.title, ...bounds, z: zRef.current, min: false, max: false }]);
+    setWins((l) => [...l, { id, app, props: launchProps, title: a.title, ...bounds, z, min: false, max: false, snap: side }]);
     setFocusId(id);
   }, [session, runAs]);
 
@@ -258,6 +324,14 @@ export default function Desktop({ session, onDisconnect, active = true, servers 
     { sep: true },
     { label: "All Windows", run: toggleMc },
     { label: "Show Desktop", run: showDesktop },
+    { label: "Clear Workspace", disabled: wins.length === 0, run: () => {
+      if (!confirm("Close all windows and clear this server's saved workspace?")) return;
+      if (!canCloseWindows()) return;
+      guards.current = {};
+      hidden.current = [];
+      setWins([]);
+      setFocusId(null);
+    } },
     { label: "Websites", run: () => openApp("websites") },
     { label: "Packages", run: () => openApp("software") },
     { label: "Server Settings", run: () => openApp("settings") },
@@ -347,8 +421,8 @@ export default function Desktop({ session, onDisconnect, active = true, servers 
                 session={session}
                 elevated={elevated || session.isRoot}
                 runAs={runAs}
-                active={!w.min}
-                focused={focusId === w.id}
+                active={active && !w.min}
+                focused={active && focusId === w.id}
                 openApp={openApp}
                 setTitle={(t: string) => patch(w.id, { title: t })}
                 guard={(fn) => void (guards.current[w.id] = fn)}
@@ -360,7 +434,7 @@ export default function Desktop({ session, onDisconnect, active = true, servers 
         })}
 
         {mc && <MissionControl wins={wins} focusId={focusId} focus={focus} close={close} openApp={openApp} onClose={() => setMc(false)} />}
-        {spot && <Spotlight session={session} elevated={elevated || session.isRoot} openApp={openApp} onHome={onHome} onSettings={onSettings} onDisconnect={onDisconnect} onClose={() => setSpot(false)} />}
+        {active && spot && <Spotlight key={runAs ?? ""} session={session} elevated={elevated || session.isRoot} openApp={openApp} onHome={onHome} onSettings={onSettings} onDisconnect={onDisconnect} onClose={() => setSpot(false)} />}
 
       </div>
       {active && dockItems.length > 0 && <div className={`dock-tray${autoHideDock ? " auto-hide" : ""}`} inert={spot || mc}>
@@ -392,8 +466,8 @@ export default function Desktop({ session, onDisconnect, active = true, servers 
                 e.preventDefault();
                 const { left, bottom } = e.currentTarget.getBoundingClientRect();
                 setMenu({ x: e.clientX || left, y: e.clientY || bottom, items: [
-                  !APPS[app].single && { label: `New ${APPS[app].title} window`, run: () => openApp(app) },
-                  pinAction(app),
+                  app !== "editor" && !APPS[app].single && { label: `New ${APPS[app].title} window`, run: () => openApp(app) },
+                  app !== "editor" && pinAction(app),
                   win && { label: "Close Window", run: () => close(win.id) },
                 ] });
               }}

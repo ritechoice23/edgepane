@@ -22,6 +22,16 @@ export interface AppLaunchProps {
   /** a command a new terminal types in once its shell is ready */
   cmd?: string;
   query?: Partial<LogQuery>;
+  siteId?: string;
+  /** a systemd unit to show in Services */
+  unit?: string;
+  /** a PM2 app to show in Node (PM2) */
+  pm2Name?: string;
+  /** a user account to show in Users */
+  userName?: string;
+  logSources?: { file: string; label: string }[];
+  /** Config whose successful reload should refresh a paired Logs window. */
+  configPath?: string;
   /** open Websites with a new site started: an existing app on this port, for a domain to point at it */
   newSite?: { name?: string; port?: number };
   n?: number;
@@ -30,7 +40,7 @@ export interface AppLaunchProps {
 /** A close guard: return false to veto closing the window. */
 export type CloseGuard = () => boolean | void;
 
-export type OpenApp = (app: AppId, props?: AppLaunchProps) => void;
+export type OpenApp = (app: AppId, props?: AppLaunchProps, side?: SnapSide) => void;
 
 /** The props every view component (src/views/*.tsx) receives from its window. */
 export interface AppViewProps extends AppLaunchProps {

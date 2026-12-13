@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
 import { APP_LIST, AppIcon } from "./registry.tsx";
 import type { AppId, OpenApp } from "./registry.tsx";
@@ -7,6 +7,7 @@ import type { Site } from "../types/manage.ts";
 import type { Pm2Proc } from "../types/ops.ts";
 import type { UserRow } from "../types/security.ts";
 import { api } from "../api.ts";
+import { openWebsiteWorkspace, preferredLog, serviceLogQuery } from "../lib/related.ts";
 
 /** Search everything: apps and settings instantly, then (as you type) services, websites, users, files and log lines on the server. */
 
@@ -106,14 +107,14 @@ export default function Spotlight({ session, elevated, openApp, onHome, onSettin
   }, [session.id]);
 
   // Files and log lines live on the server: ask only once typing pauses, and ignore answers that are already stale.
-  useEffect(() => {
+  useLayoutEffect(() => {
+    const n = ++seq.current;
+    setFiles([]);
+    setLogs([]);
     if (t.length < MIN_REMOTE || t.startsWith("/")) {
-      setFiles([]);
-      setLogs([]);
       setBusy(false);
       return;
     }
-    const n = ++seq.current;
     setBusy(true);
     const timer = setTimeout(async () => {
       const [f, l] = await Promise.allSettled([
@@ -125,7 +126,10 @@ export default function Spotlight({ session, elevated, openApp, onHome, onSettin
       setLogs(l.status === "fulfilled" ? l.value.split("\n").filter((x) => x.trim() && !x.startsWith("-- ")) : []);
       setBusy(false);
     }, 350);
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      seq.current++;
+    };
   }, [q, t, session.id, elevated]);
 
   const base = useMemo(() => {
@@ -159,19 +163,26 @@ export default function Spotlight({ session, elevated, openApp, onHome, onSettin
     lists.services
       .filter((s) => has(t, s.unit, s.description))
       .slice(0, 5)
-      .forEach((s) => out.push({ key: "s" + s.unit, group: "Services", label: s.unit.replace(/\.service$/, ""), sub: `${s.active}${s.sub ? ` (${s.sub})` : ""}${s.description ? ` · ${s.description}` : ""}`, app: "services", run: () => openApp("services") }));
+      .forEach((s) => {
+        out.push({ key: "s" + s.unit, group: "Services", label: s.unit.replace(/\.service$/, ""), sub: `${s.active}${s.sub ? ` (${s.sub})` : ""}${s.description ? ` · ${s.description}` : ""}`, app: "services", run: () => openApp("services", { unit: s.unit }) });
+        out.push({ key: "sl" + s.unit, group: "Services", label: `${s.unit.replace(/\.service$/, "")} logs`, sub: "Open its journal in Logs", app: "logs", run: () => openApp("logs", { query: serviceLogQuery(s.unit) }) });
+      });
     lists.sites
       .filter((s) => has(t, s.name, s.root, s.upstream, ...(s.domains || [])))
       .slice(0, 5)
-      .forEach((s) => out.push({ key: "w" + s.id, group: "Websites", label: s.domains?.[0] || s.name, sub: `${s.enabled ? "Enabled" : "Disabled"} · ${s.kind || s.server}${s.root ? ` · ${s.root}` : ""}`, app: "websites", run: () => openApp("websites") }));
+      .forEach((s) => {
+        out.push({ key: "w" + s.id, group: "Websites", label: s.domains?.[0] || s.name, sub: `${s.enabled ? "Enabled" : "Disabled"} · ${s.kind || s.server}${s.root ? ` · ${s.root}` : ""}`, app: "websites", run: () => openApp("websites", { siteId: s.id }) });
+        const log = preferredLog(s.logs);
+        out.push({ key: "wc" + s.id, group: "Websites", label: `${s.domains?.[0] || s.name} ${log ? "config + logs" : "config + service logs"}`, sub: `${s.file} beside ${log?.file ?? "the shared web service journal"}`, app: "editor", run: () => openWebsiteWorkspace(s, openApp) });
+      });
     nodeApps(lists.apps)
       .filter((a) => has(t, a.name, a.cwd, a.script, ...a.ports.map((p) => `:${p}`)))
       .slice(0, 5)
-      .forEach((a) => out.push({ key: "n" + a.name, group: "Node apps", label: a.name, sub: [a.status, a.ports.length ? a.ports.map((p) => `:${p}`).join(" ") : "", a.cwd].filter(Boolean).join(" · "), app: "pm2", run: () => openApp("pm2") }));
+      .forEach((a) => out.push({ key: "n" + a.name, group: "Node apps", label: a.name, sub: [a.status, a.ports.length ? a.ports.map((p) => `:${p}`).join(" ") : "", a.cwd].filter(Boolean).join(" · "), app: "pm2", run: () => openApp("pm2", { pm2Name: a.name }) }));
     lists.users
       .filter((u) => word(u.name) || has(t, u.fullName, u.home))
       .slice(0, 4)
-      .forEach((u) => out.push({ key: "u" + u.name, group: "Users", label: u.name, sub: u.system ? "System account" : "User account", app: "users", run: () => openApp("users") }));
+      .forEach((u) => out.push({ key: "u" + u.name, group: "Users", label: u.name, sub: u.system ? "System account" : "User account", app: "users", run: () => openApp("users", { userName: u.name }) }));
     files.slice(0, 12).forEach((p) =>
       out.push({ key: "f" + p, group: "Files", label: p.split("/").pop() || p, sub: dirname(p), app: "files", run: () => openApp("files", { startPath: dirname(p), revealName: p.split("/").pop() }) })
     );
@@ -202,8 +213,9 @@ export default function Spotlight({ session, elevated, openApp, onHome, onSettin
 
   const cur = Math.min(i, Math.max(results.length - 1, 0));
   const choose = (r: Row | undefined) => {
+    if (!r) return;
     onClose();
-    r?.run();
+    r.run();
   };
   const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "Escape") onClose();

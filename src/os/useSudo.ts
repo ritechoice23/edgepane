@@ -27,29 +27,38 @@ export function useSudo(session: Session): SudoControls {
   const elRef = useRef(elevated);
   elRef.current = elevated;
 
-  const setRunAs = useCallback(
-    (user: string | null) => {
-      api
-        .runAsSet(id, user)
-        .then(() => {
-          setRun(user);
-          // acting as someone needs sudo on (a root session always has it)
-          if (user && !session.isRoot) setEl(true);
-        })
-        .catch((e) => toast(errText(e), "error"));
+  const switching = useRef(false);
+  const changeAccount = useCallback(
+    async (user: string | null, turnOff: boolean) => {
+      if (switching.current) {
+        toast("Wait for the current account change to finish.", "info");
+        return;
+      }
+      switching.current = true;
+      try {
+        await api.runAsSet(id, user);
+        setRun(user);
+        if (turnOff) setEl(false);
+        else if (user && !session.isRoot) setEl(true);
+      } catch (error) {
+        toast(errText(error), "error");
+      } finally {
+        switching.current = false;
+      }
     },
     [id, session.isRoot, toast]
   );
 
+  const setRunAs = useCallback((user: string | null) => {
+    void changeAccount(user, false);
+  }, [changeAccount]);
+
   const setElevated = useCallback(
     (on: boolean) => {
-      setEl(on);
-      if (!on && runRef.current) {
-        api.runAsSet(id, null).catch(() => {});
-        setRun(null);
-      }
+      if (!on && (runRef.current || switching.current)) void changeAccount(null, true);
+      else setEl(on);
     },
-    [id]
+    [changeAccount]
   );
 
   const toggle = useCallback(() => setElevated(!elRef.current), [setElevated]);

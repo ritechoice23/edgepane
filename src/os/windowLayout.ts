@@ -6,6 +6,16 @@ const SNAP_EDGE = 24;
 
 export type SnapSide = "left" | "right";
 
+type Bounds = Pick<WinState, "x" | "y" | "w" | "h">;
+
+export function fitWindow(bounds: Bounds, width: number, height: number): Bounds {
+  const w = Math.min(width, Math.max(380, bounds.w));
+  const h = Math.min(height, Math.max(240, bounds.h));
+  const x = Math.max(0, Math.min(bounds.x, width - w));
+  const y = Math.max(0, Math.min(bounds.y, height - h));
+  return { x, y, w, h };
+}
+
 export function snapSideAt(x: number, y: number, desk: Pick<DOMRect, "left" | "right" | "top" | "bottom">): SnapSide | null {
   if (y < desk.top || y >= desk.bottom) return null;
   if (x >= desk.left && x < desk.left + SNAP_EDGE) return "left";
