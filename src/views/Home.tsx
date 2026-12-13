@@ -195,6 +195,7 @@ export interface HomeProps {
   connecting: ConnectingState | null;
   onEnter: (id: string) => void;
   onCloseServer: (id: string) => void;
+  onForgotten: (profileId: string) => void;
   onConnectProfile: (p: Profile) => void;
   onNewServer: () => void;
   onCancelConnect: () => void;
@@ -203,7 +204,7 @@ export interface HomeProps {
   onSettings: (section?: string) => void;
 }
 
-export default function Home({ sessions, recentSessionId, connecting, onEnter, onCloseServer, onConnectProfile, onNewServer, onCancelConnect, onConnected, onAction, onSettings }: HomeProps) {
+export default function Home({ sessions, recentSessionId, connecting, onEnter, onCloseServer, onForgotten, onConnectProfile, onNewServer, onCancelConnect, onConnected, onAction, onSettings }: HomeProps) {
   const toast = useToast();
   const keys = useBindings();
   const [, setPref, resolved] = useThemePref();
@@ -250,8 +251,11 @@ export default function Home({ sessions, recentSessionId, connecting, onEnter, o
   }, [refresh]);
 
   const forget = async (p: Profile) => {
+    if (!confirm(`Forget ${p.name} (${p.user}@${p.host}:${p.port}) and remove its saved workspace?`)) return;
     try {
       await api.profileDelete(p.id);
+      onForgotten(p.id);
+      setProfiles((list) => list?.filter((profile) => profile.id !== p.id) ?? null);
       forgetMeta(p.id);
       toast(`Forgot ${p.name}`);
       refresh();
@@ -265,13 +269,12 @@ export default function Home({ sessions, recentSessionId, connecting, onEnter, o
   const empty = profiles && sessions.length === 0 && saved.length === 0;
   const allTags = [...new Set([...sessions.flatMap((s) => tags[s.key] || []), ...saved.flatMap((p) => tags[serverKey(p.user, p.host, p.port)] || [])])].sort();
   const visible = filter ? sessions.filter((s) => (tags[s.key] || []).includes(filter)) : sessions;
-  // ticked servers: open ones by session id, saved ones by "p:" + profile id
-  const targets: FleetTarget[] = [
-    ...sessions.filter((s) => picked.has(s.id)).map((s) => ({ id: s.id, label: s.label })),
-    ...saved.filter((p) => picked.has("p:" + p.id)).map((p) => ({ profile: p, label: p.name })),
-  ];
   const savedKey = (p: Profile) => serverKey(p.user, p.host, p.port);
   const savedShown = saved.filter((p) => !filter || (tags[savedKey(p)] || []).includes(filter));
+  const targets: FleetTarget[] = [
+    ...visible.filter((s) => picked.has(s.id)).map((s) => ({ id: s.id, label: `${s.label} (${s.user}@${s.host}:${s.port})` })),
+    ...savedShown.filter((p) => picked.has("p:" + p.id)).map((p) => ({ profile: p, label: `${p.name} (${p.user}@${p.host}:${p.port})` })),
+  ];
   const allIds = [...visible.map((s) => s.id), ...savedShown.map((p) => "p:" + p.id)];
 
   return (
@@ -332,7 +335,10 @@ export default function Home({ sessions, recentSessionId, connecting, onEnter, o
                     {allTags.length > 0 && (
                       <div className="open-filter">
                         {allTags.map((t) => (
-                          <button key={t} className={`pill ${filter === t ? "ok" : ""}`} onClick={() => setFilter(filter === t ? "" : t)} title="Show only servers with this tag">
+                          <button key={t} className={`pill ${filter === t ? "ok" : ""}`} aria-pressed={filter === t} onClick={() => {
+                            setPicked(new Set());
+                            setFilter(filter === t ? "" : t);
+                          }} title="Show only servers with this tag">
                             {t}
                           </button>
                         ))}

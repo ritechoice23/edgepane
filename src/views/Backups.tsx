@@ -18,7 +18,7 @@ const scheduleText = (s: BackupJob["schedule"]) =>
 const dbKey = (d: BackupDb) => `${d.engine}:${d.name}`;
 
 /** Back up site folders and databases on the server, on a schedule or by hand, keep the last few, and restore from them. */
-export default function Backups({ session, active }: AppViewProps) {
+export default function Backups({ session, active, guard }: AppViewProps) {
   const id = session.id;
   const toast = useToast();
   const [jobs, setJobs] = useState<BackupView[]>([]);
@@ -38,6 +38,12 @@ export default function Backups({ session, active }: AppViewProps) {
   }, [id, toast]);
 
   const { job, running, start, dismiss } = useJob(() => void load());
+  useEffect(() => {
+    guard(() => {
+      if (running) toast(`Wait for the backup or restore on ${session.label} to finish.`, "error");
+      return !running;
+    });
+  }, [guard, running, session.label, toast]);
 
   useEffect(() => {
     if (active) load();
@@ -98,13 +104,13 @@ export default function Backups({ session, active }: AppViewProps) {
               <button className="btn sm primary" disabled={running} onClick={() => run(j)}>
                 Run now
               </button>
-              <button className="btn sm" onClick={() => setRestoring(j)}>
+              <button className="btn sm" disabled={running} onClick={() => setRestoring(j)}>
                 Restore
               </button>
               <button className="btn sm ghost" onClick={() => setEditing({ id: j.id, name: j.name, paths: j.paths, databases: j.databases, volumes: j.volumes || [], dest: j.dest, keep: j.keep, schedule: j.schedule })}>
                 Edit
               </button>
-              <button className="btn sm ghost" onClick={() => setRemoving(j)}>
+              <button className="btn sm ghost" disabled={running} onClick={() => setRemoving(j)}>
                 Delete
               </button>
             </div>
@@ -116,6 +122,7 @@ export default function Backups({ session, active }: AppViewProps) {
       {restoring && (
         <RestoreBackup
           id={id}
+          server={session.label}
           job={restoring}
           onClose={() => setRestoring(null)}
           onStart={(title, begin) => {
@@ -307,7 +314,7 @@ function EditBackup({ id, initial, onClose, onSaved }: { id: string; initial: Ba
   );
 }
 
-function RestoreBackup({ id, job, onClose, onStart }: { id: string; job: BackupView; onClose: () => void; onStart: (title: string, begin: (run: string) => Promise<unknown>) => void }) {
+function RestoreBackup({ id, server, job, onClose, onStart }: { id: string; server: string; job: BackupView; onClose: () => void; onStart: (title: string, begin: (run: string) => Promise<unknown>) => void }) {
   const toast = useToast();
   const [items, setItems] = useState<BackupItem[] | null>(null);
   const [stamp, setStamp] = useState("");
@@ -315,17 +322,28 @@ function RestoreBackup({ id, job, onClose, onStart }: { id: string; job: BackupV
   const [dbs, setDbs] = useState<BackupDb[]>([]);
   const [volumes, setVolumes] = useState<string[]>([]);
   const [original, setOriginal] = useState(false);
-  const [sure, setSure] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [loadError, setLoadError] = useState("");
+  const selectBackup = (value: string) => {
+    setStamp(value);
+    setOriginal(false);
+    setDbs([]);
+    setVolumes([]);
+    setFiles(true);
+  };
 
   const load = useCallback(() => {
+    setLoadError("");
+    setItems(null);
     api
       .backupList(id, job.id)
       .then((l) => {
         setItems(l);
         setStamp((s) => (l.some((x) => x.stamp === s) ? s : l[0]?.stamp || ""));
       })
-      .catch((e) => (toast(errText(e), "error"), setItems([])));
-  }, [id, job.id, toast]);
+      .catch((e) => setLoadError(errText(e)))
+      .finally(() => setDeleting(false));
+  }, [id, job.id]);
   useEffect(load, [load]);
 
   const item = items?.find((x) => x.stamp === stamp);
@@ -334,10 +352,18 @@ function RestoreBackup({ id, job, onClose, onStart }: { id: string; job: BackupV
   const when = (s: string) => `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)} ${s.slice(9, 11)}:${s.slice(11, 13)}`;
   const volOf = (v: string) => item?.files.includes(`vol-${v}.tar.gz`);
   const nothing = !(files && hasFiles) && dbs.length === 0 && volumes.length === 0;
+  const overwrite = original && ((files && hasFiles) || volumes.length > 0);
+  const destructive = overwrite || dbs.length > 0;
 
   const go = () => {
-    if (original && !sure) return setSure(true);
-    onStart(`Restoring ${job.name} (${when(stamp)})`, (run) => api.backupRestore(id, job.id, stamp, { files: files && hasFiles, databases: dbs, volumes, toOriginal: original }, run));
+    if (!item || nothing || deleting) return;
+    const affected = [
+      ...(overwrite && files && hasFiles ? job.paths : []),
+      ...(overwrite ? volumes.map((v) => `Docker volume ${v}`) : []),
+      ...dbs.map((d) => `${d.engine} database ${d.name}`),
+    ];
+    if (destructive && !confirm(`Overwrite current data on ${server} with the backup from ${when(stamp)}?\n\n${affected.join("\n")}\n\nThis cannot be undone.`)) return;
+    onStart(`Restoring ${job.name} (${when(stamp)})`, (run) => api.backupRestore(id, job.id, stamp, { files: files && hasFiles, databases: dbs, volumes, toOriginal: overwrite }, run));
   };
 
   const download = async (name: string) => {
@@ -352,10 +378,14 @@ function RestoreBackup({ id, job, onClose, onStart }: { id: string; job: BackupV
   };
 
   const remove = async () => {
+    if (!item || deleting || !confirm(`Permanently delete the ${job.name} backup from ${when(stamp)} on ${server}?`)) return;
+    setDeleting(true);
     try {
       await api.backupRemove(id, job.id, stamp);
+      selectBackup("");
       load();
     } catch (e) {
+      setDeleting(false);
       toast(errText(e), "error");
     }
   };
@@ -370,13 +400,15 @@ function RestoreBackup({ id, job, onClose, onStart }: { id: string; job: BackupV
           <button className="btn ghost" onClick={onClose}>
             Cancel
           </button>
-          <button className={`btn ${original || dbs.length ? "danger" : "primary"}`} disabled={!stamp || nothing} onClick={go}>
-            {sure ? "Yes, overwrite and restore" : "Restore"}
+          <button className={`btn ${destructive ? "danger" : "primary"}`} disabled={!item || nothing || deleting} onClick={go}>
+            {destructive ? "Review overwrite" : "Restore"}
           </button>
         </>
       }
     >
-      {items === null ? (
+      {loadError ? (
+        <div className="error-box">{loadError} <button className="btn sm" onClick={load}>Retry</button></div>
+      ) : items === null ? (
         <p className="hint">Reading the backups on the server…</p>
       ) : items.length === 0 ? (
         <p className="hint">There are no backups yet. Run the backup first.</p>
@@ -384,7 +416,7 @@ function RestoreBackup({ id, job, onClose, onStart }: { id: string; job: BackupV
         <>
           <label className="field">
             <span>Backup</span>
-            <select value={stamp} onChange={(e) => (setStamp(e.target.value), setSure(false))}>
+            <select value={stamp} disabled={deleting} onChange={(e) => selectBackup(e.target.value)}>
               {items.map((x) => (
                 <option key={x.stamp} value={x.stamp}>
                   {when(x.stamp)} · {bytes(x.kb * 1024)}
@@ -395,31 +427,31 @@ function RestoreBackup({ id, job, onClose, onStart }: { id: string; job: BackupV
           <div className="bk-restore">
             {hasFiles && (
               <label>
-                <input type="checkbox" checked={files} onChange={(e) => (setFiles(e.target.checked), setSure(false))} /> Folders ({job.paths.join(", ")})
+                <input type="checkbox" checked={files} onChange={(e) => setFiles(e.target.checked)} /> Folders ({job.paths.join(", ")})
               </label>
             )}
             {(files && hasFiles || volumes.length > 0) && (
               <div className="bk-sub">
                 <label>
-                  <input type="radio" checked={!original} onChange={() => (setOriginal(false), setSure(false))} /> Into a new folder under /tmp (safe: nothing is overwritten)
+                  <input type="radio" checked={!original} onChange={() => setOriginal(false)} /> Restore folders and volumes into a new directory under /tmp
                 </label>
                 <label>
-                  <input type="radio" checked={original} onChange={() => setOriginal(true)} /> Over the original folders (replaces files that changed since)
+                  <input type="radio" checked={original} onChange={() => setOriginal(true)} /> Overwrite the selected folders and volumes
                 </label>
               </div>
             )}
             {(job.volumes || []).filter(volOf).map((v) => (
               <label key={v}>
-                <input type="checkbox" checked={volumes.includes(v)} onChange={(e) => (setVolumes(e.target.checked ? [...volumes, v] : volumes.filter((x) => x !== v)), setSure(false))} /> Docker volume {v} <span className="muted small">{original ? "replaces its current data" : "goes to a new folder under /tmp"}</span>
+                <input type="checkbox" checked={volumes.includes(v)} onChange={(e) => setVolumes(e.target.checked ? [...volumes, v] : volumes.filter((x) => x !== v))} /> Docker volume {v} <span className="muted small">{original ? "replaces its current data" : "goes to a new folder under /tmp"}</span>
               </label>
             ))}
             {job.databases.filter(dbOf).map((d) => (
               <label key={dbKey(d)}>
-                <input type="checkbox" checked={dbs.some((x) => dbKey(x) === dbKey(d))} onChange={(e) => (setDbs(e.target.checked ? [...dbs, d] : dbs.filter((x) => dbKey(x) !== dbKey(d))), setSure(false))} /> Database {d.name} <span className="muted small">replaces its current data</span>
+                <input type="checkbox" checked={dbs.some((x) => dbKey(x) === dbKey(d))} onChange={(e) => setDbs(e.target.checked ? [...dbs, d] : dbs.filter((x) => dbKey(x) !== dbKey(d)))} /> Database {d.name} <span className="muted small">replaces its current data</span>
               </label>
             ))}
           </div>
-          {(original || dbs.length > 0) && <div className="error-box">Restoring {original && dbs.length ? "over the original folders and into the databases" : original ? "over the original folders" : "into the databases"} replaces what is there now. Take a fresh backup first if you may need today’s data.</div>}
+          {destructive && <div className="error-box">This restore will overwrite current data on {server}. Take a fresh backup first if you may need today’s data.</div>}
           <div className="bk-files">
             <span className="muted small">Download to this computer</span>
             {item?.files.filter((n) => n !== "manifest.txt").map((n) => (
@@ -428,7 +460,7 @@ function RestoreBackup({ id, job, onClose, onStart }: { id: string; job: BackupV
               </button>
             ))}
             <span className="grow" />
-            <button className="btn sm ghost" onClick={remove} title="Delete this one backup from the server">
+            <button className="btn sm ghost" disabled={deleting} onClick={remove} title="Delete this one backup from the server">
               Delete this backup
             </button>
           </div>

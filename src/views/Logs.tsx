@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { api, errText } from "../api.ts";
 import { useToast } from "../components/Toast.tsx";
@@ -38,11 +38,11 @@ function Line({ text, q }: { text: string; q: string }) {
   );
 }
 
-export default function Logs({ session, active, elevated, query }: AppViewProps) {
+export default function Logs({ session, active, elevated, runAs, query, logSources, configPath, setTitle }: AppViewProps) {
   const toast = useToast();
   const id = session.id;
   const [file, setFile] = useState(query?.file ?? "");
-  const [unit, setUnit] = useState("");
+  const [unit, setUnit] = useState(query?.unit ?? "");
   const [level, setLevel] = useState("");
   const [since, setSince] = useState<LogSince>(query?.text ? "" : "1h");
   const [text, setText] = useState(query?.text ?? "");
@@ -58,12 +58,21 @@ export default function Logs({ session, active, elevated, query }: AppViewProps)
   const seq = useRef(0);
 
   // A search hit re-opens this window with a new query: show it.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!query) return;
+    setLevel("");
+    stick.current = true;
     setFile(query.file ?? "");
+    setUnit(query.unit ?? "");
     setText(query.text ?? "");
-    if (query.text) setSince("");
+    setSince(query.since ?? (query.text ? "" : "1h"));
   }, [query]);
+
+  useEffect(() => {
+    setTitle(file && !isAll(file) ? `Logs: ${file.split("/").pop()}` : unit ? `Logs: ${unit}` : "Logs");
+    // The per-window title callback is recreated by Desktop.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [file, unit]);
 
   useEffect(() => {
     api.servicesList(id).then((l) => setUnits(l.map((s) => s.unit))).catch(() => {});
@@ -80,7 +89,17 @@ export default function Logs({ session, active, elevated, query }: AppViewProps)
     } finally {
       if (n === seq.current) setBusy(false);
     }
-  }, [id, file, unit, level, since, text, lines, elevated]);
+  }, [id, file, unit, level, since, text, lines, elevated, runAs]);
+
+  // Never display or copy the preceding query's data during the debounce period.
+  useLayoutEffect(() => {
+    seq.current++;
+    setOut("");
+    setAt(null);
+    setErr("");
+    setBusy(active);
+    return () => { seq.current++; };
+  }, [active, load]);
 
   // Re-query when a filter changes (typing is debounced), and keep polling in live mode.
   useEffect(() => {
@@ -94,8 +113,27 @@ export default function Logs({ session, active, elevated, query }: AppViewProps)
     return () => clearInterval(t);
   }, [active, live, load]);
 
+  // A config saved beside this window was validated and reloaded: show the newest lines after a moment, so the reload's own entries are there.
+  useEffect(() => {
+    if (!active || !configPath) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const onSaved = (e: Event) => {
+      const details = (e as CustomEvent<{ conn: string; path: string }>).detail;
+      if (details?.conn !== id || details.path !== configPath) return;
+      stick.current = true;
+      clearTimeout(timer);
+      timer = setTimeout(load, 800);
+    };
+    window.addEventListener("edgepane:config-saved", onSaved);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("edgepane:config-saved", onSaved);
+    };
+  }, [active, configPath, id, load]);
+
   const rows = useMemo(() => out.split("\n").filter((l) => l.trim() && !l.startsWith("-- ")), [out]);
   const sources = useMemo(() => new Set(rows.map((l) => SRC.exec(l)?.[1]).filter((x) => x && x !== "journal")).size, [rows]);
+  const customFile = file && !FILES.some(([value]) => value === file) && !logSources?.some((source) => source.file === file);
   useEffect(() => {
     if (stick.current && box.current) box.current.scrollTop = box.current.scrollHeight;
   }, [rows]);
@@ -104,8 +142,11 @@ export default function Logs({ session, active, elevated, query }: AppViewProps)
     <div className="obs">
       <div className="logbar">
         <select value={file} onChange={(e) => setFile(e.target.value)} title="Where to read from">
-          {file && !FILES.some(([value]) => value === file) && <option value={file}>{file}</option>}
-          {FILES.map(([v, l]) => (
+          {customFile && <option value={file}>{file}</option>}
+          {!!logSources?.length && <optgroup label="Website logs">
+            {logSources.map((source) => <option key={source.file} value={source.file}>{source.label}: {source.file}</option>)}
+          </optgroup>}
+          {FILES.filter(([value]) => !logSources?.some((source) => source.file === value)).map(([v, l]) => (
             <option key={v} value={v}>
               {l}
             </option>
@@ -145,7 +186,14 @@ export default function Logs({ session, active, elevated, query }: AppViewProps)
         <label className="switch-row small" title="Refresh every 3 seconds">
           <input type="checkbox" checked={live} onChange={(e) => setLive(e.target.checked)} /> Live
         </label>
-        <button className="btn sm" onClick={() => navigator.clipboard?.writeText(out).then(() => toast("Copied"))} disabled={!out}>
+        <button className="btn sm" onClick={async () => {
+          try {
+            await navigator.clipboard.writeText(out);
+            toast("Copied");
+          } catch {
+            toast("Could not copy logs to the clipboard.", "error");
+          }
+        }} disabled={!out}>
           Copy
         </button>
         <button className="btn sm" onClick={load} disabled={busy}>
@@ -161,6 +209,7 @@ export default function Logs({ session, active, elevated, query }: AppViewProps)
           stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
         }}
       >
+        {busy && !out && <div className="ll muted" role="status">Loading logs...</div>}
         {!err && rows.length === 0 && !busy && <div className="ll" style={{ color: "var(--text-3)" }}>No matching log entries.</div>}
         {rows.map((l, i) => (
           <Line key={i} text={l} q={text.trim()} />

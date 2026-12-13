@@ -53,6 +53,10 @@ export default function Editor({ session, elevated, runAs, path = "", setTitle, 
   const [orig, setOrig] = useState("");
   const [state, setState] = useState<"loading" | "ready" | "error">("loading");
   const [error, setError] = useState("");
+  const [retry, setRetry] = useState(0);
+  const [saveResult, setSaveResult] = useState<{ message: string; failed: boolean } | null>(null);
+  const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
   const [pos, setPos] = useState({ ln: 1, col: 1 });
   const [view, setViewState] = useState<EditorView>(savedView);
   const ta = useRef<HTMLTextAreaElement>(null);
@@ -67,12 +71,15 @@ export default function Editor({ session, elevated, runAs, path = "", setTitle, 
   const lang = LANGS[ext] || (name.startsWith(".") ? "Config" : "Plain Text");
 
   useEffect(() => {
+    let current = true;
+    setState("loading");
     api
       .readText(session.id, path, elevated)
-      .then((t) => (setText(t), setOrig(t), setState("ready")))
-      .catch((e) => (setError(errText(e)), setState("error")));
+      .then((t) => { if (current) (setText(t), setOrig(t), setState("ready")); })
+      .catch((e) => { if (current) (setError(errText(e)), setState("error")); });
+    return () => { current = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [path]);
+  }, [session.id, path, retry]);
 
   useEffect(() => {
     setTitle(`${dirty ? "● " : ""}${name}`);
@@ -80,13 +87,20 @@ export default function Editor({ session, elevated, runAs, path = "", setTitle, 
   }, [dirty, name]);
 
   useEffect(() => {
-    guard(() => !dirtyRef.current || confirm(`Close ${name} without saving?`));
+    guard(() => {
+      if (savingRef.current) {
+        toast(`Wait for ${name} to finish saving on ${session.label}.`, "error");
+        return false;
+      }
+      return !dirtyRef.current || confirm(`Discard unsaved changes to ${path} on ${session.label}?`);
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const lines = useMemo(() => text.split("\n").length, [text]);
   // Decided from the file as it was opened, so the toggle never vanishes while you edit.
   const form = useMemo(() => (state === "ready" ? detectForm(path, orig) : null), [state, path, orig]);
+  const plan = applyPlan(path, form);
   const showForm = !!form && view === "form";
   const setView = (v: EditorView) => {
     setViewState(v);
@@ -98,21 +112,38 @@ export default function Editor({ session, elevated, runAs, path = "", setTitle, 
   };
 
   const save = async () => {
+    if (savingRef.current || textRef.current === orig) return;
+    savingRef.current = true;
+    setSaving(true);
+    setSaveResult(null);
     try {
       const content = textRef.current;
-      const plan = elevated ? applyPlan(path, form) : null;
-      if (plan) {
+      if (plan && elevated && runAs) {
+        toast("Reset the selected account before applying a system configuration as root.", "error");
+        return;
+      }
+      if (plan && elevated) {
         // the server checks the new config first and the old file is restored if it refuses
         const r = await api.confWrite(session.id, path, content, plan.check, plan.units, plan.mode);
         setOrig(content);
+        setSaveResult({ message: r.message, failed: false });
+        // a Logs window beside this one reloads to show what the reload wrote
+        window.dispatchEvent(new CustomEvent("edgepane:config-saved", { detail: { conn: session.id, path } }));
         toast(r.message);
       } else {
+        if (plan && !confirm(`Save ${path} on ${session.label} without validation or reload? Turn on sudo to validate and reload when saving.`)) return;
         await api.writeText(session.id, path, content, elevated);
         setOrig(content);
+        setSaveResult({ message: plan ? `Saved ${name} without validation or reload` : `Saved ${name}`, failed: false });
         toast(`Saved ${name}`);
       }
     } catch (e) {
-      toast(errText(e), "error");
+      const message = errText(e);
+      setSaveResult({ message, failed: true });
+      toast(message, "error");
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
     }
   };
 
@@ -130,7 +161,8 @@ export default function Editor({ session, elevated, runAs, path = "", setTitle, 
       <div className="center">
         <div className="error-box">
           {error}
-          {!elevated && " — turn on Sudo in the top bar and reopen."}
+          {!elevated && " Turn on Sudo in the top bar if the file requires it."}
+          <button className="btn sm" onClick={() => setRetry((value) => value + 1)}>Retry</button>
         </div>
       </div>
     );
@@ -159,11 +191,16 @@ export default function Editor({ session, elevated, runAs, path = "", setTitle, 
           </div>
         )}
         {elevated && (!session.isRoot || runAs) && <span className="pill warn">{runAs ? `as ${runAs}` : "sudo"}</span>}
-        <button className="btn sm" disabled={!dirty} onClick={() => setText(orig)}>
+        <button className="btn sm" disabled={!dirty || saving} onClick={() => {
+          if (confirm(`Discard unsaved changes to ${path}?`)) {
+            setText(orig);
+            setSaveResult(null);
+          }
+        }}>
           Revert
         </button>
-        <button className="btn sm primary" disabled={!dirty} onClick={save}>
-          Save
+        <button className="btn sm primary" disabled={!dirty || saving} onClick={save}>
+          {saving ? "Saving" : plan && elevated ? "Save and reload" : "Save"}
         </button>
       </div>
       {showForm ? (
@@ -209,6 +246,7 @@ export default function Editor({ session, elevated, runAs, path = "", setTitle, 
           />
         </div>
       )}
+      {saveResult && <div className={saveResult.failed ? "error-box pre" : "muted small"} role={saveResult.failed ? "alert" : "status"}>{saveResult.message}</div>}
       <div className="editor-status small">
         <span>{showForm ? "Form view" : lang}</span>
         <span className="grow" />

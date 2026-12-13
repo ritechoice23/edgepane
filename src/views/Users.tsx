@@ -14,7 +14,7 @@ import { UserPane } from "./users/UserPane.tsx";
 type UsersTab = "users" | "groups" | "activity";
 type UserFilter = "people" | "system" | "all";
 
-export interface UsersProps extends Pick<AppViewProps, "session" | "active"> {}
+export interface UsersProps extends Pick<AppViewProps, "session" | "active" | "userName" | "n"> {}
 
 const USER_TABS: ReadonlyArray<readonly [UsersTab, string]> = [
   ["users", "Users"],
@@ -27,7 +27,7 @@ const USER_FILTERS: ReadonlyArray<readonly [UserFilter, string]> = [
   ["all", "All"],
 ];
 
-export default function Users({ session, active }: UsersProps) {
+export default function Users({ session, active, userName, n }: UsersProps) {
   const toast = useToast();
   const id = session.id;
   const [info, setInfo] = useState<UsersInfo | null>(null);
@@ -50,6 +50,15 @@ export default function Users({ session, active }: UsersProps) {
   useEffect(() => {
     if (active) load();
   }, [active, load]);
+
+  // A search hit opens this window on one account, even a system one the default filter hides.
+  useEffect(() => {
+    if (!userName) return;
+    setTab("users");
+    setFilter("all");
+    setQ("");
+    setSel(userName);
+  }, [userName, n]);
 
   const list = useMemo(
     () => (info?.users || []).filter((u) => (filter === "all" || (filter === "system") === u.system) && `${u.name} ${u.fullName}`.toLowerCase().includes(q.toLowerCase())),
