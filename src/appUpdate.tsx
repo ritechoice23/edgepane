@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import { isTauri } from "@tauri-apps/api/core";
+import { canCloseWorkspace } from "./appState.ts";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { check as checkTauri, type Update as TauriUpdate } from "@tauri-apps/plugin-updater";
 import { canStartUpdate, createDownloadTracker, describeUpdateError, parseReleaseNotes, updateReducer, type UpdateInfo, type UpdateStatus } from "./updates.ts";
@@ -133,6 +134,7 @@ function useAppUpdateState(): AppUpdate {
   const install = useCallback(async () => {
     const found = updateRef.current;
     if (!found || busy.current || !canStartUpdate(statusRef.current.phase, failedStage.current, "install")) return;
+    if (!canCloseWorkspace()) return;
     busy.current = true;
     failedStage.current = "install";
     dispatch({ type: "installing" });
@@ -179,13 +181,14 @@ function useAppUpdateState(): AppUpdate {
 
   // A downloaded update never interrupts work: it installs when the app is closed, or on "Restart now".
   useEffect(() => {
-    if (!isTauri() || status.phase !== "ready") return;
+    if (!isTauri()) return;
     let stop: (() => void) | undefined;
     let disposed = false;
     void getCurrentWindow()
       .onCloseRequested(async (event) => {
+        if (!canCloseWorkspace()) return event.preventDefault();
         const found = updateRef.current;
-        if (!found || busy.current) return;
+        if (statusRef.current.phase !== "ready" || !found || busy.current) return;
         event.preventDefault();
         busy.current = true;
         try {
@@ -202,7 +205,7 @@ function useAppUpdateState(): AppUpdate {
       disposed = true;
       stop?.();
     };
-  }, [status.phase]);
+  }, []);
 
   // Look for a new release shortly after launch, then every few hours while the app stays open.
   useEffect(() => {

@@ -1,4 +1,4 @@
-import { setConnected } from "./appState.ts";
+import { canCloseWorkspace, setConnected } from "./appState.ts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, errText, listen } from "./api.ts";
 import type { Alert } from "./types/security.ts";
@@ -26,7 +26,7 @@ const DOCK_PINS_KEY = "edgepane.dockPins";
 function readDockPins(): AppId[] {
   try {
     const pins: unknown = JSON.parse(localStorage.getItem(DOCK_PINS_KEY) ?? "null");
-    if (Array.isArray(pins)) return [...new Set(pins.filter((pin): pin is AppId => typeof pin === "string" && isAppId(pin)))];
+    if (Array.isArray(pins)) return [...new Set(pins.filter((pin): pin is AppId => typeof pin === "string" && isAppId(pin) && pin !== "editor"))];
   } catch { /* use the default pins if local preferences are unavailable */ }
   return ["files", "terminal", "services", "logs"];
 }
@@ -90,6 +90,21 @@ function Shell() {
   // Connection details live in memory only for this run, so switching back to a server is instant
   // without ever writing a password to disk.
   const creds = useRef<Record<string, ConnectReq>>({});
+  const forgetProfile = (id: string) => {
+    delete creds.current[id];
+    try {
+      for (const key of Object.keys(localStorage)) {
+        if (key.startsWith(`edgepane.workspace.v1.${id}.`)) localStorage.removeItem(key);
+      }
+    } catch {
+      toast("Could not clear the saved workspace on this computer.", "error");
+    }
+  };
+  useEffect(() => {
+    const clearCredentials = () => { creds.current = {}; };
+    window.addEventListener("edgepane:data-changed", clearCredentials);
+    return () => window.removeEventListener("edgepane:data-changed", clearCredentials);
+  }, []);
 
   // Alerts raised by the background monitor surface as a message, whichever server they belong to.
   useEffect(() => {
@@ -152,7 +167,6 @@ function Shell() {
   );
 
   const onConnected = (c: Connected, req: ConnectedReq, profile: Profile) => {
-    if ("auth" in req && req.auth) creds.current[profile.id] = req;
     const dup = sref.current.sessions.find((x) => x.profileId === profile.id);
     if (dup) {
       // Already open: keep that desktop (and its windows) and drop the extra connection.
@@ -162,18 +176,28 @@ function Shell() {
       toast(`Already connected to ${dup.label}. Switched to it.`, "info");
       return;
     }
+    if ("auth" in req && req.auth) creds.current[profile.id] = req;
     const s = toSession(c, req, profile);
     setSessions((l) => [...l, s]);
     setActiveId(s.id);
     setConnecting(null);
   };
 
+  const disconnecting = useRef(new Set<string>());
   const closeSession = useCallback(async (id: string) => {
-    await api.disconnect(id).catch(() => {});
-    const left = sref.current.sessions.filter((s) => s.id !== id);
-    setSessions(left);
-    setActiveId((a) => (a === id ? left[left.length - 1]?.id ?? null : a));
-  }, []);
+    if (disconnecting.current.has(id) || !canCloseWorkspace(id)) return;
+    disconnecting.current.add(id);
+    try {
+      await api.disconnect(id);
+      const left = sref.current.sessions.filter((s) => !disconnecting.current.has(s.id));
+      setSessions((list) => list.filter((s) => s.id !== id));
+      setActiveId((a) => a === id ? left.at(-1)?.id ?? null : a);
+    } catch (error) {
+      toast(errText(error), "error");
+    } finally {
+      disconnecting.current.delete(id);
+    }
+  }, [toast]);
 
   /** Give a server its colour now and remember it with the saved server. */
   const setAccent = useCallback(
@@ -195,7 +219,12 @@ function Shell() {
   const quickConnect = async (p: Profile) => {
     const req = creds.current[p.id];
     try {
-      if (req) return onConnected(await api.connect({ ...req, acceptFingerprint: null }), req, p);
+      if (req && req.host === p.host && req.port === p.port && req.user === p.user
+        && (req.jumpId ?? null) === (p.jump ?? null) && req.auth.type === p.auth
+        && (req.auth.type !== "key" || req.auth.path === p.keyPath)) {
+        return onConnected(await api.connect({ ...req, acceptFingerprint: null }), req, p);
+      }
+      delete creds.current[p.id];
       // Not typed this run: use what the vault has saved for this server.
       let c: Connected;
       try {
@@ -218,7 +247,7 @@ function Shell() {
   // Global shortcuts. Server actions are handled here; everything else goes to the active desktop.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (recorder.active) return;
+      if (recorder.active || document.querySelector(".overlay")) return;
       const id = actionForEvent(e);
       if (!id) return;
       e.preventDefault();
@@ -274,6 +303,7 @@ function Shell() {
             connecting={connecting}
             onEnter={switchTo}
             onCloseServer={closeSession}
+            onForgotten={forgetProfile}
             onConnectProfile={quickConnect}
             onNewServer={() => setConnecting({})}
             onCancelConnect={() => setConnecting(null)}
