@@ -49,9 +49,7 @@ fn write_text<const N: usize>(buffer: &mut [u16; N], value: &str) {
 pub(super) fn show(app: &AppHandle, request_id: String) {
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
-        if !super::pending().lock().unwrap().get(&request_id).is_some_and(|entry| {
-            entry.tx.is_some() && entry.deadline > tokio::time::Instant::now()
-        }) {
+        if !super::request_is_pending(&request_id) {
             return;
         }
         let Some(window) = handle.get_webview_window("main") else { return };
@@ -114,6 +112,9 @@ unsafe extern "system" fn window_message(
         if matches!(lparam as u32, NIN_BALLOONUSERCLICK | WM_LBUTTONUP) {
             let entry = NOTIFICATIONS.with_borrow(|state| state.visible.get(&(wparam as u32)).cloned());
             if let Some((id, app)) = entry {
+                if !super::request_is_pending(&id) {
+                    return 0;
+                }
                 unsafe {
                     if IsIconic(hwnd) != 0 {
                         ShowWindow(hwnd, SW_RESTORE);

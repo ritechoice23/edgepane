@@ -71,10 +71,15 @@ fn announce(app: &AppHandle, id: &str, label: &str, state: &str, attempt: u32, e
     let _ = app.emit("conn-state", json!({ "id": id, "label": label, "state": state, "attempt": attempt, "max": MAX_ATTEMPTS, "error": error }));
 }
 
+pub(crate) async fn reconnect_once(st: &AppState, id: &str) -> Result<bool, String> {
+    let Some(req) = st.req_of(id) else { return Ok(false) };
+    let fresh = Conn::connect(req, st.known()).await?;
+    Ok(st.replace_conn(id, fresh))
+}
+
 /// Try to bring the connection back. Returns true when it is back (the watcher keeps going), false to stop watching.
 async fn recover(app: &AppHandle, st: &AppState, id: &str) -> bool {
     let m = store::meta(st, id);
-    let Some(req) = st.req_of(id) else { return false };
     let mut last = String::new();
     for attempt in 1..=MAX_ATTEMPTS {
         announce(app, id, &m.label, "reconnecting", attempt, &plain(&last));
@@ -82,11 +87,9 @@ async fn recover(app: &AppHandle, st: &AppState, id: &str) -> bool {
         if conn(st, id).is_err() {
             return false; // closed on purpose while waiting
         }
-        match Conn::connect(req.clone(), st.known()).await {
-            Ok(c) => {
-                if !st.replace_conn(id, c) {
-                    return false;
-                }
+        match reconnect_once(st, id).await {
+            Ok(false) => return false,
+            Ok(true) => {
                 st.db.close_all(id).await;
                 crate::tunnels::resume(app, id);
                 store::audit_for(st, id, "system", "session", "Reconnected", &m.key, true, &format!("after {attempt} {}", if attempt == 1 { "try" } else { "tries" }), None);

@@ -290,13 +290,27 @@ fn restore_script(j: &Job, stamp: &str, files: bool, dbs: &[Db], vols: &[String]
         return Err("Invalid backup".into());
     }
     let mut s = format!("D={}\n[ -d \"$D\" ] || {{ echo 'That backup no longer exists' >&2; exit 1; }}\nPATH=\"$PATH:/usr/sbin:/usr/local/sbin:/usr/local/bin\"\n", sq(&format!("{}/{}/{stamp}", j.dest, j.id)));
+    if (files && j.paths.is_empty()) || (!files && dbs.is_empty() && vols.is_empty()) {
+        return Err("Choose an available backup item to restore".into());
+    }
+    // Check the entire selection before replacing any live data.
+    let mut archives = Vec::new();
     if files {
-        if !j.paths.is_empty() {
-            if to_original {
-                s.push_str("echo 'Restoring folders over the originals…'\ntar -xzpf \"$D/files.tar.gz\" -C / || exit 1\n");
-            } else {
-                s.push_str(&format!("O=/tmp/edgepane-restore-{stamp}\nmkdir -p \"$O\" && chmod 700 \"$O\"\necho \"Restoring folders into $O …\"\ntar -xzpf \"$D/files.tar.gz\" -C \"$O\" || exit 1\necho \"Files are in $O. Copy what you need back.\"\n"));
-            }
+        archives.push("files.tar.gz".to_owned());
+    }
+    archives.extend(dbs.iter().map(db_file));
+    archives.extend(vols.iter().map(|v| vol_file(v)));
+    for archive in archives {
+        s.push_str(&format!("A=\"$D\"/{}\n[ -f \"$A\" ] && [ ! -L \"$A\" ] && [ -r \"$A\" ] || {{ echo 'Missing or unreadable backup item' >&2; exit 1; }}\ngzip -t -- \"$A\" || exit 1\n", sq(&archive)));
+    }
+    if !to_original && (files || !vols.is_empty()) {
+        s.push_str(&format!("RESTORE=$(mktemp -d /tmp/edgepane-restore-{stamp}.XXXXXXXX) || exit 1\n"));
+    }
+    if files {
+        if to_original {
+            s.push_str("echo 'Restoring folders over the originals.'\ntar -xzpf \"$D/files.tar.gz\" -C / || exit 1\n");
+        } else {
+            s.push_str("O=\"$RESTORE/files\"\nmkdir -m 700 \"$O\" || exit 1\necho \"Restoring folders into $O...\"\ntar -xzpf \"$D/files.tar.gz\" -C \"$O\" || exit 1\necho \"Files are in $O. Copy what you need back.\"\n");
         }
     }
     for d in dbs {
@@ -322,7 +336,7 @@ fn restore_script(j: &Job, stamp: &str, files: bool, dbs: &[Db], vols: &[String]
         if to_original {
             s.push_str(&format!("echo 'Restoring volume {v} over its current data…'\nMP=$(\"$DK\" volume inspect -f '{{{{.Mountpoint}}}}' {q} 2>/dev/null)\n[ -n \"$MP\" ] && [ -d \"$MP\" ] || {{ echo 'The volume does not exist on this server' >&2; exit 1; }}\ntar -xzpf \"$D/{file}\" -C \"$MP\" || exit 1\n", q = sq(v)));
         } else {
-            s.push_str(&format!("O=/tmp/edgepane-restore-{stamp}/volume-{v}\nmkdir -p \"$O\" && chmod 700 \"$O\"\ntar -xzpf \"$D/{file}\" -C \"$O\" || exit 1\necho \"Volume {v} is in $O.\"\n"));
+            s.push_str(&format!("O=\"$RESTORE/volume-{v}\"\nmkdir -m 700 \"$O\" || exit 1\ntar -xzpf \"$D/{file}\" -C \"$O\" || exit 1\necho \"Volume {v} is in $O.\"\n"));
         }
     }
     s.push_str("echo 'Restore finished.'\n");
@@ -734,10 +748,45 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
+    fn restore_failure_and_retry_use_independent_directories() {
+        let root = tempfile::tempdir().unwrap();
+        let stamp = "20260101-020000";
+        let job = Job { dest: ".".into(), ..job() };
+        let folder = root.path().join(&job.id).join(stamp);
+        std::fs::create_dir_all(&folder).unwrap();
+        let archive = folder.join("files.tar.gz");
+        let script = restore_script(&job, stamp, true, &[], &[], false).unwrap()
+            .replace("/tmp/edgepane-restore-", "./edgepane-restore-");
+        let run = || std::process::Command::new("sh").current_dir(root.path())
+            .args(["-c", &script]).output().unwrap();
+        assert!(!run().status.success());
+        std::fs::write(&archive, b"damaged").unwrap();
+        assert!(!run().status.success());
+        std::fs::write(root.path().join("sample.txt"), b"original").unwrap();
+        assert!(std::process::Command::new("tar").current_dir(root.path())
+            .arg("-czf").arg(&archive).arg("sample.txt").status().unwrap().success());
+        std::fs::write(root.path().join("sample.txt"), b"live").unwrap();
+        for _ in 0..2 {
+            let output = run();
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        }
+        let restores: Vec<_> = std::fs::read_dir(root.path()).unwrap().flatten()
+            .filter(|entry| entry.file_name().to_string_lossy().starts_with("edgepane-restore-")).collect();
+        assert_eq!(restores.len(), 2);
+        for entry in restores {
+            assert_eq!(std::fs::read(entry.path().join("files/sample.txt")).unwrap(), b"original");
+        }
+        assert_eq!(std::fs::read(root.path().join("sample.txt")).unwrap(), b"live");
+    }
+
+    #[test]
     fn restore_defaults_to_a_new_folder_and_checks_what_it_restores() {
         let j = job();
         let safe = restore_script(&j, "20260101-020000", true, &[], &[], false).unwrap();
-        assert!(safe.contains("/tmp/edgepane-restore-20260101-020000"));
+        assert!(safe.contains("mktemp -d /tmp/edgepane-restore-20260101-020000.XXXXXXXX"));
+        assert!(safe.find("gzip -t").unwrap() < safe.find("tar -xzpf").unwrap());
+        assert!(restore_script(&j, "20260101-020000", false, &[], &[], false).is_err());
         assert!(!safe.contains("-C / "));
         let over = restore_script(&j, "20260101-020000", true, &[], &[], true).unwrap();
         assert!(over.contains("-C / "));
@@ -819,7 +868,7 @@ mod tests {
         assert!(s.contains("vol-shop_data.tar.gz") && s.contains("vol-cache-1.tar.gz"));
         assert!(!backup_script(&job()).contains("volume inspect"));
         let safe = restore_script(&j, "20260101-020000", false, &[], &["shop_data".into()], false).unwrap();
-        assert!(safe.contains("/tmp/edgepane-restore-20260101-020000/volume-shop_data") && !safe.contains("-C \"$MP\""));
+        assert!(safe.contains("mktemp -d") && safe.contains("$RESTORE/volume-shop_data") && !safe.contains("-C \"$MP\""));
         let over = restore_script(&j, "20260101-020000", false, &[], &["shop_data".into()], true).unwrap();
         assert!(over.contains("-C \"$MP\""));
         assert!(restore_script(&j, "20260101-020000", false, &[], &["other".into()], false).is_err());
