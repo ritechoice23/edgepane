@@ -17,6 +17,13 @@ pub struct Site {
     pub(super) upstream: Option<String>,
     /// First certificate file the site's config points at.
     cert: Option<String>,
+    logs: Vec<SiteLog>,
+}
+
+#[derive(Serialize, Debug)]
+struct SiteLog {
+    file: String,
+    label: &'static str,
 }
 
 #[derive(Serialize)]
@@ -34,6 +41,43 @@ pub struct Sites {
 
 fn unquote(s: &str) -> String {
     s.trim().trim_matches(|c| c == '"' || c == '\'').to_string()
+}
+
+fn add_site_log(site: &mut Site, line: &str, label: &'static str) {
+    let Some((_, args)) = line.split_once(char::is_whitespace) else { return };
+    let args = args.trim_start();
+    let file = match args.chars().next() {
+        Some(quote @ ('\'' | '"')) => args[1..].split_once(quote).map(|(path, _)| path),
+        _ => args.split_whitespace().next(),
+    };
+    if let Some(file) = file.filter(|file| !file.contains('$') && crate::observe::supported_log_file(file)) {
+        if !site.logs.iter().any(|log| log.file == file) {
+            site.logs.push(SiteLog { file: file.into(), label });
+        }
+    }
+}
+
+#[cfg(test)]
+mod log_tests {
+    use super::parse_site;
+
+    #[test]
+    fn discovers_configured_log_files_and_skips_non_file_destinations() {
+        let nginx = parse_site("nginx", r#"
+            server_name example.test;
+            access_log "/var/log/nginx/site access.log" main;
+            access_log off;
+            error_log /var/log/nginx/site-error.log warn;
+            error_log /var/log/nginx/site-error.log warn;
+            error_log syslog:server=localhost;
+        "#).unwrap();
+        assert_eq!(nginx.logs.iter().map(|log| (log.label, log.file.as_str())).collect::<Vec<_>>(), vec![
+            ("Access log", "/var/log/nginx/site access.log"), ("Error log", "/var/log/nginx/site-error.log"),
+        ]);
+        let apache = parse_site("apache", "<VirtualHost *:80>\nCustomLog /var/log/httpd/access_log combined\nErrorLog ${APACHE_LOG_DIR}/unknown.log\n").unwrap();
+        assert_eq!(apache.logs.len(), 1);
+        assert_eq!(apache.logs[0].file, "/var/log/httpd/access_log");
+    }
 }
 
 pub(super) fn parse_site(server: &str, text: &str) -> Option<Site> {
@@ -83,6 +127,8 @@ pub(super) fn parse_site(server: &str, text: &str) -> Option<Site> {
                     s.kind = "proxy".into();
                     s.upstream = it.next().map(unquote);
                 }
+                Some("access_log") => add_site_log(&mut s, l, "Access log"),
+                Some("error_log") => add_site_log(&mut s, l, "Error log"),
                 _ => {}
             }
         } else {
@@ -113,6 +159,8 @@ pub(super) fn parse_site(server: &str, text: &str) -> Option<Site> {
                     }
                 }
                 Some("sslengine") if it.next().map(|v| v.eq_ignore_ascii_case("on")).unwrap_or(false) => s.ssl = true,
+                Some("customlog") => add_site_log(&mut s, l, "Access log"),
+                Some("errorlog") => add_site_log(&mut s, l, "Error log"),
                 Some("proxypass") => {
                     let a: Vec<&str> = it.collect();
                     if let Some(u) = a.get(1).or(a.first()) {
