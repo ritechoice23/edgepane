@@ -7,6 +7,7 @@ import { JobPanel, useJob } from "../components/Job.tsx";
 import AddHttps from "./AddHttps.tsx";
 import { certOfSite, certState, daysText } from "../lib/certs.ts";
 import { cleanSpec, defaultSpec, specProblem } from "../lib/pm2.ts";
+import { openWebsiteWorkspace } from "../lib/related.ts";
 import type { AppViewProps } from "../os/registry.tsx";
 import type { Cert, NewSite as NewSiteReq, Site, SiteKind, Sites as SitesInfo } from "../types/manage.ts";
 import type { AppSpec } from "../types/ops.ts";
@@ -238,12 +239,13 @@ function NewSite({ info, initial, onClose, onCreate }: NewSiteProps) {
   );
 }
 
-export default function Sites({ session, openApp, elevated, newSite, n }: AppViewProps) {
+export default function Sites({ session, openApp, elevated, siteId, newSite, n }: AppViewProps) {
   const toast = useToast();
   const id = session.id;
   const [info, setInfo] = useState<SitesInfo | null>(null);
   const [error, setError] = useState("");
   const [q, setQ] = useState("");
+  const [selectedSite, setSelectedSite] = useState(siteId);
   const [adding, setAdding] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [certs, setCerts] = useState<Cert[]>([]);
@@ -264,6 +266,12 @@ export default function Sites({ session, openApp, elevated, newSite, n }: AppVie
   useEffect(() => {
     load();
   }, [load]);
+
+  useEffect(() => {
+    if (!siteId) return;
+    setSelectedSite(siteId);
+    setQ("");
+  }, [siteId, n]);
 
   // The PM2 app opens this window with an app to put a domain in front of.
   useEffect(() => {
@@ -295,8 +303,8 @@ export default function Sites({ session, openApp, elevated, newSite, n }: AppVie
 
   const sites = useMemo(() => {
     const t = q.trim().toLowerCase();
-    return (info?.sites || []).filter((s) => !t || (s.name + s.domains.join(" ") + (s.root || "")).toLowerCase().includes(t));
-  }, [info, q]);
+    return (info?.sites || []).filter((s) => selectedSite ? s.id === selectedSite : !t || (s.name + s.domains.join(" ") + (s.root || "")).toLowerCase().includes(t));
+  }, [info, q, selectedSite]);
 
   const webServers = info?.servers.filter((s) => s.name !== "caddy") || [];
   const live = (info?.sites || []).filter((s) => s.enabled).length;
@@ -317,9 +325,10 @@ export default function Sites({ session, openApp, elevated, newSite, n }: AppVie
           </span>
         </div>
         <div className="head-actions">
+          {selectedSite && <button className="btn" onClick={() => setSelectedSite(undefined)}>All websites</button>}
           <div className="search-wrap">
             <UiIcon name="search" size={14} />
-            <input className="search" placeholder="Search websites" value={q} onChange={(e) => setQ(e.target.value)} />
+            <input className="search" placeholder="Search websites" value={q} onChange={(e) => { setSelectedSite(undefined); setQ(e.target.value); }} />
           </div>
           <button className="btn primary" disabled={!info || webServers.length === 0} onClick={() => (setPrefill(null), setAdding(true))}>
             <UiIcon name="plus" size={14} stroke={2.2} /> New website
@@ -343,9 +352,9 @@ export default function Sites({ session, openApp, elevated, newSite, n }: AppVie
       {info && webServers.length > 0 && sites.length === 0 && (
         <div className="empty-state">
           <UiIcon name="websites" size={44} stroke={1.3} />
-          <h3>{q ? "No matching websites" : "No websites configured"}</h3>
-          <p className="muted">{q ? "Try a different search." : "Create one from a Git repository or start with a blank site."}</p>
-          {!q && (
+          <h3>{selectedSite ? "Website no longer found" : q ? "No matching websites" : "No websites configured"}</h3>
+          <p className="muted">{selectedSite ? "Open all websites to see the current list." : q ? "Try a different search." : "Create one from a Git repository or start with a blank site."}</p>
+          {!q && !selectedSite && (
             <button className="btn primary" onClick={() => (setPrefill(null), setAdding(true))}>
               New website
             </button>
@@ -405,6 +414,9 @@ export default function Sites({ session, openApp, elevated, newSite, n }: AppVie
               )}
               <button className="btn sm" onClick={() => openApp("editor", { path: s.file })} title={elevated ? "" : "Turn Sudo on in the top bar to save changes"}>
                 <UiIcon name="doc" size={13} /> Config
+              </button>
+              <button className="btn sm" onClick={() => openWebsiteWorkspace(s, openApp)} title={s.logs?.length ? "Open this configuration beside its logs" : "Open this configuration beside the shared web service journal"}>
+                <UiIcon name="logs" size={13} /> {s.logs?.length ? "Config & Logs" : "Config & Service Logs"}
               </button>
               {s.enabled && (
                 <button className="btn sm" disabled={running} onClick={() => (s.ssl ? openApp("certificates") : setSecuring(s))}>

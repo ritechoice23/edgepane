@@ -116,7 +116,7 @@
 .site-tags { display: flex; flex-wrap: wrap; gap: 6px; }
 .site-tags .pill { display: inline-flex; align-items: center; gap: 4px; }
 .site-root { font: 11px var(--font-mono); color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.site-actions { display: flex; gap: 6px; margin-top: 2px; }
+.site-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
 .site-actions .btn { display: inline-flex; align-items: center; gap: 5px; }
 .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 16px; }
 .field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
