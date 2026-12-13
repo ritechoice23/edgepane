@@ -163,3 +163,76 @@
 .fl-line { width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 6px 10px; border-radius: 8px; background: var(--fill); border: 0; color: var(--text); text-align: left; cursor: pointer; }
 .fl-line:disabled { cursor: default; }
 .fl-out { margin: 4px 0 0; padding: 8px 10px; max-height: 220px; overflow: auto; border-radius: 8px; background: var(--surface-2); font-size: var(--fs-xs); white-space: pre-wrap; }
+
+/* Machine chooser and session access */
+.home.machines { background: var(--machine-night) center/cover; isolation:isolate; }
+.home.machines:not([style])::before { background: linear-gradient(var(--machine-dark),var(--machine-night)),url(../assets/wall0.jpg) center/cover; filter:blur(32px); inset:-8%; z-index:-1; }
+.home.machines[style]::before { background:var(--machine-shade); }
+.machines .home-bar { background:transparent; border:none; height:64px; padding-left:3%; color:var(--white); }
+.machines .home-brand { font-size:19px; }
+.machines .home-brand img { width:30px; height:30px; }
+.machines .home-bar-r { gap:8px; }
+.machine-main { flex:1; overflow:auto; padding:clamp(16px,6vh,80px) 5vw 32px; color:var(--white); text-align:center; font-size:16px; }
+.machine-main h1 { font-size:clamp(32px,4vw,60px); letter-spacing:-.035em; line-height:1.12; margin:0 0 24px; }
+.machine-tools { display:flex; justify-content:center; align-items:center; gap:12px; flex-wrap:wrap; margin:0 auto clamp(28px,7vh,72px); max-width:1200px; }
+.machines .mc-btn,.machines input.machine-find[type=search],.unlock,.mc-more,.machine-list,.machine-avatar,.mc-pin {
+  color:var(--white); background:var(--machine-glass); border:1px solid var(--machine-line); border-radius:22px; backdrop-filter:blur(22px);
+}
+.machines .mc-btn { padding:0 17px; height:38px; width:auto; font-size:15px; cursor:pointer; }
+.machines .mc-btn option { color:var(--text); background:var(--surface-2); }
+.machines input.machine-find[type=search] { width:min(100%,460px); height:46px; padding:0 22px; }
+.machines .machine-find::placeholder,.machines .unlock input::placeholder { color:var(--white); opacity:.8; }
+.machine-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr)); max-width:1160px; gap:32px 24px; margin:auto; }
+.machine-grid .machine-row { width:100%; max-width:360px; justify-self:center; position:relative; }
+.machine-grid:has(> :nth-child(3):last-child) { max-width:1128px; }
+.machine-grid:has(> :nth-child(2):last-child) { max-width:744px; }
+.machine-open,.mc-more,.machine-lock button,.mc-wall { background:none; border:none; padding:0; cursor:pointer; }
+.machine-open { display:block; width:100%; min-width:0; font-size:clamp(18px,2vw,26px); overflow-wrap:anywhere; }
+.machine-open img,.mc-wall img { display:block; width:100%; aspect-ratio:1.6; object-fit:cover; border-radius:18px; }
+.machine-grid .machine-open img { margin-bottom:14px; transition:transform .18s; }
+.machine-grid .machine-open:focus { outline:none; }
+.machine-grid .machine-open:is(:focus,:hover) img,.mc-wall[aria-pressed=true] img { outline:3px solid var(--machine-focus); outline-offset:4px; }
+.machine-open small { display:block; font-size:16px; opacity:.86; margin-top:4px; }
+.machine-live::before { content:""; display:inline-block; width:11px; height:11px; background:var(--machine-live); border-radius:50%; margin-right:8px; }
+.machines .mc-more,.mc-pin { background:var(--machine-shade); padding:4px 10px; font-size:14px; }
+.machine-grid .mc-more,.mc-pin { position:absolute; top:12px; right:12px; }
+.mc-pin { left:12px; right:auto; pointer-events:none; }
+.mc-hint { margin-top:10vh; opacity:.85; }
+.machines .mc-btn:hover,.machines .mc-more:hover,.machine-list .machine-row:has(input:checked):not(.headings) { background:var(--machine-line); }
+.machine-main.managing { text-align:left; padding-top:3vh; }
+.managing h1,.machine-list { max-width:1200px; margin-inline:auto; }
+.managing .machine-tools { justify-content:flex-start; margin-bottom:24px; }
+.managing input.machine-find[type=search] { flex:1; min-width:190px; margin-right:auto; }
+.machine-list { overflow:hidden; border-radius:16px; }
+.machine-list .machine-row { display:grid; grid-template-columns:24px 2fr 1fr 1.2fr 1fr 48px; align-items:center; padding:16px 22px; gap:12px; overflow-wrap:anywhere; }
+.machine-list .machine-row + .machine-row { border-top:1px solid var(--machine-line); }
+.machine-list .machine-open { display:flex; align-items:center; gap:16px; text-align:left; font-size:17px; }
+.machine-list .machine-open img { width:34%; border-radius:10px; }
+.machine-list .srv-tags { margin:0; }
+.machine-list .pill { color:var(--white); background:var(--machine-glass); }
+.machine-tools.bulk { position:sticky; bottom:0; padding:14px; background:var(--machine-dark); border-radius:14px; }
+.mc-wall { width:31%; margin:5px; }
+.machine-lock { margin:auto; display:flex; flex-direction:column; align-items:center; color:var(--white); gap:24px; width:min(100%,400px); text-shadow:0 1px 6px var(--machine-dark); font-size:16px; }
+.machine-avatar { display:grid; place-items:center; width:104px; height:104px; border-radius:50%; font-size:40px; font-weight:600; }
+.machine-lock .login-id h1 { font-size:44px; }
+.machine-lock .login-id p { color:inherit; opacity:.9; font-size:17px; }
+.machine-lock .login-id strong { font-size:22px; }
+.machine-lock .unlock { display:flex; width:100%; gap:10px; padding:6px; align-items:center; border-radius:36px; background:var(--machine-shade); }
+.machine-lock .unlock input[type] { background:transparent; color:inherit; height:40px; min-width:0; border:none; box-shadow:none; }
+.unlock:focus-within { outline:2px solid var(--machine-line); }
+.unlock button:last-child { border-radius:24px; background:var(--white); color:var(--machine-night); min-width:40px; height:40px; font-size:21px; }
+.unlock button:only-child { width:100%; font-size:16px; }
+.machines .login:has(.machine-lock) .login-back { order:2; color:var(--white); background:transparent; border:none; font-size:16px; }
+@media(max-width:850px) {
+  .machine-list .machine-row { grid-template-columns:20px 1fr auto; gap:6px; padding:12px; }
+  .machine-list .machine-row > span,.machine-list .srv-tags { grid-column:2; }
+  .machine-list .mc-more { grid-column:3; grid-row:1; }
+  .machine-list .headings span:not(:first-of-type),.mc-hint { display:none; }
+  .machine-list .machine-open img { width:80px; }
+  .machines .home-bar-r { gap:2px; }
+  .machines .mc-btn { padding:0 9px; }
+}
+@media(prefers-reduced-motion:no-preference) {
+  .machine-lock,.machine-main { animation:machine-in .22s ease-out; }
+  @keyframes machine-in { from { opacity:0; transform:translateY(6px); } }
+}

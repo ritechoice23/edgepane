@@ -282,9 +282,9 @@ export default function Files({ session, elevated, runAs, startPath, revealName,
     let listening = true;
     const listener = getCurrentWindow().onDragDropEvent(({ payload }) => {
       if (!listening || payload.type !== "drop" || !remoteList.current) return;
-      const rect = remoteList.current.getBoundingClientRect();
       const { x, y } = payload.position.toLogical(window.devicePixelRatio);
-      if (x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom) drop.current(payload.paths);
+      const target = document.elementFromPoint(x, y);
+      if (target && remoteList.current.contains(target)) drop.current(payload.paths);
     });
     void listener.catch(() => {});
     return () => { listening = false; void listener.then((off) => off()).catch(() => {}); };

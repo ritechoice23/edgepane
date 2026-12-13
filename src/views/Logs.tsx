@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { api, errText } from "../api.ts";
 import { useToast } from "../components/Toast.tsx";
@@ -38,7 +38,7 @@ function Line({ text, q }: { text: string; q: string }) {
   );
 }
 
-export default function Logs({ session, active, elevated, query, logSources, configPath, setTitle }: AppViewProps) {
+export default function Logs({ session, active, elevated, runAs, query, logSources, configPath, setTitle }: AppViewProps) {
   const toast = useToast();
   const id = session.id;
   const [file, setFile] = useState(query?.file ?? "");
@@ -58,8 +58,10 @@ export default function Logs({ session, active, elevated, query, logSources, con
   const seq = useRef(0);
 
   // A search hit re-opens this window with a new query: show it.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!query) return;
+    setLevel("");
+    stick.current = true;
     setFile(query.file ?? "");
     setUnit(query.unit ?? "");
     setText(query.text ?? "");
@@ -87,7 +89,17 @@ export default function Logs({ session, active, elevated, query, logSources, con
     } finally {
       if (n === seq.current) setBusy(false);
     }
-  }, [id, file, unit, level, since, text, lines, elevated]);
+  }, [id, file, unit, level, since, text, lines, elevated, runAs]);
+
+  // Never display or copy the preceding query's data during the debounce period.
+  useLayoutEffect(() => {
+    seq.current++;
+    setOut("");
+    setAt(null);
+    setErr("");
+    setBusy(active);
+    return () => { seq.current++; };
+  }, [active, load]);
 
   // Re-query when a filter changes (typing is debounced), and keep polling in live mode.
   useEffect(() => {
@@ -174,7 +186,14 @@ export default function Logs({ session, active, elevated, query, logSources, con
         <label className="switch-row small" title="Refresh every 3 seconds">
           <input type="checkbox" checked={live} onChange={(e) => setLive(e.target.checked)} /> Live
         </label>
-        <button className="btn sm" onClick={() => navigator.clipboard?.writeText(out).then(() => toast("Copied"))} disabled={!out}>
+        <button className="btn sm" onClick={async () => {
+          try {
+            await navigator.clipboard.writeText(out);
+            toast("Copied");
+          } catch {
+            toast("Could not copy logs to the clipboard.", "error");
+          }
+        }} disabled={!out}>
           Copy
         </button>
         <button className="btn sm" onClick={load} disabled={busy}>
@@ -190,6 +209,7 @@ export default function Logs({ session, active, elevated, query, logSources, con
           stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
         }}
       >
+        {busy && !out && <div className="ll muted" role="status">Loading logs...</div>}
         {!err && rows.length === 0 && !busy && <div className="ll" style={{ color: "var(--text-3)" }}>No matching log entries.</div>}
         {rows.map((l, i) => (
           <Line key={i} text={l} q={text.trim()} />

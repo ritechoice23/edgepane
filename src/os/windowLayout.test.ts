@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { WinState } from "./registry.tsx";
-import { placeWindow, snapSideAt, snapWindow } from "./windowLayout.ts";
+import { fitWindow, placeWindow, snapSideAt, snapWindow } from "./windowLayout.ts";
+
+test("shrinking the workspace keeps window controls and content in reach", () => {
+  const bounds = { x: 900, y: 600, w: 700, h: 450 };
+  assert.deepEqual(fitWindow(bounds, 800, 500), { x: 100, y: 50, w: 700, h: 450 });
+  assert.deepEqual(fitWindow(bounds, 320, 200), { x: 0, y: 0, w: 320, h: 200 });
+});
 
 test("a second tool overlaps the first without hiding its title or left side", () => {
   const files = placeWindow(1440, 872, 292, 760, 480, 0);

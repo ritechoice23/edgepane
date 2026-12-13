@@ -88,6 +88,18 @@ fn save_cfg() {
 
 /// Load the saved settings and start the server when it was left on.
 pub fn init(app: &AppHandle) {
+    #[cfg(target_os = "macos")]
+    if let Some(window) = app.get_webview_window("main") {
+        let handle = app.clone();
+        window.on_window_event(move |event| {
+            if matches!(event, tauri::WindowEvent::Focused(true)) {
+                let Some(id) = dock_request().lock().unwrap().take() else { return };
+                if request_is_pending(&id) {
+                    let _ = handle.emit("agent-approval-focus", id);
+                }
+            }
+        });
+    }
     if let Ok(dir) = app.path().app_data_dir() {
         let path = dir.join("agent.json");
         let mut c: Cfg = fs::read_to_string(&path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
@@ -372,15 +384,30 @@ async fn gate(app: &AppHandle, ctx: &CallContext, action: &Action, tool: &str, s
     }
 }
 
+#[cfg(target_os = "macos")]
+fn dock_request() -> &'static Mutex<Option<String>> {
+    static REQUEST: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+    REQUEST.get_or_init(|| Mutex::new(None))
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+fn request_is_pending(id: &str) -> bool {
+    pending().lock().unwrap().get(id).is_some_and(|entry| {
+        entry.tx.is_some() && entry.deadline > tokio::time::Instant::now()
+    })
+}
+
 fn request_attention(app: &AppHandle, info: &PendingInfo) {
     if let Some(window) = app.get_webview_window("main") {
         if !window.is_focused().unwrap_or(false) {
+            #[cfg(target_os = "macos")]
+            { *dock_request().lock().unwrap() = Some(info.id.clone()); }
             let _ = window.request_user_attention(Some(tauri::UserAttentionType::Informational));
             #[cfg(windows)]
             native_notifications::show(app, info.id.clone());
         }
     }
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     let _ = info;
 }
 
