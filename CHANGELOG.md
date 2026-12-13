@@ -2,6 +2,18 @@
 
 The text under each version heading is what the in-app update card shows (up to eight lines), so keep the first lines short and plain.
 
+## 0.9.0
+
+A new machine chooser, and safer changes to your servers.
+
+- Home is now a machine chooser: search, pin, wallpapers, and a Manage view for tags and actions on several servers.
+- Search opens the exact site, service, Node app or user, with its config and logs side by side.
+- Each server remembers its window layout between sessions.
+- Config saves are validated on the server and rolled back if the check or reload fails.
+- Backup restores check every file first and extract into a private folder.
+- Closing a server or installing an update no longer interrupts unsaved edits or a running backup.
+- Paste files copied in Finder to upload them on macOS.
+
 ## 0.8.0
 
 Arrange windows your way, and choose what lives in the dock.
