@@ -3,7 +3,7 @@ import type { Session } from "../../types/core.ts";
 import type { OpenApp } from "../../os/registry.tsx";
 import type { ToastFn } from "../../components/Toast.tsx";
 
-/** What every part of the Deployments window needs from the window. */
+/** What every part of the Websites window needs from the window. */
 export interface Ctx {
   id: string;
   session: Session;

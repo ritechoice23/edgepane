@@ -105,19 +105,6 @@
 .sites { display: flex; flex-direction: column; gap: 12px; }
 .srv { margin-left: 12px; display: inline-flex; align-items: center; gap: 6px; color: var(--text-2); }
 .srv .dot { width: 7px; height: 7px; box-shadow: none !important; }
-.site-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; }
-.site-card { display: flex; flex-direction: column; gap: 10px; padding: 14px; background: var(--surface-2); border: 1px solid var(--hair); border-radius: var(--r-lg); transition: transform .12s, box-shadow .12s, opacity .12s; }
-.site-card:hover { transform: translateY(-1px); box-shadow: var(--elev-2); }
-.site-card.off { opacity: .6; }
-.site-top { display: flex; align-items: center; gap: 12px; }
-.site-id { flex: 1; min-width: 0; }
-.site-domain { font-weight: 700; font-size: var(--fs-lg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.site-sub { color: var(--text-2); font-size: var(--fs-sm); }
-.site-tags { display: flex; flex-wrap: wrap; gap: 6px; }
-.site-tags .pill { display: inline-flex; align-items: center; gap: 4px; }
-.site-root { font: 11px var(--font-mono); color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.site-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
-.site-actions .btn { display: inline-flex; align-items: center; gap: 5px; }
 .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 16px; }
 .field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
 .field.span2 { grid-column: 1 / -1; }

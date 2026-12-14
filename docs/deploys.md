@@ -1,6 +1,15 @@
-# Deployments
+# Websites and deploys
 
-The Deployments app deploys a Git project onto a server, whatever it is built with, and keeps it up to date. Open it from the dock, from Search, or from **Deploy** on a website's card.
+**Websites** is the one window for a site on a server: where it is served, how it gets its code and how to go back. It deploys a Git project, whatever it is built with, and keeps it up to date. Open it from the dock or from Search.
+
+## The window
+
+- **One list.** Every website on the server is on the left, with its deploy state (live, failed, rolled back, paused). Below them, **Projects without a website** lists code a deploy fetched that no domain points at yet.
+- **A website with deploys** has Overview, History, Scripts, Environment and Settings. Overview holds the deploy status, the website (address, on or off, HTTPS, web server config and logs) and the project.
+- **A website without deploys** shows the website, and **Set up deploys…** reads the folder and proposes settings. Nothing changes until you confirm.
+- **New** offers a website from a repository (pick it from GitHub, review what was found, deploy) or a blank website. A project that has no domain yet gets **Put it on a domain…**, which adds the web server settings for it and serves the folder it already has.
+- Right-click a row for deploy, restart, config, files, terminal, on or off, HTTPS and removing the deploy setup.
+- The old Deployments window is gone; `Deploy` on a website card became this window.
 
 ## What it does
 

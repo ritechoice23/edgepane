@@ -296,6 +296,22 @@ pub struct NewSite {
     app: Option<AppSpec>,
     /// install Node.js and PM2 when the server has none
     install_runtime: Option<bool>,
+    /// serve a folder that is already on the server (code fetched by a deploy) instead of creating or cloning one
+    root: Option<String>,
+}
+
+/// A folder that is already on the server and safe to serve: absolute, plain characters, not a system directory.
+fn existing_root(raw: &str) -> Res<String> {
+    let r = raw.trim().trim_end_matches('/');
+    if !valid_path(r) {
+        return Err("Enter the folder as an absolute path such as /var/www/site".into());
+    }
+    let parts: Vec<&str> = r.split('/').filter(|p| !p.is_empty()).collect();
+    let system = ["etc", "usr", "bin", "sbin", "lib", "lib32", "lib64", "boot", "proc", "sys", "dev", "run", "tmp"];
+    if parts.len() < 2 || system.contains(&parts[0]) {
+        return Err("That folder is part of the system. Choose the folder with the website's files.".into());
+    }
+    Ok(format!("/{}", parts.join("/")))
 }
 
 fn nginx_conf(s: &NewSite, root: &str) -> String {
@@ -360,9 +376,15 @@ pub async fn site_create(app: AppHandle, state: State<'_, AppState>, id: String,
         }
         _ => return Err("Only an app proxy site can run an app".into()),
     };
+    let existing = match site.root.as_deref().map(str::trim).filter(|r| !r.is_empty()) {
+        None => None,
+        Some(_) if site.kind == "proxy" => return Err("A site that forwards to a port has no folder of its own".into()),
+        Some(_) if site.app.is_some() || !repo.is_empty() => return Err("A folder that is already on the server cannot be cloned again".into()),
+        Some(r) => Some(existing_root(r)?),
+    };
     let c = conn(&state, &id)?;
 
-    let dir = format!("/var/www/{name}");
+    let dir = existing.clone().unwrap_or_else(|| format!("/var/www/{name}"));
     let root = if sub.is_empty() { dir.clone() } else { format!("{dir}/{sub}") };
     let site = NewSite { domain: site.domain.trim().to_string(), ..site };
     let conf = if site.server == "nginx" { nginx_conf(&site, &root) } else { apache_conf(&site, &root) };
@@ -370,7 +392,9 @@ pub async fn site_create(app: AppHandle, state: State<'_, AppState>, id: String,
     let mut s = String::from("set -e\n");
     s += &format!("D={}\n", sq(&dir));
     // A plain proxy site has no folder of its own (the app already lives somewhere), so only the others need it empty.
-    if site.kind != "proxy" || node_app.is_some() {
+    if existing.is_some() {
+        s += "[ -d \"$D\" ] || { echo \"$D does not exist\"; exit 1; }\n";
+    } else if site.kind != "proxy" || node_app.is_some() {
         s += "if [ -e \"$D\" ] && [ -n \"$(ls -A \"$D\" 2>/dev/null)\" ]; then echo \"$D already exists and is not empty\"; exit 1; fi\n";
         s += "mkdir -p /var/www\n";
     }
@@ -390,7 +414,7 @@ pub async fn site_create(app: AppHandle, state: State<'_, AppState>, id: String,
     if let Some(a) = &node_app {
         let me = deploy::me(&id, &c).await?;
         s += &deploy::node_app_job(&me.user, &dir, &repo, &branch, a, site.install_runtime.unwrap_or(false))?;
-    } else if site.kind != "proxy" {
+    } else if site.kind != "proxy" && existing.is_none() {
         if repo.is_empty() {
             s += &format!(
                 "echo 'Creating site folder...'; mkdir -p \"$D\"; printf '<!doctype html><title>{name}</title><h1>{name}</h1><p>Your site is live.</p>' > \"$D/index.html\"\n"
@@ -429,4 +453,18 @@ pub async fn site_create(app: AppHandle, state: State<'_, AppState>, id: String,
 
     tokio::spawn(async move { c.run_job(&app, &job, &s, true).await });
     Ok(())
+}
+
+#[cfg(test)]
+mod root_tests {
+    use super::existing_root;
+
+    #[test]
+    fn serves_only_a_plain_folder_outside_the_system() {
+        assert_eq!(existing_root(" /var/www/shop/ ").unwrap(), "/var/www/shop");
+        assert_eq!(existing_root("/home/deploy/app//").unwrap(), "/home/deploy/app");
+        for bad in ["", "/", "/var", "var/www/x", "/etc/nginx", "/usr/share/x", "/var/www/../etc", "/var/www/a b", "/var/www/$x", "/tmp/x"] {
+            assert!(existing_root(bad).is_err(), "{bad}");
+        }
+    }
 }

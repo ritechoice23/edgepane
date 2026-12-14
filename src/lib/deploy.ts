@@ -1,6 +1,8 @@
-// Helpers for the Deployments window: labels, how a deploy is summed up, the draft a detected project becomes,
+// Helpers for the Websites window (its deploys): labels, how a deploy is summed up, the draft a detected project becomes,
 // the same checks the server runs (see sitedeploy.rs) and plain-English help for a failed log.
 import type { DeployInfo, DeploySpec, Detected, Inspect, Pair, RunResult, ServeKind, StageKey, Steps, Supervisor } from "../types/deploy.ts";
+import type { Site } from "../types/manage.ts";
+import { upstreamPort } from "./pm2.ts";
 
 export type Tone = "ok" | "warn" | "bad" | "";
 
@@ -67,6 +69,27 @@ export function summarize(d: DeployInfo): Summary {
   if (!last) return { tone: "", label: "Not deployed yet", detail: "Run the first deploy." };
   if (d.service === "inactive" && d.spec.supervisor === "systemd") return { tone: "warn", label: "Stopped", detail: "The service is not running." };
   return { tone: "ok", label: "Live", detail: last.message };
+}
+
+// ------------------------------------------------------------------------ websites and their deploys
+
+/** The deploy that serves this website: it deploys the website's folder, or the app its proxy forwards to. */
+export function deployOf(site: Site, deploys: DeployInfo[]): DeployInfo | null {
+  const port = upstreamPort(site.upstream);
+  return (
+    deploys.find((d) => {
+      const s = d.spec;
+      if (!s) return false;
+      if (site.root && (site.root === s.dir || site.root.startsWith(`${s.dir}/`))) return true;
+      if (port !== null && s.port === port) return true;
+      return d.id === slugify(site.name);
+    }) ?? null
+  );
+}
+
+/** Deploys no website points at yet: code on the server that is not on a domain. */
+export function withoutSite(deploys: DeployInfo[], sites: Site[]): DeployInfo[] {
+  return deploys.filter((d) => !sites.some((s) => deployOf(s, [d])));
 }
 
 // ------------------------------------------------------------------------ checks (as the server runs them)

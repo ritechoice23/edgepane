@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { DeployInfo, DeploySpec, Detected } from "../types/deploy.ts";
-import { adopt, blankSpec, envProblem, envSuggestions, explainFailure, failedStage, foundText, intervalLabel, parseDotenv, resultTone, shortSha, slugify, specFromDetected, specProblem, summarize } from "./deploy.ts";
+import { adopt, blankSpec, deployOf, envProblem, envSuggestions, explainFailure, failedStage, foundText, intervalLabel, parseDotenv, resultTone, shortSha, slugify, specFromDetected, specProblem, summarize, withoutSite } from "./deploy.ts";
+import type { Site } from "../types/manage.ts";
 
 const spec = (o: Partial<DeploySpec> = {}): DeploySpec => blankSpec({ id: "shop", dir: "/var/www/shop", owner: "deploy", serve: "process", supervisor: "systemd", port: 3000, ...o });
 const info = (o: Partial<DeployInfo> = {}): DeployInfo => ({ id: "shop", spec: spec(), last: null, history: [], head: "", branch: "main", subject: "", dirty: 0, pinned: "", bad: "", checked: 0, auto: false, service: "active", ...o });
@@ -121,4 +122,24 @@ test("what was found in a repository reads as a sentence", () => {
   assert.equal(foundText(d({})), "Looks like a Next.js project using Node 20. The build and start commands are set up next.");
   assert.match(foundText(d({ framework: "Express", runtime: "", version: "" })), /^Looks like an Express project\./);
   assert.match(foundText(d({ framework: "", language: "unknown", confidence: "low" })), /look at the project once the code is on the server/);
+});
+
+const site = (o: Partial<Site> = {}): Site => ({ id: "s1", server: "nginx", name: "shop", file: "/etc/nginx/sites-available/shop", enabled: true, canToggle: true, domains: ["shop.test"], root: "/var/www/shop", ports: ["80"], ssl: false, kind: "static", upstream: null, cert: null, ...o });
+
+test("a website is matched to the deploy of its folder, its port or its name", () => {
+  const d = info({ id: "api", spec: spec({ id: "api", dir: "/srv/api", port: 4000 }) });
+  assert.equal(deployOf(site({ root: "/srv/api" }), [d])?.id, "api");
+  assert.equal(deployOf(site({ root: "/srv/api/public" }), [d])?.id, "api");
+  assert.equal(deployOf(site({ root: null, kind: "proxy", upstream: "http://127.0.0.1:4000/" }), [d])?.id, "api");
+  assert.equal(deployOf(site({ name: "api", root: "/var/www/other" }), [d])?.id, "api");
+  assert.equal(deployOf(site({ root: "/srv/apiary" }), [d]), null);
+  assert.equal(deployOf(site({ root: "/var/www/blog", upstream: "http://127.0.0.1:4001/" }), [d]), null);
+  assert.equal(deployOf(site(), [info({ spec: null })]), null);
+});
+
+test("deploys with no website are the ones to list on their own", () => {
+  const a = info({ id: "shop", spec: spec({ id: "shop", dir: "/var/www/shop" }) });
+  const b = info({ id: "worker", spec: spec({ id: "worker", dir: "/srv/worker", port: null }) });
+  assert.deepEqual(withoutSite([a, b], [site()]).map((d) => d.id), ["worker"]);
+  assert.deepEqual(withoutSite([a, b], []).map((d) => d.id), ["shop", "worker"]);
 });

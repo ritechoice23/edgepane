@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, errText } from "../../api.ts";
 import { envProblem, envSuggestions, resultLabel, samePairs, sameSpec, specProblem, summarize } from "../../lib/deploy.ts";
 import type { DeployInfo, DeploySpec, Detected, HistoryRow, Pair } from "../../types/deploy.ts";
-import type { Site } from "../../types/manage.ts";
 import Environment from "./Environment.tsx";
 import General from "./General.tsx";
 import History from "./History.tsx";
@@ -10,6 +9,7 @@ import RepoAccess from "./RepoAccess.tsx";
 import Overview from "./Overview.tsx";
 import Scripts from "./Scripts.tsx";
 import { Notice, type Ctx } from "./parts.tsx";
+import { siteName, type Web } from "./Web.tsx";
 
 export type Tab = "overview" | "history" | "scripts" | "environment" | "settings";
 
@@ -31,7 +31,7 @@ interface Props {
   ctx: Ctx;
   info: DeployInfo | null;
   initial: Initial | null;
-  sites: Site[];
+  web: Web;
   tab: Tab;
   setTab: (t: Tab) => void;
   onDeploy: () => void;
@@ -42,7 +42,7 @@ interface Props {
 }
 
 /** One deploy as a window: tabs for what it is, what it did, how it builds and what it runs with. */
-export default function Project({ ctx, info, initial, sites, tab, setTab, onDeploy, onRollback, onCreated, onReload }: Props) {
+export default function Project({ ctx, info, initial, web, tab, setTab, onDeploy, onRollback, onCreated, onReload }: Props) {
   const setup = !info;
   const saved = info?.spec ?? null;
   const savedJson = JSON.stringify(saved);
@@ -131,11 +131,12 @@ export default function Project({ ctx, info, initial, sites, tab, setTab, onDepl
     <div className="dp-detail">
       <header className="dp-head">
         <div className="dp-title">
-          <h2>{draft.id}</h2>
+          <h2>{web.site ? siteName(web.site) : draft.id}</h2>
           {sum && <span className={`pill ${sum.tone}`}>{sum.label}</span>}
           {setup && <span className="pill">Not set up</span>}
         </div>
         <div className="muted small dp-sub">
+          {web.site && !setup ? `${draft.id} · ` : ""}
           {setup ? `${draft.framework || "Project"} in ${draft.dir}` : info!.last ? `${resultLabel(info!.last.result)} · ${info!.subject || draft.dir}` : draft.dir}
         </div>
       </header>
@@ -161,7 +162,7 @@ export default function Project({ ctx, info, initial, sites, tab, setTab, onDepl
             {initial!.dirty > 0 && <Notice tone="warn">{initial!.dirty} tracked file{initial!.dirty === 1 ? " has" : "s have"} local changes. Deploys stop until they are committed or restored.</Notice>}
           </>
         )}
-        {current === "overview" && info && <Overview ctx={ctx} info={info} sites={sites} onTab={setTab} onDeploy={onDeploy} onLog={() => void showLog()} />}
+        {current === "overview" && info && <Overview ctx={ctx} info={info} web={web} onTab={setTab} onDeploy={onDeploy} onLog={() => void showLog()} />}
         {current === "history" && info && <History ctx={ctx} info={info} onRollback={onRollback} onLog={() => void showLog()} />}
         {current === "settings" && <General spec={draft} onChange={setDraft} setup={setup} detected={detected} adopted={initial?.adopted} access={<RepoAccess ctx={ctx} repo={draft.repo} site={draft.id} owner={draft.owner} setup={setup} account={account} onAccount={setAccount} />} />}
         {current === "scripts" && <Scripts ctx={ctx} spec={draft} saved={saved} detected={detected} onChange={setDraft} />}

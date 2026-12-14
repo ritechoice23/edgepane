@@ -1,27 +1,24 @@
 import { ago, dateTime, duration } from "../../lib/format.ts";
 import { SERVE_LABEL, SUPERVISOR_LABEL, intervalLabel, resultLabel, shortSha, summarize, triggerLabel } from "../../lib/deploy.ts";
 import type { DeployInfo } from "../../types/deploy.ts";
-import type { Site } from "../../types/manage.ts";
 import { copyText } from "../../lib/clipboard.ts";
 import { Group, Notice, Row, type Ctx } from "./parts.tsx";
+import { WebsiteGroup, type Web } from "./Web.tsx";
 
 interface Props {
   ctx: Ctx;
   info: DeployInfo;
-  sites: Site[];
+  web: Web;
   onTab: (t: "history" | "settings") => void;
   onDeploy: () => void;
   onLog: () => void;
 }
 
 /** The state of one deploy: what is live, how it got there and what needs attention. */
-export default function Overview({ ctx, info, sites, onTab, onDeploy, onLog }: Props) {
+export default function Overview({ ctx, info, web, onTab, onDeploy, onLog }: Props) {
   const spec = info.spec!;
   const sum = summarize(info);
   const last = info.last;
-  const web = sites.filter((s) => s.root === spec.dir || s.root === `${spec.dir}/${spec.publishDir}`);
-  const domain = web.flatMap((s) => s.domains)[0];
-  const url = domain ? `${web.some((s) => s.ssl) ? "https" : "http"}://${domain}` : "";
   const trigger = info.history[0]?.trigger ?? "";
 
   return (
@@ -86,12 +83,9 @@ export default function Overview({ ctx, info, sites, onTab, onDeploy, onLog }: P
         </Row>
       </Group>
 
-      <Group title="Site">
-        {url && (
-          <Row name="Address">
-            <span className="mono dp-ro">{url}</span>
-          </Row>
-        )}
+      <WebsiteGroup ctx={ctx} web={web} />
+
+      <Group title="Project">
         <Row name="Served as" help={spec.serve === "process" ? `${SUPERVISOR_LABEL[spec.supervisor]}${spec.port ? ` · port ${spec.port}` : ""}` : spec.publishDir ? `Folder ${spec.publishDir}` : undefined}>
           <span>{SERVE_LABEL[spec.serve]}{spec.framework ? ` · ${spec.framework}` : ""}</span>
         </Row>

@@ -9,7 +9,7 @@ import type { SnapSide } from "./windowLayout.ts";
 export type AppId =
   | "files" | "terminal" | "websites" | "settings" | "cron" | "updates" | "services" | "firewall" | "fail2ban"
   | "certificates" | "users" | "software" | "monitor" | "overview" | "activity" | "logs" | "security"
-  | "database" | "editor" | "tunnels" | "backups" | "docker" | "kubernetes" | "pm2" | "deploys";
+  | "database" | "editor" | "tunnels" | "backups" | "docker" | "kubernetes" | "pm2";
 
 /** Extra props an app is opened with (a start folder, a log search...). `n` changes on every re-open so a running window notices. */
 export interface AppLaunchProps {
@@ -32,7 +32,7 @@ export interface AppLaunchProps {
   logSources?: { file: string; label: string }[];
   /** Config whose successful reload should refresh a paired Logs window. */
   configPath?: string;
-  /** open Deployments on one deploy, or on a folder to set one up */
+  /** open Websites on one deploy, or on a folder to set deploys up for */
   deploy?: { id?: string; siteId?: string; root?: string; name?: string; port?: number; repo?: string };
   /** open Websites with a new site started: an existing app on this port, for a domain to point at it */
   newSite?: { name?: string; port?: number };
@@ -124,7 +124,6 @@ const loaders: Record<string, () => Promise<ViewModule>> = {
   Docker: () => import("../views/Docker.tsx"),
   Kubernetes: () => import("../views/Kubernetes.tsx"),
   Pm2: () => import("../views/Pm2.tsx"),
-  Deploys: () => import("../views/Deploys.tsx"),
 };
 const L = (k: string) => lazy<ComponentType<AppViewProps>>(loaders[k]);
 const Files = L("Files");
@@ -151,7 +150,6 @@ const Backups = L("Backups");
 const Docker = L("Docker");
 const Kubernetes = L("Kubernetes");
 const Pm2 = L("Pm2");
-const Deploys = L("Deploys");
 
 export function preloadApps(): void {
   const queue = Object.values(loaders);
@@ -169,7 +167,7 @@ import { UiIcon } from "../components/Icons.tsx";
 export const APPS: Record<AppId, AppDef> = {
   files: { title: "Files", icon: "files", color: ["#4aa3ff", "#2f6df0"], w: 760, h: 480, Component: Files, desktop: true },
   terminal: { title: "Terminal", icon: "terminal", color: ["#3b4252", "#12151c"], w: 780, h: 410, Component: Terminal, desktop: true },
-  websites: { title: "Websites", icon: "websites", color: ["#2dd4bf", "#0e8f87"], w: 900, h: 580, Component: Sites, desktop: true, single: true },
+  websites: { title: "Websites", icon: "websites", color: ["#2dd4bf", "#0e8f87"], w: 1040, h: 660, Component: Sites, desktop: true, single: true },
   settings: { title: "Server Settings", icon: "settings", color: ["#94a3b8", "#4b5563"], w: 920, h: 600, Component: Settings, desktop: true, single: true },
   cron: { title: "Scheduled Tasks", icon: "clock", color: ["#fb923c", "#c2410c"], w: 860, h: 560, Component: Cron, desktop: true, single: true },
   updates: { title: "Package Updates", icon: "update", color: ["#818cf8", "#4f46e5"], w: 860, h: 580, Component: Updates, desktop: true, single: true },
@@ -187,7 +185,6 @@ export const APPS: Record<AppId, AppDef> = {
   database: { title: "Databases", icon: "db", color: ["#e879f9", "#a21caf"], w: 1120, h: 700, Component: Database, desktop: true, single: true },
   kubernetes: { title: "Kubernetes", icon: "services", color: ["#60a5fa", "#1d4ed8"], w: 1020, h: 640, Component: Kubernetes, desktop: true, single: true },
   pm2: { title: "Node (PM2)", icon: "services", color: ["#4ade80", "#15803d"], w: 1000, h: 640, Component: Pm2, desktop: true, single: true },
-  deploys: { title: "Deployments", icon: "git", color: ["#a78bfa", "#6d28d9"], w: 1040, h: 660, Component: Deploys, desktop: true, single: true },
   docker: { title: "Docker", icon: "services", color: ["#38bdf8", "#0369a1"], w: 980, h: 620, Component: Docker, desktop: true, single: true },
   backups: { title: "Backups", icon: "history", color: ["#34d399", "#047857"], w: 900, h: 600, Component: Backups, desktop: true, single: true },
   tunnels: { title: "Tunnels", icon: "external", color: ["#60a5fa", "#1d4ed8"], w: 820, h: 540, Component: Tunnels, desktop: true, single: true },
@@ -198,7 +195,7 @@ export const APP_LIST = Object.entries(APPS) as [AppId, AppDef][];
 
 export const isAppId = (s: string): s is AppId => Object.hasOwn(APPS, s);
 
-export const PINNED: AppId[] = ["files", "terminal", "overview", "websites", "services", "firewall", "fail2ban", "certificates", "users", "software", "database", "docker", "kubernetes", "pm2", "deploys", "backups", "tunnels", "updates", "cron", "monitor", "activity", "logs", "security", "settings"];
+export const PINNED: AppId[] = ["files", "terminal", "overview", "websites", "services", "firewall", "fail2ban", "certificates", "users", "software", "database", "docker", "kubernetes", "pm2", "backups", "tunnels", "updates", "cron", "monitor", "activity", "logs", "security", "settings"];
 
 export interface AppIconProps {
   app: AppId;

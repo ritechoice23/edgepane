@@ -44,6 +44,8 @@ export interface NewSite {
   app?: AppSpec | null;
   /** install Node.js and PM2 when the server has none */
   installRuntime?: boolean;
+  /** serve a folder that is already on the server, such as code a deploy fetched, instead of making a new one */
+  root?: string | null;
 }
 
 /** ini: `key = value` with [sections]; eq: same, `#` comments; space: `key value`; directive: `key value;` */
