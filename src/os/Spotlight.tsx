@@ -149,6 +149,7 @@ export default function Spotlight({ session, elevated, openApp, onHome, onSettin
       ["Settings", "AI agents, alerts, data, appearance", () => onSettings()],
       ["Keyboard Shortcuts", "See and change keys", () => onSettings("shortcuts")],
       ["AI agents", "Set up Claude Code, Codex, OpenCode", () => onSettings("agents")],
+      ["Connections", "GitHub and other accounts", () => onSettings("connections")],
       ["Disconnect", "Sign out of this server", onDisconnect],
     ] as [string, string, () => void][]).map(([label, sub, run]) => ({ key: "h" + label, group: "Actions", label, sub, app: "monitor", run }));
     return [...apps, ...go, ...places];

@@ -9,11 +9,17 @@ interface Props {
   lead?: string;
 }
 
-/** Connect a GitHub account: the sign-in code flow, or a pasted token. The token is kept in the vault and never shown. */
+/** How long to wait for someone to choose repositories on GitHub before offering to carry on without. */
+const INSTALL_WAIT_MS = 15 * 60 * 1000;
+
+/** Connect a GitHub account: the sign-in code flow, or a pasted token. The token is kept in the vault and never shown.
+ *  After a sign-in with nothing shared yet, it opens GitHub's page for choosing repositories and carries on by itself
+ *  once some are chosen, so `onConnected` fires when the person can actually pick a repository. */
 export default function GitHubConnect({ onConnected, lead }: Props) {
   const { require } = useVault();
   const [info, setInfo] = useState<SignInInfo | null>(null);
-  const [mode, setMode] = useState<"start" | "code" | "token">("start");
+  const [mode, setMode] = useState<"start" | "code" | "token" | "install">("start");
+  const [acct, setAcct] = useState<GitAccount | null>(null);
   const [dev, setDev] = useState<DeviceStart | null>(null);
   const [token, setToken] = useState("");
   const [busy, setBusy] = useState(false);
@@ -46,7 +52,7 @@ export default function GitHubConnect({ onConnected, lead }: Props) {
         await new Promise((r) => setTimeout(r, wait * 1000));
         if (!live.current || run.current !== mine) return;
         const p = await api.gitDevicePoll(d.deviceCode);
-        if (p.status === "done" && p.account) return onConnected(p.account);
+        if (p.status === "done" && p.account) return void (await finish(p.account));
         if (p.status === "slow") wait = Math.max(wait + 5, p.interval);
         if (p.status === "denied") return fail("The sign-in was cancelled on GitHub.");
         if (p.status === "expired") return fail("The code ran out of time. Start again.");
@@ -57,6 +63,33 @@ export default function GitHubConnect({ onConnected, lead }: Props) {
       fail(errText(e));
     } finally {
       if (live.current) setBusy(false);
+    }
+  };
+  /** A fresh sign-in has no repositories until the app is installed on some: send them to choose, and wait. */
+  const finish = async (a: GitAccount) => {
+    const mine = ++run.current;
+    let url = info?.installUrl ?? "";
+    if (!url) url = await api.gitSigninInfo().then((i) => i.installUrl).catch(() => "");
+    let shared = true;
+    try {
+      shared = a.kind !== "app" || !url || (await api.gitRepos(a.id)).length > 0;
+    } catch {
+      shared = true; // can't tell: hand over, where the picker shows what went wrong
+    }
+    if (shared) return onConnected(a);
+    if (!live.current || run.current !== mine) return;
+    setAcct(a);
+    setMode("install");
+    void api.gitOpen(url).catch(() => {});
+    const stop = Date.now() + INSTALL_WAIT_MS;
+    while (live.current && run.current === mine && Date.now() < stop) {
+      await new Promise((r) => setTimeout(r, 3000));
+      if (!live.current || run.current !== mine) return;
+      try {
+        if ((await api.gitRepos(a.id)).length > 0) return onConnected(a);
+      } catch {
+        /* try again */
+      }
     }
   };
   const fail = (m: string) => {
@@ -72,8 +105,9 @@ export default function GitHubConnect({ onConnected, lead }: Props) {
     setBusy(true);
     try {
       if (!(await require())) return;
-      onConnected(await api.gitTokenConnect(token));
+      const a = await api.gitTokenConnect(token);
       setToken("");
+      onConnected(a);
     } catch (e) {
       setErr(errText(e));
     } finally {
@@ -100,6 +134,30 @@ export default function GitHubConnect({ onConnected, lead }: Props) {
           </button>
         </div>
         <p className="hint small">Waiting for you to approve it…</p>
+      </div>
+    );
+
+  if (mode === "install" && acct)
+    return (
+      <div className="dp-connect" role="status">
+        <p className="dp-lead">
+          <b>Signed in as {acct.login}.</b> Now choose which repositories EdgePane may read. A GitHub page just opened: pick them there and click <b>Install</b>. This continues by itself.
+        </p>
+        <p className="hint small">Waiting for you to choose repositories…</p>
+        <div className="dp-actions">
+          <button className="btn" onClick={() => void api.gitOpen(info?.installUrl ?? "").catch(() => {})}>
+            Open GitHub again
+          </button>
+          <button
+            className="btn ghost"
+            onClick={() => {
+              run.current++;
+              onConnected(acct);
+            }}
+          >
+            Skip for now
+          </button>
+        </div>
       </div>
     );
 

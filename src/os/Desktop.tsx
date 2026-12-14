@@ -435,6 +435,7 @@ export default function Desktop({ session, onDisconnect, active = true, servers 
                 active={active && !w.min}
                 focused={active && focusId === w.id}
                 openApp={openApp}
+                openSettings={onSettings}
                 setTitle={(t: string) => patch(w.id, { title: t })}
                 guard={(fn) => void (guards.current[w.id] = fn)}
               />

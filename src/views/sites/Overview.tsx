@@ -1,5 +1,5 @@
 import { ago, dateTime, duration } from "../../lib/format.ts";
-import { SERVE_LABEL, SUPERVISOR_LABEL, intervalLabel, resultLabel, shortSha, summarize, triggerLabel } from "../../lib/deploy.ts";
+import { SERVE_LABEL, SUPERVISOR_LABEL, intervalLabel, resultLabel, shortSha, summarize, triggerLabel, workDir } from "../../lib/deploy.ts";
 import type { DeployInfo } from "../../types/deploy.ts";
 import { copyText } from "../../lib/clipboard.ts";
 import { Group, Notice, Row, type Ctx } from "./parts.tsx";
@@ -39,7 +39,7 @@ export default function Overview({ ctx, info, web, onTab, onDeploy, onLog }: Pro
         </Notice>
       )}
       {info.dirty > 0 && (
-        <Notice tone="warn" action={<button className="btn sm" onClick={() => ctx.openApp("terminal", { cwd: spec.dir })}>Open a terminal here</button>}>
+        <Notice tone="warn" action={<button className="btn sm" onClick={() => ctx.openApp("terminal", { cwd: workDir(spec) })}>Open a terminal here</button>}>
           <b>{info.dirty} file{info.dirty === 1 ? " has" : "s have"} been changed on the server.</b> Deploys stop until they are committed or restored. Nothing is overwritten.
         </Notice>
       )}
@@ -91,10 +91,10 @@ export default function Overview({ ctx, info, web, onTab, onDeploy, onLog }: Pro
         </Row>
         <Row name="Code" help={spec.repo || undefined}>
           <span className="dp-actions">
-            <button className="btn sm" onClick={() => ctx.openApp("files", { startPath: spec.dir })}>
+            <button className="btn sm" onClick={() => ctx.openApp("files", { startPath: workDir(spec) })}>
               Files
             </button>
-            <button className="btn sm" onClick={() => ctx.openApp("terminal", { cwd: spec.dir })}>
+            <button className="btn sm" onClick={() => ctx.openApp("terminal", { cwd: workDir(spec) })}>
               Terminal
             </button>
           </span>

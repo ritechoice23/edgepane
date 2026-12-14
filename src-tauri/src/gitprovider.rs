@@ -429,20 +429,23 @@ impl Gh {
         Ok(Branches { default, names, private: info["private"].as_bool().unwrap_or(false) })
     }
 
-    /// Read the top of a repository through the API, and say what it looks like. Nothing is cloned.
-    pub async fn detect(&self, token: Option<&str>, full: &str, branch: &str) -> Res<Detected> {
+    /// Read the top of a repository (or of a folder in it, when the site is not at the top) through the API, and say
+    /// what it looks like. Nothing is cloned.
+    pub async fn detect(&self, token: Option<&str>, full: &str, branch: &str, subdir: &str) -> Res<Detected> {
         if !valid_repo(full) {
             return Err("Enter the repository as owner/name".into());
         }
         if !detect_branch_ok(branch) {
             return Err("Invalid branch name".into());
         }
+        let sub = crate::deploy::check_subdir(subdir)?;
+        let at = if sub.is_empty() { String::new() } else { format!("/{sub}") };
         let mut q: Vec<(&str, &str)> = Vec::new();
         if !branch.is_empty() {
             q.push(("ref", branch));
         }
-        let list = self.get_json(token, &format!("/repos/{full}/contents"), &q).await?;
-        let entries = list.as_array().ok_or("That repository has no files at the top.")?;
+        let list = self.get_json(token, &format!("/repos/{full}/contents{at}"), &q).await.map_err(|e| if !sub.is_empty() && e.contains("cannot find") { "That folder is not in this repository on this branch.".to_string() } else { e })?;
+        let entries = list.as_array().ok_or(if sub.is_empty() { "That repository has no files at the top." } else { "That is a file, not a folder." })?;
         let names: Vec<String> = entries
             .iter()
             .filter_map(|e| {
@@ -451,7 +454,8 @@ impl Gh {
             })
             .collect();
         let want: Vec<&str> = KEY_FILES.iter().copied().filter(|k| names.iter().any(|n| n == k)).collect();
-        let got = join_all(want.iter().map(|k| async move { (*k, self.get_raw(token, &format!("/repos/{full}/contents/{k}"), branch).await) })).await;
+        let at = at.as_str();
+        let got = join_all(want.iter().map(|k| async move { (*k, self.get_raw(token, &format!("/repos/{full}/contents{at}/{k}"), branch).await) })).await;
         let mut files = std::collections::HashMap::new();
         for (k, r) in got {
             if let Some(text) = r? {
@@ -640,9 +644,9 @@ pub async fn git_branches(state: State<'_, AppState>, account: String, repo: Str
 }
 
 #[tauri::command]
-pub async fn git_detect(state: State<'_, AppState>, account: String, repo: String, branch: String) -> Res<Detected> {
+pub async fn git_detect(state: State<'_, AppState>, account: String, repo: String, branch: String, subdir: Option<String>) -> Res<Detected> {
     let t = if account.is_empty() { None } else { Some(token_for(&state, &account)?) };
-    Gh::real()?.detect(t.as_deref(), &repo, &branch).await
+    Gh::real()?.detect(t.as_deref(), &repo, &branch, subdir.as_deref().unwrap_or("")).await
 }
 
 /// `owner/name` for an address a person pasted, when it is a GitHub repository.
@@ -1018,6 +1022,8 @@ mod tests {
             ("/user", json!({"login":"acme-dev","name":"Acme Dev"})),
             ("/repos/acme/shop/branches", json!([{"name":"dev"},{"name":"main"},{"name":"bad..name"}])),
             ("/repos/acme/shop/contents/package.json", json!("{\"scripts\":{\"build\":\"next build\",\"start\":\"next start\"},\"dependencies\":{\"next\":\"14.2.0\",\"react\":\"18.0.0\"}}")),
+            ("/repos/acme/shop/contents/web/package.json", json!("{\"scripts\":{\"build\":\"vite build\"},\"dependencies\":{\"react\":\"18.0.0\"},\"devDependencies\":{\"vite\":\"5.0.0\",\"@vitejs/plugin-react\":\"4.0.0\"}}")),
+            ("/repos/acme/shop/contents/web", json!([{"name":"package.json","type":"file"},{"name":"src","type":"dir"}])),
             ("/repos/acme/shop/contents", json!([{"name":"package.json","type":"file"},{"name":"app","type":"dir"},{"name":"README.md","type":"file"}])),
             ("/repos/acme/shop", json!({"default_branch":"main","private":true})),
         ])
@@ -1036,10 +1042,15 @@ mod tests {
         assert_eq!((b.default.as_str(), b.names.as_slice(), b.private), ("main", &["main".to_string(), "dev".to_string()][..], true));
         assert!(gh.branches(Some(t), "../etc").await.is_err());
 
-        let d = gh.detect(Some(t), "acme/shop", "main").await.unwrap();
+        let d = gh.detect(Some(t), "acme/shop", "main", "").await.unwrap();
         assert_eq!(d.framework, "Next.js");
         assert_eq!(d.serve, "process");
-        assert!(gh.detect(Some(t), "acme/shop", "a..b").await.is_err());
+        assert!(gh.detect(Some(t), "acme/shop", "a..b", "").await.is_err());
+        // a site that lives in a folder of the repository is read from there
+        let w = gh.detect(Some(t), "acme/shop", "main", " /web/ ").await.unwrap();
+        assert_eq!(w.framework, "Vite + React");
+        assert!(gh.detect(Some(t), "acme/shop", "main", "../x").await.is_err());
+        assert!(gh.detect(Some(t), "acme/shop", "main", "nope").await.unwrap_err().contains("not in this repository"));
     }
 
     #[tokio::test]

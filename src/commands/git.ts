@@ -13,7 +13,8 @@ export const gitCommands = {
   gitRepos: (account: string) => invoke<RepoItem[]>("git_repos", { account }),
   /** an empty account reads a public repository without signing in */
   gitBranches: (account: string, repo: string) => invoke<Branches>("git_branches", { account, repo }),
-  gitDetect: (account: string, repo: string, branch: string) => invoke<Detected>("git_detect", { account, repo, branch }),
+  /** `subdir`: where the site is inside the repository, when it is not at the top */
+  gitDetect: (account: string, repo: string, branch: string, subdir?: string) => invoke<Detected>("git_detect", { account, repo, branch, subdir: subdir || null }),
   gitRepoFromUrl: (url: string) => invoke<string | null>("git_repo_from_url", { url }),
   gitTokenPush: (id: string, account: string, site: string, owner: string) => invoke<void>("git_token_push", { id, account, site, owner }),
   gitTokenDrop: (id: string, account: string, site: string) => invoke<void>("git_token_drop", { id, account, site }),

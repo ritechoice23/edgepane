@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { api } from "../../api.ts";
 import { UiIcon } from "../../components/Icons.tsx";
-import { STAGES } from "../../lib/deploy.ts";
+import { STAGES, workDir } from "../../lib/deploy.ts";
 import type { DeploySpec, Detected, StageKey } from "../../types/deploy.ts";
 import type { Ctx } from "./parts.tsx";
 
@@ -96,7 +96,7 @@ export default function Scripts({ ctx, spec, saved, detected, onChange }: Props)
               Run
             </button>
           </div>
-          <div className="set-help dim">Runs once, in {spec.dir}, with this site's variables. Commands that wait for typing do not work here; use Terminal for those.</div>
+          <div className="set-help dim">Runs once, in {workDir(spec)}, with this site's variables. Commands that wait for typing do not work here; use Terminal for those.</div>
         </section>
       )}
     </div>

@@ -7,7 +7,7 @@ import { BrandIcon, UiIcon } from "../components/Icons.tsx";
 import { JobPanel, useJob } from "../components/Job.tsx";
 import Modal from "../components/Modal.tsx";
 import { useToast } from "../components/Toast.tsx";
-import { deployOf, explainFailure, failedStage, shortSha, slugify, summarize, withoutSite } from "../lib/deploy.ts";
+import { deployOf, explainFailure, failedStage, shortSha, slugify, summarize, withoutSite, workDir } from "../lib/deploy.ts";
 import { ago } from "../lib/format.ts";
 import { upstreamPort } from "../lib/pm2.ts";
 import { openWebsiteWorkspace } from "../lib/related.ts";
@@ -15,7 +15,6 @@ import type { AppViewProps } from "../os/registry.tsx";
 import type { DeployInfo, HistoryRow } from "../types/deploy.ts";
 import type { Cert, NewSite, Site, Sites as SitesInfo } from "../types/manage.ts";
 import AddHttps from "./AddHttps.tsx";
-import Accounts from "./sites/Accounts.tsx";
 import CloneSheet from "./sites/CloneSheet.tsx";
 import type { CloneReq } from "./sites/CloneSheet.tsx";
 import type { Target } from "./sites/inspect.ts";
@@ -51,7 +50,7 @@ interface Row {
 const base = (p: string) => p.replace(/\/+$/, "").split("/").pop() || "";
 
 /** Everything about a website on one server: where it is served, what it runs, how it gets its code and how to go back. */
-export default function Sites({ session, active, elevated, openApp, setTitle, siteId, newSite, deploy: launch, n }: AppViewProps) {
+export default function Sites({ session, active, elevated, openApp, openSettings, setTitle, siteId, newSite, deploy: launch, n }: AppViewProps) {
   const id = session.id;
   const toast = useToast();
   const [info, setInfo] = useState<SitesInfo | null>(null);
@@ -66,7 +65,6 @@ export default function Sites({ session, active, elevated, openApp, setTitle, si
   const [rollback, setRollback] = useState<{ d: DeployInfo; row: HistoryRow } | null>(null);
   const [removing, setRemoving] = useState<DeployInfo | null>(null);
   const [cloning, setCloning] = useState<Partial<CloneReq> | null>(null);
-  const [accountsOpen, setAccountsOpen] = useState(false);
   const [securing, setSecuring] = useState<Site | null>(null);
   const [adding, setAdding] = useState<Prefill | null | false>(false);
   const [toggling, setToggling] = useState<string | null>(null);
@@ -206,13 +204,13 @@ export default function Sites({ session, active, elevated, openApp, setTitle, si
       dismiss();
       setOut({ title, text });
     },
-    openAccounts: () => setAccountsOpen(true),
+    openAccounts: () => openSettings("connections"),
   };
 
   const domainFor = (d: DeployInfo): Prefill => {
     const s = d.spec!;
     if (s.serve === "process" || s.serve === "container") return { name: d.id, port: s.port ?? undefined, kind: "proxy" };
-    return { name: d.id, root: s.dir, subdir: s.publishDir || undefined, kind: s.serve === "php-fpm" ? "php" : "static" };
+    return { name: d.id, root: workDir(s), subdir: s.publishDir || undefined, kind: s.serve === "php-fpm" ? "php" : "static" };
   };
 
   const toggle = async (s: Site) => {
@@ -268,7 +266,7 @@ export default function Sites({ session, active, elevated, openApp, setTitle, si
     const name = base(r.dir);
     ctx.job("Getting the code", (jid) => api.deployClone(id, jid, r.repo, r.branch, r.dir, r.owner, r.account), (ok) => {
       if (!ok) return;
-      setSel({ k: "folder", target: { root: r.dir, name, port: null, owner: r.owner, repo: r.repo, account: r.account ?? undefined } });
+      setSel({ k: "folder", target: { root: r.dir, name, port: null, owner: r.owner, repo: r.repo, account: r.account ?? undefined, appDir: r.appDir } });
       setTab("settings");
     });
   };
@@ -466,7 +464,7 @@ export default function Sites({ session, active, elevated, openApp, setTitle, si
         </button>
         <span className="grow" />
         <input className="dp-find" type="search" placeholder="Search websites" aria-label="Search websites" value={q} onChange={(e) => setQ(e.target.value)} />
-        <button className="btn sm ghost" onClick={() => setAccountsOpen(true)} title="Connect GitHub to pick private repositories and let servers fetch them">
+        <button className="btn sm ghost" onClick={() => openSettings("connections")} title="Open Connections to connect GitHub, so you can pick private repositories and let servers fetch them">
           <UiIcon name="git" size={13} /> GitHub
         </button>
         <button className="btn sm ghost" onClick={() => void load()} title="Look again" aria-label="Refresh">
@@ -554,7 +552,6 @@ export default function Sites({ session, active, elevated, openApp, setTitle, si
 
       {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />}
       {cloning && <CloneSheet id={id} sudo={elevated || session.isRoot} me={session.user} initial={cloning} onClose={() => setCloning(null)} onGo={go} />}
-      {accountsOpen && <Accounts toast={toast} onClose={() => setAccountsOpen(false)} />}
       {securing && (
         <AddHttps
           id={id}

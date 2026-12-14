@@ -236,3 +236,10 @@
   .machine-lock,.machine-main { animation:machine-in .22s ease-out; }
   @keyframes machine-in { from { opacity:0; transform:translateY(6px); } }
 }
+
+/* ---- Settings is a page, not a pop-up: it fills the window under the title bar ---- */
+.settings-page { position: fixed; left: 0; right: 0; bottom: 0; z-index: 850000; display: flex; background: var(--surface); color: var(--text); animation: fade 0.12s; }
+.settings-page .settings-nav { width: 260px; }
+.settings-page .settings-back { color: var(--text); margin-bottom: var(--sp-2); }
+.settings-page .settings-head { padding-inline: var(--sp-6, 28px); }
+.settings-page .settings-body .obs-scroll { padding-inline: max(var(--gut), calc((100% - 1040px) / 2)); }

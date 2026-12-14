@@ -15,6 +15,8 @@ export interface CloneReq {
   owner: string;
   /** a connected account whose token the server uses for this repository */
   account: string | null;
+  /** where the website is inside the repository, when it is not at the top */
+  appDir?: string;
 }
 
 const nameOf = (url: string) => (url.trim().replace(/\/+$/, "").split(/[/:]/).pop() || "").replace(/\.git$/, "");
@@ -47,6 +49,9 @@ export default function CloneSheet({ id, sudo, me, initial, onClose, onGo }: Pro
   const [branches, setBranches] = useState<Branches | null>(null);
   const [pickedBranch, setPickedBranch] = useState("");
   const [found, setFound] = useState<Detected | null>(null);
+  const [foundErr, setFoundErr] = useState("");
+  // not every repository has its site at the top: this is the folder inside it
+  const [appDir, setAppDir] = useState(initial?.appDir ?? "");
 
   const [url, setUrl] = useState(initial?.repo ?? "");
   const [urlBranch, setUrlBranch] = useState(initial?.branch ?? "");
@@ -129,11 +134,16 @@ export default function CloneSheet({ id, sudo, me, initial, onClose, onGo }: Pro
     if (!picked || !account || !branches) return;
     let live = true;
     setFound(null);
-    api.gitDetect(account, picked, pickedBranch).then((d) => live && setFound(d)).catch(() => {});
+    setFoundErr("");
+    // wait for the typing to pause before asking GitHub
+    const wait = setTimeout(() => {
+      api.gitDetect(account, picked, pickedBranch, appDir.trim()).then((d) => live && setFound(d)).catch((e) => live && appDir.trim() && setFoundErr(errText(e)));
+    }, appDir ? 450 : 0);
     return () => {
       live = false;
+      clearTimeout(wait);
     };
-  }, [picked, account, pickedBranch, branches]);
+  }, [picked, account, pickedBranch, branches, appDir]);
 
   const shown = useMemo(() => {
     const t = q.trim().toLowerCase();
@@ -149,6 +159,7 @@ export default function CloneSheet({ id, sudo, me, initial, onClose, onGo }: Pro
   const bad =
     !/^(https:\/\/|ssh:\/\/|git@)[^\s'"`$\\]+$/.test(repo) ? (gh ? "Choose a repository." : "Enter the repository address, like https://github.com/you/project.git")
     : !parent.trim().startsWith("/") || /[\s'"`$\\;|&<>]/.test(folder) || !folderName || folderName === "." || folderName === ".." ? "The place must be a full path starting with /, and neither it nor the folder name can have spaces."
+    : /^\/|[\s'"`$\\;|&<>*?()[\]{}!#~]/.test(appDir) || appDir.split("/").includes("..") ? "The folder of the website is relative to the top of the repository, like apps/web, without spaces."
     : !/^[a-z_][a-z0-9_-]{0,31}$/.test(owner) ? "Enter the account that will own the code."
     : "";
   const picking = gh && !!accounts && accounts.length > 0 && !adding;
@@ -166,7 +177,7 @@ export default function CloneSheet({ id, sudo, me, initial, onClose, onGo }: Pro
           <button className="btn ghost" onClick={onClose}>
             Cancel
           </button>
-          <button className="btn primary" disabled={!!bad} onClick={() => onGo({ repo, branch, dir: folder, owner, account: use || null })}>
+          <button className="btn primary" disabled={!!bad} onClick={() => onGo({ repo, branch, dir: folder, owner, account: use || null, appDir: appDir.trim().replace(/^\/+|\/+$/g, "") || undefined })}>
             Get the code
           </button>
         </>
@@ -271,6 +282,7 @@ export default function CloneSheet({ id, sudo, me, initial, onClose, onGo }: Pro
             </label>
           )}
           {picked && found && <p className="small dp-found">{foundText(found)}</p>}
+          {picked && foundErr && <p className="small dp-bad" role="status">{foundErr}</p>}
         </div>
       )}
 
@@ -325,8 +337,14 @@ export default function CloneSheet({ id, sudo, me, initial, onClose, onGo }: Pro
                 }}
               />
             </label>
-            <div />
+            <label className="field">
+              <span>Folder of the website in the repository</span>
+              <input className="mono" value={appDir} aria-label="Folder of the website in the repository" placeholder="empty: the top" spellCheck={false} onChange={(e) => setAppDir(e.target.value)} />
+            </label>
           </div>
+          <p className="small muted dp-hint">
+            If the website is not at the top of the repository, for example in <b className="mono">apps/web</b> or <b className="mono">frontend</b>, enter that folder. Builds and the website run from there; the whole repository is still fetched.
+          </p>
           <p className="small muted dp-hint">
             {folder ? (
               <>

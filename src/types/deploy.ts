@@ -24,6 +24,8 @@ export interface DeploySpec {
   id: string;
   /** the folder with the code (the top of the Git repository) */
   dir: string;
+  /** where the website is inside the repository, relative to dir; empty means the top */
+  appDir: string;
   /** the account that owns the code and runs every stage */
   owner: string;
   repo: string;

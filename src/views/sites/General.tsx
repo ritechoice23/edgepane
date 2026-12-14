@@ -38,6 +38,9 @@ export default function General({ spec, onChange, setup, detected, adopted, acce
         <Row name="Folder" help="The top of the repository on the server.">
           <span className="mono dp-ro">{spec.dir}</span>
         </Row>
+        <Row name="Website folder in the repository" help="Where the website is inside the repository, like apps/web. Builds and the app run from there. Empty means the top.">
+          <input className="dp-mid mono" value={spec.appDir} placeholder="empty: the top" onChange={(e) => set("appDir", e.target.value)} spellCheck={false} />
+        </Row>
         <Row name="Runs as" help="Fetching, building and the app all run as this account, never as root.">
           {setup ? <input className="dp-mid mono" value={spec.owner} onChange={(e) => set("owner", e.target.value)} spellCheck={false} /> : <span className="mono dp-ro">{spec.owner}</span>}
         </Row>

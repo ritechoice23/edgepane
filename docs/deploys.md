@@ -20,6 +20,12 @@
 - **Automatic deploys.** An optional cron job on the server checks the branch (every 1 to 59 minutes, or hourly) and deploys new commits. It works with EdgePane closed and needs no inbound ports. A commit that failed is not retried until a newer one appears.
 - **Existing sites.** Choosing a website runs a read-only inspection: the repository at or above its folder, the owner, and the program listening on its port (a systemd service, PM2, Docker or a bare process). An existing service or PM2 app is restarted as it is, never rewritten or migrated. Nothing changes until you press **Set up**.
 
+## A site inside a repository
+
+Not every repository has its website at the top (a monorepo might keep it in `apps/web`, or `frontend`). **Website folder in the repository** (`appDir` in the spec) is that folder, relative to the top. It is asked for when you get the code from a repository, where the detected project type updates as you type, and it can be changed later in Settings → Source.
+
+Git always works at the top of the repository (the whole repository is fetched and rolled back together). Every stage, the app's service and its working folder, and **Folder to publish** are relative to the website folder. A folder that is not in the repository says so instead of failing in a build.
+
 ## Supervisors
 
 New apps run as a **systemd service** (`edgepane-<site>.service`, as the site's owner). The owner may run only `systemctl restart` and `is-active` for that one unit, through a validated file in `/etc/sudoers.d`. PM2 is used only for an app that already runs under it, or when chosen.
@@ -37,13 +43,17 @@ Everything lives in `/var/lib/edgepane/deploy/<site>/`: `spec.json`, `run.sh`, t
 
 ## GitHub accounts
 
+Accounts are managed in **Settings → Connections**. Settings is a page of its own (under the title bar, with a Back button), and this section is app-level, not part of any server's desktop: Home and every server open the same list, and the **GitHub** button in Websites jumps to it. It is a list of accounts with **Repositories…**, **Update on servers** and **Disconnect…**; each opens a dialog. **Disconnect** asks you to type the account name, and lists the websites that lose their copy.
+
+Signing in leads straight on to choosing repositories: when an app sign-in has nothing shared yet, EdgePane opens GitHub's install page by itself and continues as soon as repositories are chosen (**Skip for now** carries on without). It lists each account with what EdgePane can read through it (and **Choose repositories** at GitHub when nothing is shared yet), which websites use it, **Update on servers**, and **Disconnect**. Websites, and anything later that needs an outside account, use the same list.
+
 **GitHub** in the toolbar (or the first screen of **New**) connects an account once; every server and site can then use it.
 
 - **Pick, don't paste.** With an account connected, New lists its repositories (newest push first, searchable), then its branches, and says what kind of project it found by reading the top of the repository through the GitHub API. Nothing is cloned or installed until you press **Get the code**. A pasted address still works for any host.
 - **Two ways to connect.** *Continue with GitHub* uses GitHub's device sign-in (a short code you approve in the browser, no secret in the app). It uses the EdgePane GitHub App (`github.com/apps/edgepane`, Contents read-only, device flow on, token expiry off, no webhook). Its public Client ID is built in; `EDGEPANE_GITHUB_CLIENT_ID` and `EDGEPANE_GITHUB_APP_SLUG` override it for a fork with its own app. A pasted fine-grained token with **Contents: Read-only** works the same way afterwards. Classic tokens are accepted with a warning, because they can write to everything.
 - **Where the token lives.** In the encrypted vault (`git:github:<login>`). The list of accounts, and which sites hold a copy, is `git-accounts.json` in the data folder and holds no secrets. The token is never shown, never in a command line, a remote address, job output or the audit log; it reaches a server on stdin.
 - **On a server.** Only a site that uses the account gets a copy: the file `cred` in its state folder, mode 600, owned by the account that deploys. Git reads it through `credential.helper=store --file=`, so the poller works with EdgePane closed. A first clone of a private repository uses a temporary file the server makes and deletes when the clone ends. **Settings → Repository access** switches a site between the server's own access and an account.
-- **Change or disconnect.** *Update on servers* sends the current token to every site that has a copy. *Disconnect* deletes the token here and the copy on each server; a server that is not connected is remembered and cleaned up the next time the Accounts window opens while it is connected. Revoke the app at GitHub too if the token may have leaked.
+- **Change or disconnect.** *Update on servers* sends the current token to every site that has a copy. *Disconnect* deletes the token here and the copy on each server; a server that is not connected is remembered and cleaned up the next time the Connections window opens while it is connected. Revoke the app at GitHub too if the token may have leaked.
 
 ### Limits
 

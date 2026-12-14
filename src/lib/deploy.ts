@@ -102,6 +102,12 @@ export function withoutSite(deploys: DeployInfo[], sites: Site[]): DeployInfo[] 
 
 export const validSiteId = (s: string) => /^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/.test(s);
 
+/** Where a website's files are on the server: the repository folder, plus the folder inside it when the site is not at the top. */
+export function workDir(s: Pick<DeploySpec, "dir" | "appDir">): string {
+  const sub = (s.appDir || "").replace(/^\/+|\/+$/g, "");
+  return sub ? `${s.dir.replace(/\/+$/, "")}/${sub}` : s.dir;
+}
+
 /** A short name made from a domain or a folder, usable as the id. */
 export function slugify(s: string): string {
   const t = s.toLowerCase().replace(/^www\./, "").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
@@ -118,6 +124,7 @@ export function specProblem(s: DeploySpec): string | null {
   if (s.supervisor === "pm2" && s.pm2Name && !/^[A-Za-z0-9._-]+$/.test(s.pm2Name)) return "The PM2 name may only contain letters, numbers, - _ and .";
   if (s.version && !/^[A-Za-z0-9.-]{1,20}$/.test(s.version)) return "The version looks like 20 or 3.12.";
   if (s.healthUrl && !/^https?:\/\/[^\s'"`$\\]+$/.test(s.healthUrl)) return "The health check address must start with http:// or https://.";
+  if (s.appDir && (/^\/|[\s'"`$\\;|&<>*?()[\]{}!#~]/.test(s.appDir) || s.appDir.split("/").includes(".."))) return "The folder in the repository is relative to its top, like apps/web, without spaces.";
   if (s.publishDir && (s.publishDir.startsWith("/") || s.publishDir.split("/").includes(".."))) return "The folder to publish is relative to the project, like dist.";
   if (s.intervalMin < 1 || s.intervalMin > 1440 || (s.intervalMin >= 60 && s.intervalMin % 60 !== 0)) return "Check every 1 to 59 minutes, or every whole number of hours.";
   return null;
@@ -157,7 +164,7 @@ export const emptySteps = (): Steps => ({ beforeInstall: "", install: "", build:
 
 export function blankSpec(o: Partial<DeploySpec> & Pick<DeploySpec, "id" | "dir" | "owner">): DeploySpec {
   return {
-    repo: "", branch: "", language: "", framework: "", runtime: "", version: "", serve: "static", supervisor: "none", unit: "", pm2Name: "", port: null,
+    appDir: "", repo: "", branch: "", language: "", framework: "", runtime: "", version: "", serve: "static", supervisor: "none", unit: "", pm2Name: "", port: null,
     publishDir: "", healthUrl: "", steps: emptySteps(), autoRollback: true, autoDeploy: false, intervalMin: 5, ...o,
   };
 }
@@ -185,7 +192,7 @@ export function adopt(p: Inspect["process"], pm2Name: string): Adoption {
 }
 
 /** The draft a new deploy starts as: the detector's answer, with what the server already has taking priority. */
-export function specFromDetected(base: Pick<DeploySpec, "id" | "dir" | "owner">, d: Detected, o: { repo: string; branch: string; port?: number | null; adoption?: Adoption }): DeploySpec {
+export function specFromDetected(base: Pick<DeploySpec, "id" | "dir" | "owner"> & { appDir?: string }, d: Detected, o: { repo: string; branch: string; port?: number | null; adoption?: Adoption }): DeploySpec {
   const serve = d.serve;
   const port = serve === "process" || serve === "container" ? (o.port ?? d.port) : null;
   return blankSpec({

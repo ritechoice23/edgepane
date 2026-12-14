@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { DeployInfo, DeploySpec, Detected } from "../types/deploy.ts";
-import { adopt, blankSpec, deployOf, envProblem, envSuggestions, explainFailure, failedStage, foundText, intervalLabel, parseDotenv, resultTone, shortSha, slugify, specFromDetected, specProblem, summarize, withoutSite } from "./deploy.ts";
+import { adopt, blankSpec, deployOf, envProblem, envSuggestions, explainFailure, failedStage, foundText, intervalLabel, parseDotenv, resultTone, shortSha, slugify, specFromDetected, specProblem, summarize, withoutSite, workDir } from "./deploy.ts";
 import type { Site } from "../types/manage.ts";
 
 const spec = (o: Partial<DeploySpec> = {}): DeploySpec => blankSpec({ id: "shop", dir: "/var/www/shop", owner: "deploy", serve: "process", supervisor: "systemd", port: 3000, ...o });
@@ -34,10 +34,17 @@ test("a spec is checked like the server does", () => {
   for (const bad of [
     spec({ id: "a b" }), spec({ id: "" }), spec({ dir: "var/www" }), spec({ dir: "/" }), spec({ dir: "/var/../etc" }), spec({ dir: "/var/www/my site" }),
     spec({ owner: "A;b" }), spec({ port: null }), spec({ port: 70000 }), spec({ supervisor: "pm2", pm2Name: "a b" }), spec({ version: "20; rm" }),
-    spec({ healthUrl: "ftp://x" }), spec({ publishDir: "../x" }), spec({ publishDir: "/abs" }), spec({ intervalMin: 0 }), spec({ intervalMin: 90 }),
+    spec({ healthUrl: "ftp://x" }), spec({ publishDir: "../x" }), spec({ publishDir: "/abs" }), spec({ appDir: "../x" }), spec({ appDir: "/abs" }), spec({ appDir: "a b" }), spec({ intervalMin: 0 }), spec({ intervalMin: 90 }),
   ]) assert.notEqual(specProblem(bad), null, JSON.stringify(bad));
   assert.equal(specProblem(spec({ serve: "static", supervisor: "none", port: null })), null);
   assert.equal(specProblem(spec({ intervalMin: 120 })), null);
+  assert.equal(specProblem(spec({ appDir: "apps/web" })), null);
+});
+
+test("where a site's files are, when it is not at the top of the repository", () => {
+  assert.equal(workDir(spec()), "/var/www/shop");
+  assert.equal(workDir(spec({ appDir: "apps/web" })), "/var/www/shop/apps/web");
+  assert.equal(workDir(spec({ dir: "/var/www/shop/", appDir: "/web/" })), "/var/www/shop/web");
 });
 
 test("environment variables", () => {

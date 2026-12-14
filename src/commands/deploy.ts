@@ -3,7 +3,7 @@ import type { DeployInfo, DeployInput, Inspect, Pair } from "../types/deploy.ts"
 
 export const deployCommands = {
   deployStatus: (id: string) => invoke<DeployInfo[]>("deploy_status", { id }),
-  siteInspect: (id: string, root: string, port: number | null) => invoke<Inspect>("site_inspect", { id, root, port }),
+  siteInspect: (id: string, root: string, port: number | null, appDir?: string) => invoke<Inspect>("site_inspect", { id, root, port, appDir: appDir || null }),
   deployClone: (id: string, job: string, repo: string, branch: string, dir: string, owner: string, account: string | null) => invoke<void>("deploy_clone", { id, job, repo, branch, dir, owner, account }),
   deploySave: (id: string, job: string, input: DeployInput) => invoke<void>("deploy_save", { id, job, input }),
   deployRun: (id: string, job: string, site: string, owner: string) => invoke<void>("deploy_run", { id, job, site, owner }),

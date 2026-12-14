@@ -168,3 +168,20 @@
 .fp-dir:hover { background: var(--fill-hover); }
 .fp-dir:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .fp-empty { padding: var(--sp-3); }
+
+/* ---- Connections: a classic list with dialogs ---- */
+.cn { display: flex; flex-direction: column; gap: var(--sp-3); }
+.cn-head { display: flex; align-items: flex-start; gap: var(--sp-2); }
+.cn-head .dp-lead { margin: 0; }
+.cn-empty { display: flex; flex-direction: column; align-items: center; gap: var(--sp-2); padding: var(--sp-5) var(--sp-4); border: 1px dashed var(--hair-strong); border-radius: var(--r-md); text-align: center; color: var(--text-2); }
+.cn-empty h3 { margin: 0; color: var(--text); font-size: var(--fs-lg); }
+.cn-empty p { margin: 0 0 var(--sp-2); max-width: 420px; }
+.cn-table { flex: none; }
+.cn-name { display: flex; align-items: center; gap: var(--sp-2); }
+.cn-flags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.cn-actions { white-space: nowrap; text-align: right; }
+.cn-actions .btn + .btn { margin-left: 4px; }
+.cn-repos { max-height: 280px; margin: var(--sp-2) 0; }
+.cn-repos .dp-repo { cursor: default; }
+.cn-repos .dp-repo:hover { background: none; }
+.cn-affected { margin: 0 0 var(--sp-3); padding-left: var(--sp-5); max-height: 120px; overflow: auto; }

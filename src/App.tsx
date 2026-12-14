@@ -7,6 +7,7 @@ import { resolveAccent } from "./lib/accent.ts";
 import type { Accent } from "./lib/accent.ts";
 import { connStateText, jumpMessage, parseJumpError } from "./lib/jump.ts";
 import { holdPopup } from "./lib/quiet.ts";
+import { popupOnce } from "./lib/popups.ts";
 import { AgentApprovalBanner } from "./components/AgentApproval.tsx";
 import type { NotificationAction } from "./components/Notifications.tsx";
 import { ToastProvider, useToast } from "./components/Toast.tsx";
@@ -113,6 +114,8 @@ function Shell() {
       // Quiet hours hold back pop-ups for warnings (the bell still lists them); critical alerts always show.
       const prefs = await api.prefsGet().catch(() => null);
       if (prefs && holdPopup(prefs, e.payload.severity)) return;
+      // A problem that is still there from last time is in the bell, not a pop-up on every login.
+      if (!popupOnce(e.payload)) return;
       toast(`${e.payload.label}: ${e.payload.message}`, "error");
     }).then((f) => (off = f)).catch(() => {});
     return () => off?.();

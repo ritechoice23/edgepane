@@ -54,6 +54,8 @@ export interface AppViewProps extends AppLaunchProps {
   active: boolean;
   focused: boolean;
   openApp: OpenApp;
+  /** open the app-level Settings on a section, like "connections" */
+  openSettings: (section?: string) => void;
   setTitle: (title: string) => void;
   guard: (fn: CloseGuard) => void;
 }

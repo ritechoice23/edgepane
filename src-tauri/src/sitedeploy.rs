@@ -41,6 +41,9 @@ pub struct DeploySpec {
     pub id: String,
     /// the folder with the code (the top of the Git repository)
     pub dir: String,
+    /// where the website is inside the repository, relative to `dir`; empty means the top. Stages and the service
+    /// run here, and `publish_dir` is relative to it.
+    pub app_dir: String,
     /// the account that owns the code and runs every stage and the service
     pub owner: String,
     pub repo: String,
@@ -74,6 +77,7 @@ impl Default for DeploySpec {
         DeploySpec {
             id: String::new(),
             dir: String::new(),
+            app_dir: String::new(),
             owner: String::new(),
             repo: String::new(),
             branch: String::new(),
@@ -93,6 +97,15 @@ impl Default for DeploySpec {
             auto_deploy: false,
             interval_min: 5,
         }
+    }
+}
+
+/// Where the website's files are: the repository folder, plus the folder inside it when the site is not at the top.
+pub fn work_dir(s: &DeploySpec) -> String {
+    if s.app_dir.is_empty() {
+        s.dir.clone()
+    } else {
+        format!("{}/{}", s.dir.trim_end_matches('/'), s.app_dir)
     }
 }
 
@@ -189,6 +202,7 @@ pub fn check_spec(mut s: DeploySpec) -> Res<DeploySpec> {
     if s.runtime.is_empty() {
         s.version.clear();
     }
+    s.app_dir = deploy::check_subdir(&s.app_dir)?;
     s.publish_dir = deploy::check_subdir(&s.publish_dir)?;
     s.health_url = s.health_url.trim().to_string();
     if !s.health_url.is_empty() && !((s.health_url.starts_with("http://") || s.health_url.starts_with("https://")) && s.health_url.len() <= 300 && s.health_url.chars().all(|c| c.is_ascii_graphic() && !"'\"`$\\".contains(c))) {
@@ -307,6 +321,7 @@ const RUN_SH: &str = r##"#!/bin/sh
 # Written by EdgePane. Saving the deploy again rewrites this file.
 ST=@ST@
 D=@DIR@
+APP=@APP@
 BR=@BRANCH@
 RT=@RUNTIME@
 SITE=@ID@
@@ -336,7 +351,7 @@ T0=$(date +%s)
 PREV=""
 NEW=""
 FAILED=""
-export EDGEPANE_SITE="$SITE" EDGEPANE_DIR="$D" EDGEPANE_ENV="$ST/env" EDGEPANE_PORT="$PORT" GIT_TERMINAL_PROMPT=0
+export EDGEPANE_SITE="$SITE" EDGEPANE_DIR="$APP" EDGEPANE_ENV="$ST/env" EDGEPANE_PORT="$PORT" GIT_TERMINAL_PROMPT=0
 
 now() { date +%s; }
 say() { printf '%s\n' "$*"; }
@@ -373,7 +388,7 @@ runfile() {
   (
     [ -f "$ST/env.sh" ] && . "$ST/env.sh"
     export EDGEPANE_STAGE="$1" EDGEPANE_SHA="$NEW" EDGEPANE_PREV_SHA="$PREV" EDGEPANE_BRANCH="$BR"
-    cd "$D" || exit 1
+    cd "$APP" 2>/dev/null || { say "The folder $APP is not in the repository at this version."; exit 1; }
     if [ -n "$RT" ] && command -v mise >/dev/null 2>&1; then exec $TO mise exec "$RT" -- sh -e "$2"; else exec $TO sh -e "$2"; fi
   )
 }
@@ -521,6 +536,7 @@ pub fn run_script(s: &DeploySpec) -> String {
         &[
             ("ST", sq(&st)),
             ("DIR", sq(&s.dir)),
+            ("APP", sq(&work_dir(s))),
             ("BRANCH", sq(&s.branch)),
             ("RUNTIME", sq(&runtime_spec(s))),
             ("ID", sq(&s.id)),
@@ -551,7 +567,7 @@ pub fn start_script(s: &DeploySpec) -> String {
     format!(
         "#!/bin/sh\n# Written by EdgePane: how the app starts.\n{}cd {} || exit 1\n[ -f {env} ] && . {env}\nexport EDGEPANE_SITE={} EDGEPANE_STAGE=start\nRT={}\nF={}\nif [ -n \"$RT\" ] && command -v mise >/dev/null 2>&1; then exec mise exec \"$RT\" -- sh -e \"$F\"; else exec sh -e \"$F\"; fi\n",
         prelude(&s.owner),
-        sq(&s.dir),
+        sq(&work_dir(s)),
         sq(&s.id),
         sq(&runtime_spec(s)),
         sq(&format!("{st}/stage-start.sh")),
@@ -564,7 +580,7 @@ pub fn unit_text(s: &DeploySpec) -> String {
         "# Managed by EdgePane (site {id}). Change it in the Deployments app.\n[Unit]\nDescription=EdgePane app {id}\nAfter=network.target\n\n[Service]\nType=simple\nUser={owner}\nWorkingDirectory={dir}\nExecStart=/bin/sh {st}/start.sh\nRestart=on-failure\nRestartSec=3\n\n[Install]\nWantedBy=multi-user.target\n",
         id = s.id,
         owner = s.owner,
-        dir = s.dir,
+        dir = work_dir(s),
         st = state_dir(&s.id),
     )
 }
@@ -865,13 +881,17 @@ fi
 ls -1Ap "$BASE" 2>/dev/null | head -n 300 | tr '\n' '\t' | sed 's/^/@@NAMES|/'; echo
 "##;
 
-fn inspect_script(root: &str, port: Option<u16>, nonce: &str) -> String {
+fn inspect_script(root: &str, port: Option<u16>, app_dir: &str, nonce: &str) -> String {
     let mut t = format!("R={}\n", sq(root));
     // the program on the port is reported first, so a wrong folder still tells where the code really is
     if let Some(p) = port {
         t += &INSPECT_PROC.replace("@PORT@", &p.to_string());
     }
     t += INSPECT_REPO;
+    // a site inside the repository: its files are read from that folder, and a missing one is reported
+    if !app_dir.is_empty() {
+        t += &format!("[ -d \"$BASE\"/{a} ] || {{ echo '@@ERR|That folder is not in the repository.'; exit 0; }}\nBASE=\"$BASE\"/{a}\n", a = sq(app_dir));
+    }
     // file contents last, each between markers that carry a nonce the repository cannot guess
     for f in KEY_FILES {
         let q = sq(f);
@@ -970,13 +990,14 @@ pub async fn deploy_status(state: State<'_, AppState>, id: String) -> Res<Vec<De
 
 /// Look at a folder (and the program listening on a port) without changing anything, and propose how to deploy it.
 #[tauri::command]
-pub async fn site_inspect(state: State<'_, AppState>, id: String, root: String, port: Option<u16>) -> Res<Inspect> {
+pub async fn site_inspect(state: State<'_, AppState>, id: String, root: String, port: Option<u16>, app_dir: Option<String>) -> Res<Inspect> {
     if !valid_path(&root) {
         return Err("The folder has invalid characters".into());
     }
+    let app_dir = deploy::check_subdir(app_dir.as_deref().unwrap_or(""))?;
     let c = conn(&state, &id)?;
     let nonce = format!("{:x}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(1) ^ ((root.len() as u128) << 64));
-    let out = c.run_ok(&inspect_script(&root, port, &nonce), false).await?;
+    let out = c.run_ok(&inspect_script(&root, port, &app_dir, &nonce), false).await?;
     Ok(parse_inspect(&out, &nonce))
 }
 
@@ -1235,6 +1256,8 @@ mod tests {
             DeploySpec { runtime: "perl".into(), ..spec() },
             DeploySpec { version: "20; rm".into(), ..spec() },
             DeploySpec { publish_dir: "../x".into(), ..spec() },
+            DeploySpec { app_dir: "../x".into(), ..spec() },
+            DeploySpec { app_dir: "a b".into(), ..spec() },
             DeploySpec { health_url: "ftp://x".into(), ..spec() },
             DeploySpec { health_url: "https://x/'$(id)'".into(), ..spec() },
             DeploySpec { unit: "../x.service".into(), ..spec() },
@@ -1412,10 +1435,10 @@ mod tests {
 
     #[test]
     fn the_process_is_reported_even_when_the_folder_is_wrong() {
-        let s = inspect_script("/nope", Some(3000), "n");
+        let s = inspect_script("/nope", Some(3000), "", "n");
         assert!(s.find("@@PID").unwrap() < s.find("@@ERR").unwrap());
         assert!(s.contains(":3000[[:space:]]"));
-        assert!(!inspect_script("/x", None, "n").contains("@@PID"));
+        assert!(!inspect_script("/x", None, "", "n").contains("@@PID"));
     }
 
     #[test]
@@ -1434,8 +1457,10 @@ mod tests {
             sh_ok(&format!("install ({label})"), &install_script(&s, Some(&[EnvVar { name: "A".into(), value: "it's".into() }])));
         }
         sh_ok("status", STATUS_SCRIPT);
-        sh_ok("inspect", &inspect_script("/var/www/shop", Some(3000), "n0nce"));
-        sh_ok("inspect without a port", &inspect_script("/var/www/shop", None, "n0nce"));
+        sh_ok("inspect", &inspect_script("/var/www/shop", Some(3000), "", "n0nce"));
+        sh_ok("inspect without a port", &inspect_script("/var/www/shop", None, "", "n0nce")
+        );
+        sh_ok("inspect in a folder", &inspect_script("/var/www/shop", None, "apps/web", "n0nce"));
         sh_ok("remove", &remove_script("shop").unwrap());
     }
 
@@ -1486,5 +1511,54 @@ mod tests {
         assert!(o.contains("failed to deploy"), "{o}");
         let kept = std::fs::read_to_string(format!("{st}/last.log")).unwrap();
         assert!(kept.contains("Going back") && !kept.contains("Waiting for a new commit"), "a run that deploys nothing leaves the last log alone: {kept}");
+    }
+    #[test]
+    fn a_site_inside_the_repository_runs_from_its_own_folder() {
+        let s = check_spec(DeploySpec { app_dir: " /apps/web/ ".into(), ..spec() }).unwrap();
+        assert_eq!(s.app_dir, "apps/web");
+        assert_eq!(work_dir(&s), "/var/www/shop/apps/web");
+        assert_eq!(work_dir(&spec()), "/var/www/shop");
+        assert!(unit_text(&s).contains("WorkingDirectory=/var/www/shop/apps/web\n"));
+        assert!(start_script(&s).contains("cd '/var/www/shop/apps/web'"));
+        let r = run_script(&s);
+        assert!(r.contains("D='/var/www/shop'\nAPP='/var/www/shop/apps/web'\n"), "git stays at the top, stages run in the site folder");
+        sh_ok("run.sh with a site folder", &r);
+    }
+
+    /// The stages of a site that lives in a sub-folder run there, while Git works at the top of the repository.
+    #[test]
+    fn a_deploy_runs_its_stages_in_the_site_folder() {
+        let have = |c: &str| std::process::Command::new("sh").arg("-c").arg(format!("command -v {c}")).output().map(|o| o.status.success()).unwrap_or(false);
+        if !have("git") {
+            eprintln!("skipped: git is not available here");
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().to_str().unwrap().replace('\\', "/");
+        let run = |cwd: &str, script: &str| {
+            let o = std::process::Command::new("sh").arg("-c").arg(script).current_dir(cwd).output().unwrap();
+            (o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stdout).to_string() + &String::from_utf8_lossy(&o.stderr))
+        };
+        let git = "git -c user.email=t@t -c user.name=t";
+        let setup = format!("set -e\ncd {root}\ngit init -q -b main origin_work\ncd origin_work\nmkdir -p apps/web\necho here > apps/web/marker.txt\necho top > top.txt\n{git} add -A\n{git} commit -qm one\ncd ..\ngit clone -q origin_work site\ngit -C site remote set-url origin {root}/origin_work\n");
+        let (c, o) = run(&root, &setup);
+        assert_eq!(c, 0, "{o}");
+        let id = "sub";
+        let s = DeploySpec { id: id.into(), dir: format!("{root}/site"), app_dir: "apps/web".into(), owner: "x".into(), branch: "main".into(), serve: "static".into(), supervisor: "none".into(), runtime: String::new(), version: String::new(), port: None, ..spec() };
+        let st = format!("{root}/state");
+        let script = run_script(&s).replace(&format!("ST='{BASE}/{id}'"), &format!("ST='{st}'"));
+        std::fs::create_dir_all(&st).unwrap();
+        std::fs::write(format!("{st}/stage-build.sh"), "test -f marker.txt && test ! -f top.txt && echo in-site-folder:$EDGEPANE_DIR\n").unwrap();
+        std::fs::write(format!("{root}/run.sh"), &script).unwrap();
+        let (c, o) = run(&root, &format!("sh {root}/run.sh run"));
+        assert_eq!(c, 0, "{o}");
+        assert!(o.contains(&format!("in-site-folder:{root}/site/apps/web")), "{o}");
+
+        // a folder that is not in the repository says so
+        let missing = DeploySpec { app_dir: "nope".into(), ..s };
+        std::fs::write(format!("{root}/run2.sh"), run_script(&missing).replace(&format!("ST='{BASE}/{id}'"), &format!("ST='{st}'"))).unwrap();
+        let (c, o) = run(&root, &format!("sh {root}/run2.sh run"));
+        assert_ne!(c, 0, "{o}");
+        assert!(o.contains("is not in the repository"), "{o}");
     }
 }
