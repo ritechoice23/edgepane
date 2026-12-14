@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { DeployInfo, DeployInput, Inspect, Pair } from "../types/deploy.ts";
+import type { DeployInfo, DeployInput, Inspect, Need, NeedsReq, Pair } from "../types/deploy.ts";
 
 export const deployCommands = {
   deployStatus: (id: string) => invoke<DeployInfo[]>("deploy_status", { id }),
@@ -14,5 +14,7 @@ export const deployCommands = {
   deployLog: (id: string, site: string, owner: string) => invoke<string>("deploy_log", { id, site, owner }),
   deployEnvGet: (id: string, site: string, owner: string) => invoke<Pair[]>("deploy_env_get", { id, site, owner }),
   deployEnvSet: (id: string, job: string, site: string, owner: string, port: number | null, env: Pair[]) => invoke<void>("deploy_env_set", { id, job, site, owner, port, env }),
+  siteNeeds: (id: string, req: NeedsReq) => invoke<Need[]>("site_needs", { id, req }),
+  siteNeedInstall: (id: string, job: string, owner: string, action: string) => invoke<void>("site_need_install", { id, job, owner, action }),
   deployRemove: (id: string, job: string, site: string) => invoke<void>("deploy_remove", { id, job, site }),
 };

@@ -144,3 +144,22 @@ export interface DeployInput {
   /** absent keeps what is on the server */
   env?: Pair[];
 }
+
+/** One thing a site needs on its server, and whether it is there. */
+export interface Need {
+  id: string;
+  label: string;
+  /** ok, missing, warn (there, but not right) or optional */
+  state: "ok" | "missing" | "warn" | "optional";
+  detail: string;
+  /** what the install button does, or empty when there is nothing to click */
+  fix: string;
+  fixLabel: string;
+}
+export interface NeedsReq {
+  owner: string;
+  runtime: string;
+  version: string;
+  serve: ServeKind;
+  services: string[];
+}

@@ -20,6 +20,16 @@
 - **Automatic deploys.** An optional cron job on the server checks the branch (every 1 to 59 minutes, or hourly) and deploys new commits. It works with EdgePane closed and needs no inbound ports. A commit that failed is not retried until a newer one appears.
 - **Existing sites.** Choosing a website runs a read-only inspection: the repository at or above its folder, the owner, and the program listening on its port (a systemd service, PM2, Docker or a bare process). An existing service or PM2 app is restarted as it is, never rewritten or migrated. Nothing changes until you press **Set up**.
 
+## What a site needs on the server
+
+Settings has a **What this site needs on the server** group, filled in before the first deploy and again whenever the runtime, version, way of serving, account or databases change. It looks at the server as the account the site runs as (so Node installed only for that account with nvm or Volta counts) and changes nothing. Each need shows **Installed**, **Missing**, **Check** or **Optional**, with a button when there is something to do:
+
+- Git, and the runtime the project uses (Node.js and npm, Python and pip, Ruby and Bundler, Go, Java, .NET, Elixir). Installed from the system's packages on Debian, Ubuntu, Fedora, RHEL and similar. The version is checked against what the project asks for; a different version suggests mise.
+- mise, a version manager that installs the exact runtime for this account only, with no administrator rights. Optional.
+- Docker and Compose for container sites. PostgreSQL, MySQL or MariaDB and Redis when the project uses them: installed, or started if installed but stopped. MongoDB is reported but not installed from here.
+
+Installing programs needs administrator rights, so those buttons wait for Sudo to be turned on in the top bar. Only things on a fixed list can be installed; nothing typed in is ever run. Installs are audited. A deploy that fails with "not found" points back to this list.
+
 ## A site inside a repository
 
 Not every repository has its website at the top (a monorepo might keep it in `apps/web`, or `frontend`). **Website folder in the repository** (`appDir` in the spec) is that folder, relative to the top. It is asked for when you get the code from a repository, where the detected project type updates as you type, and it can be changed later in Settings → Source.

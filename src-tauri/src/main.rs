@@ -23,6 +23,7 @@ mod importers;
 mod reconnect;
 mod security;
 mod gitprovider;
+mod needs;
 mod sitedeploy;
 mod ssh;
 mod sshconfig;
@@ -222,6 +223,8 @@ fn main() {
             sitedeploy::deploy_rollback,
             sitedeploy::deploy_restart,
             sitedeploy::deploy_stage,
+            needs::site_needs,
+            needs::site_need_install,
             sitedeploy::deploy_command,
             sitedeploy::deploy_log,
             sitedeploy::deploy_env_get,

@@ -17,10 +17,12 @@ interface Props {
   adopted?: boolean;
   /** more rows for the Source group (who the server reads the repository as) */
   access?: ReactNode;
+  /** what the site needs on the server, with install buttons */
+  needs?: ReactNode;
 }
 
 /** The settings of one deploy as a grouped list, the way a settings pane in a desktop app looks. */
-export default function General({ spec, onChange, setup, detected, adopted, access }: Props) {
+export default function General({ spec, onChange, setup, detected, adopted, access, needs }: Props) {
   const set = <K extends keyof DeploySpec>(k: K, v: DeploySpec[K]) => onChange({ ...spec, [k]: v });
   const proc = spec.serve === "process";
   const files = spec.serve === "static" || spec.serve === "php-fpm";
@@ -46,6 +48,7 @@ export default function General({ spec, onChange, setup, detected, adopted, acce
         </Row>
         {access}
       </Group>
+      {needs}
 
       <Group title="Project" note={detected && detected.notes.length > 0 ? detected.notes.join(" ") : undefined}>
         <Row name="Kind">

@@ -118,7 +118,7 @@ fn valid_unit(s: &str) -> bool {
     s.len() <= 80 && s.ends_with(".service") && s.chars().all(|c| c.is_ascii_alphanumeric() || "@:._-".contains(c)) && !s.starts_with(['-', '.'])
 }
 
-fn valid_runtime(s: &str) -> bool {
+pub(crate) fn valid_runtime(s: &str) -> bool {
     ["node", "python", "ruby", "go", "java", "dotnet", "elixir"].contains(&s)
 }
 
@@ -556,6 +556,7 @@ pub fn run_script(s: &DeploySpec) -> String {
 fn runtime_spec(s: &DeploySpec) -> String {
     match (s.runtime.as_str(), s.version.as_str()) {
         ("", _) => String::new(),
+        ("node", "") => "node@lts".to_string(),
         (r, "") => format!("{r}@latest"),
         (r, v) => format!("{r}@{v}"),
     }
@@ -967,7 +968,7 @@ pub fn parse_inspect(out: &str, nonce: &str) -> Inspect {
 
 // ---------------------------------------------------------------------- commands
 
-fn audit(state: &AppState, id: &str, action: &str, target: &str, ok: bool, detail: &str) {
+pub(crate) fn audit(state: &AppState, id: &str, action: &str, target: &str, ok: bool, detail: &str) {
     store::audit_for(state, id, "user", "deploys", action, target, ok, detail, None);
 }
 

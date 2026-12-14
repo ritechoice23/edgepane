@@ -4,6 +4,7 @@ import { envProblem, envSuggestions, resultLabel, samePairs, sameSpec, specProbl
 import type { DeployInfo, DeploySpec, Detected, HistoryRow, Pair } from "../../types/deploy.ts";
 import Environment from "./Environment.tsx";
 import General from "./General.tsx";
+import Needs from "./Needs.tsx";
 import History from "./History.tsx";
 import RepoAccess from "./RepoAccess.tsx";
 import Overview from "./Overview.tsx";
@@ -164,7 +165,7 @@ export default function Project({ ctx, info, initial, web, tab, setTab, onDeploy
         )}
         {current === "overview" && info && <Overview ctx={ctx} info={info} web={web} onTab={setTab} onDeploy={onDeploy} onLog={() => void showLog()} />}
         {current === "history" && info && <History ctx={ctx} info={info} onRollback={onRollback} onLog={() => void showLog()} />}
-        {current === "settings" && <General spec={draft} onChange={setDraft} setup={setup} detected={detected} adopted={initial?.adopted} access={<RepoAccess ctx={ctx} repo={draft.repo} site={draft.id} owner={draft.owner} setup={setup} account={account} onAccount={setAccount} />} />}
+        {current === "settings" && <General spec={draft} onChange={setDraft} setup={setup} detected={detected} adopted={initial?.adopted} needs={<Needs ctx={ctx} spec={draft} services={detected?.services ?? []} />} access={<RepoAccess ctx={ctx} repo={draft.repo} site={draft.id} owner={draft.owner} setup={setup} account={account} onAccount={setAccount} />} />}
         {current === "scripts" && <Scripts ctx={ctx} spec={draft} saved={saved} detected={detected} onChange={setDraft} />}
         {current === "environment" && (
           <Environment env={env} onChange={setEnv} suggestions={suggestions} loading={!setup && savedEnv === null} note={draft.port ? `PORT is set to ${draft.port} automatically.` : undefined} />
