@@ -18,6 +18,17 @@ pub struct Listing {
     entries: Vec<Entry>,
 }
 
+/// The command that lists one folder. When the folder cannot be opened it says why in plain words, because the
+/// shell's own "can't cd" does not tell a missing folder from one this account is not allowed into.
+fn list_script(path: &str, sudo: bool) -> String {
+    let target = if path.is_empty() { "\"$HOME\"".to_string() } else { sq(path) };
+    let ask = if sudo { "" } else { " Turn Sudo on in the top bar to look inside." };
+    // Separate the canonical path and each GNU find record with NUL.
+    format!(
+        "T={target}; cd -- \"$T\" 2>/dev/null || {{ if [ -e \"$T\" ] && [ ! -d \"$T\" ]; then echo \"$T is a file, not a folder.\" >&2; elif [ -d \"$T\" ]; then echo \"This account is not allowed to open $T.{ask}\" >&2; else echo \"$T was not found. It may not exist, or it is inside a folder this account cannot open.{ask}\" >&2; fi; exit 1; }}; pwd -P && printf '\\0' && find . -mindepth 1 -maxdepth 1 -printf '%y%Y\\t%s\\t%T@\\t%m\\t%u\\t%g\\t%f\\0'"
+    )
+}
+
 #[tauri::command]
 pub async fn list_dir(
     state: State<'_, AppState>,
@@ -26,12 +37,7 @@ pub async fn list_dir(
     sudo: bool,
 ) -> Res<Listing> {
     let c = conn(&state, &id)?;
-    let target = if path.is_empty() { "\"$HOME\"".to_string() } else { sq(&path) };
-    // Separate the canonical path and each GNU find record with NUL.
-    let cmd = format!(
-        "cd -- {target} && pwd -P && printf '\\0' && find . -mindepth 1 -maxdepth 1 -printf '%y%Y\\t%s\\t%T@\\t%m\\t%u\\t%g\\t%f\\0'"
-    );
-    let out = c.run_ok_ui(&cmd, sudo).await?;
+    let out = c.run_ok_ui(&list_script(&path, sudo), sudo).await?;
     let (cwd, rest) = out.split_once('\0').ok_or("Invalid directory listing")?;
     let cwd = cwd.strip_suffix('\n').unwrap_or(cwd);
     let mut entries: Vec<Entry> = rest
@@ -127,4 +133,38 @@ pub async fn delete_path(
         .run_ok_ui(&format!("rm -rf -- {}", sq(&path)), sudo)
         .await
         .map(|_| ())
+}
+
+#[cfg(test)]
+mod list_tests {
+    use super::list_script;
+    use std::process::Command;
+
+    fn run(script: &str, cwd: &std::path::Path) -> (bool, String, String) {
+        let o = Command::new("sh").arg("-c").arg(script).current_dir(cwd).output().expect("sh");
+        (o.status.success(), String::from_utf8_lossy(&o.stdout).into_owned(), String::from_utf8_lossy(&o.stderr).into_owned())
+    }
+
+    #[test]
+    fn a_folder_that_cannot_be_opened_says_why() {
+        let dir = std::env::temp_dir().join(format!("edgepane-list-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        std::fs::write(dir.join("f.txt"), "x").unwrap();
+
+        let (ok, out, _) = run(&list_script("sub", false), &dir);
+        assert!(ok && out.contains("sub"), "{out}");
+
+        let (ok, _, err) = run(&list_script("nope", false), &dir);
+        assert!(!ok && err.contains("nope was not found") && err.contains("Turn Sudo on"), "{err}");
+
+        let (ok, _, err) = run(&list_script("nope", true), &dir);
+        assert!(!ok && err.contains("was not found") && !err.contains("Sudo"), "{err}");
+
+        let (ok, _, err) = run(&list_script("f.txt", false), &dir);
+        assert!(!ok && err.contains("is a file, not a folder"), "{err}");
+
+        let (ok, _, err) = run(&list_script("it's odd; $(x)", false), &dir);
+        assert!(!ok && err.contains("was not found"), "{err}");
+        std::fs::remove_dir_all(&dir).ok();
+    }
 }

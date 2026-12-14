@@ -1,5 +1,6 @@
 import { useState } from "react";
 import Modal from "../../components/Modal.tsx";
+import { PROJECTS_ROOT } from "../../lib/deploy.ts";
 import type { NewSite, SiteKind, Sites as SitesInfo } from "../../types/manage.ts";
 
 const KINDS: [SiteKind, string, string][] = [
@@ -76,7 +77,7 @@ export default function NewWebsite({ info, initial, onClose, onCreate }: Props) 
         <label className="field">
           <span>Site name</span>
           <input placeholder="my-site" value={name} onChange={(e) => setName(e.target.value)} autoFocus={!name} />
-          <em>{existing ? `Serves ${initial!.root}` : kind === "proxy" ? "Names the web server's config file" : `Folder: /var/www/${name || "name"}`}</em>
+          <em>{existing ? `Serves ${initial!.root}` : kind === "proxy" ? "Names the web server's config file" : `Folder: ${PROJECTS_ROOT}/${name || "name"}`}</em>
         </label>
         <label className="field">
           <span>Domain</span>

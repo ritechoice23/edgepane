@@ -450,12 +450,12 @@ export default function Sites({ session, active, elevated, openApp, setTitle, si
   return (
     <div className="dp" onKeyDown={onKey}>
       <div className="dp-toolbar" role="toolbar" aria-label="Websites">
-        <button className="btn sm" onClick={newMenu} aria-haspopup="menu" title="A website from a repository, or a blank one (Ctrl+N)">
-          <UiIcon name="plus" size={13} stroke={2.2} /> New
+        <button className="btn sm primary" onClick={newMenu} aria-haspopup="menu" title="A website from a repository, or a blank one (Ctrl+N)">
+          <UiIcon name="plus" size={13} stroke={2.2} /> New website
           <UiIcon name="chevronDown" size={11} />
         </button>
         <span className="dp-sep" />
-        <button className="btn sm primary" disabled={!canDeploy} onClick={() => current && deployNow(current)} title="Fetch, build and restart (Ctrl+Enter)">
+        <button className="btn sm" disabled={!canDeploy} onClick={() => current && deployNow(current)} title="Fetch, build and restart (Ctrl+Enter)">
           <UiIcon name="upload" size={13} stroke={2} /> Deploy
         </button>
         <button className="btn sm" disabled={!canDeploy || current?.spec?.supervisor === "none" || current?.spec?.serve !== "process"} onClick={() => current && restart(current)} title="Restart without deploying">
@@ -465,7 +465,7 @@ export default function Sites({ session, active, elevated, openApp, setTitle, si
           <UiIcon name="history" size={13} /> Roll back…
         </button>
         <span className="grow" />
-        <input className="dp-search" type="search" placeholder="Search websites" aria-label="Search websites" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input className="dp-find" type="search" placeholder="Search websites" aria-label="Search websites" value={q} onChange={(e) => setQ(e.target.value)} />
         <button className="btn sm ghost" onClick={() => setAccountsOpen(true)} title="Connect GitHub to pick private repositories and let servers fetch them">
           <UiIcon name="git" size={13} /> GitHub
         </button>
@@ -494,7 +494,7 @@ export default function Sites({ session, active, elevated, openApp, setTitle, si
                 </div>
               );
             })}
-            {ready && rows.length === 0 && <div className="dp-side-empty">{q ? "No matching websites." : "No websites yet. Use New to deploy a project or make a blank website."}</div>}
+            {ready && rows.length === 0 && <div className="dp-side-empty">{q ? "No matching websites." : "No websites yet. Use New website to deploy a project or make a blank one."}</div>}
           </div>
         </nav>
 
@@ -553,7 +553,7 @@ export default function Sites({ session, active, elevated, openApp, setTitle, si
       </footer>
 
       {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />}
-      {cloning && <CloneSheet me={session.user} initial={cloning} onClose={() => setCloning(null)} onGo={go} />}
+      {cloning && <CloneSheet id={id} sudo={elevated || session.isRoot} me={session.user} initial={cloning} onClose={() => setCloning(null)} onGo={go} />}
       {accountsOpen && <Accounts toast={toast} onClose={() => setAccountsOpen(false)} />}
       {securing && (
         <AddHttps

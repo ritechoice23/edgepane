@@ -29,6 +29,12 @@ export const SUPERVISOR_LABEL: Record<Supervisor, string> = {
   none: "Not restarted by EdgePane",
 };
 
+/** Where EdgePane keeps the project folders it creates, so they are easy to find among everything else on a server. */
+export const PROJECTS_ROOT = "/var/www/edgepane";
+
+/** The folder for a project called this: inside PROJECTS_ROOT. */
+export const projectDir = (name: string) => `${PROJECTS_ROOT}/${slugify(name)}`;
+
 export const shortSha = (s: string) => (s ? s.slice(0, 7) : "");
 
 export function resultTone(r: RunResult | string): Tone {

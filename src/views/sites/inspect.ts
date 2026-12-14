@@ -1,5 +1,5 @@
 import { api } from "../../api.ts";
-import { adopt, slugify, specFromDetected } from "../../lib/deploy.ts";
+import { adopt, projectDir, slugify, specFromDetected } from "../../lib/deploy.ts";
 import { groupProcs } from "../../lib/pm2.ts";
 import type { Inspect } from "../../types/deploy.ts";
 import type { Initial } from "./Project.tsx";
@@ -31,7 +31,7 @@ export function uniqueId(want: string, taken: string[]): string {
 
 /** Look at a folder (changing nothing) and turn what is found into the start of a deploy. */
 export async function inspectTarget(serverId: string, t: Target, me: string, taken: string[]): Promise<Found> {
-  let dir = t.root || `/var/www/${slugify(t.name)}`;
+  let dir = t.root || projectDir(t.name);
   let r: Inspect = await api.siteInspect(serverId, dir, t.port);
   // the program on the port may live somewhere else than the folder we guessed
   const cwd = r.process?.cwd;

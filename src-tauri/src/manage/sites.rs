@@ -300,6 +300,9 @@ pub struct NewSite {
     root: Option<String>,
 }
 
+/// Where EdgePane keeps the folders it creates, so they are easy to find among everything else on the server.
+const PROJECTS_ROOT: &str = "/var/www/edgepane";
+
 /// A folder that is already on the server and safe to serve: absolute, plain characters, not a system directory.
 fn existing_root(raw: &str) -> Res<String> {
     let r = raw.trim().trim_end_matches('/');
@@ -384,7 +387,7 @@ pub async fn site_create(app: AppHandle, state: State<'_, AppState>, id: String,
     };
     let c = conn(&state, &id)?;
 
-    let dir = existing.clone().unwrap_or_else(|| format!("/var/www/{name}"));
+    let dir = existing.clone().unwrap_or_else(|| format!("{PROJECTS_ROOT}/{name}"));
     let root = if sub.is_empty() { dir.clone() } else { format!("{dir}/{sub}") };
     let site = NewSite { domain: site.domain.trim().to_string(), ..site };
     let conf = if site.server == "nginx" { nginx_conf(&site, &root) } else { apache_conf(&site, &root) };
@@ -396,7 +399,7 @@ pub async fn site_create(app: AppHandle, state: State<'_, AppState>, id: String,
         s += "[ -d \"$D\" ] || { echo \"$D does not exist\"; exit 1; }\n";
     } else if site.kind != "proxy" || node_app.is_some() {
         s += "if [ -e \"$D\" ] && [ -n \"$(ls -A \"$D\" 2>/dev/null)\" ]; then echo \"$D already exists and is not empty\"; exit 1; fi\n";
-        s += "mkdir -p /var/www\n";
+        s += &format!("mkdir -p {PROJECTS_ROOT}\n");
     }
     let nginx = site.server == "nginx";
     let locate = if nginx {

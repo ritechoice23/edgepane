@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, errText } from "../../api.ts";
+import FolderPicker from "../../components/FolderPicker.tsx";
 import Modal from "../../components/Modal.tsx";
 import { useVault } from "../../components/Vault.tsx";
-import { foundText, slugify } from "../../lib/deploy.ts";
+import { PROJECTS_ROOT, foundText, slugify } from "../../lib/deploy.ts";
 import type { Detected } from "../../types/deploy.ts";
 import type { Branches, GitAccount, RepoItem } from "../../types/git.ts";
 import GitHubConnect from "./GitHubConnect.tsx";
@@ -18,7 +19,14 @@ export interface CloneReq {
 
 const nameOf = (url: string) => (url.trim().replace(/\/+$/, "").split(/[/:]/).pop() || "").replace(/\.git$/, "");
 
+const parentOf = (p: string) => p.replace(/\/+$/, "").replace(/\/[^/]*$/, "") || "/";
+const lastOf = (p: string) => p.replace(/\/+$/, "").split("/").pop() || "";
+
 interface Props {
+  /** the server, for choosing a folder on it */
+  id: string;
+  /** folders may be read as an administrator */
+  sudo: boolean;
   me: string;
   initial?: Partial<CloneReq>;
   onClose: () => void;
@@ -26,7 +34,7 @@ interface Props {
 }
 
 /** Get a project onto the server: pick it from a connected GitHub account, or give its address. */
-export default function CloneSheet({ me, initial, onClose, onGo }: Props) {
+export default function CloneSheet({ id, sudo, me, initial, onClose, onGo }: Props) {
   const { require } = useVault();
   const [accounts, setAccounts] = useState<GitAccount[] | null>(null);
   const [account, setAccount] = useState("");
@@ -44,9 +52,19 @@ export default function CloneSheet({ me, initial, onClose, onGo }: Props) {
   const [urlBranch, setUrlBranch] = useState(initial?.branch ?? "");
   const [urlAccount, setUrlAccount] = useState(initial?.account ?? "");
 
-  const [dir, setDir] = useState(initial?.dir ?? "");
+  // where the project goes: a place, and the name of the folder made there for it
+  const [parent, setParent] = useState(initial?.dir ? parentOf(initial.dir) : PROJECTS_ROOT);
+  const [name, setName] = useState(initial?.dir ? lastOf(initial.dir) : "");
+  const [nameEdited, setNameEdited] = useState(!!initial?.dir);
   const [owner, setOwner] = useState(initial?.owner ?? me);
-  const [dirEdited, setDirEdited] = useState(!!initial?.dir);
+  const [ownerOpen, setOwnerOpen] = useState(false);
+  const [browsing, setBrowsing] = useState(false);
+  const [installUrl, setInstallUrl] = useState("");
+  const [again, setAgain] = useState(0);
+
+  useEffect(() => {
+    api.gitSigninInfo().then((i) => setInstallUrl(i.installUrl)).catch(() => {});
+  }, []);
 
   useEffect(() => {
     let live = true;
@@ -82,7 +100,14 @@ export default function CloneSheet({ me, initial, onClose, onGo }: Props) {
       live = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [account]);
+  }, [account, again]);
+
+  // coming back from GitHub after choosing repositories there looks again by itself
+  useEffect(() => {
+    const back = () => account && repos?.length === 0 && setAgain((n) => n + 1);
+    window.addEventListener("focus", back);
+    return () => window.removeEventListener("focus", back);
+  }, [account, repos]);
 
   // its branches, and what kind of project it is
   useEffect(() => {
@@ -119,14 +144,17 @@ export default function CloneSheet({ me, initial, onClose, onGo }: Props) {
   const repo = gh ? (repos ?? []).find((r) => r.fullName === picked)?.cloneUrl ?? "" : url.trim();
   const branch = gh ? (pickedBranch === branches?.default ? "" : pickedBranch) : urlBranch.trim();
   const use = gh ? account : urlAccount;
-  const folder = dirEdited ? dir : repo ? `/var/www/${slugify(nameOf(repo))}` : "";
+  const folderName = nameEdited ? name : repo ? slugify(nameOf(repo)) : "";
+  const folder = parent.trim() && folderName ? `${parent.trim().replace(/\/+$/, "")}/${folderName}` : "";
   const bad =
     !/^(https:\/\/|ssh:\/\/|git@)[^\s'"`$\\]+$/.test(repo) ? (gh ? "Choose a repository." : "Enter the repository address, like https://github.com/you/project.git")
-    : !folder.startsWith("/") || /[\s'"`$\\;|&<>]/.test(folder) || folder === "/" ? "The folder must be an absolute path without spaces."
+    : !parent.trim().startsWith("/") || /[\s'"`$\\;|&<>]/.test(folder) || !folderName || folderName === "." || folderName === ".." ? "The place must be a full path starting with /, and neither it nor the folder name can have spaces."
     : !/^[a-z_][a-z0-9_-]{0,31}$/.test(owner) ? "Enter the account that will own the code."
     : "";
   const picking = gh && !!accounts && accounts.length > 0 && !adding;
   const chosen = (accounts ?? []).find((a) => a.id === account);
+  const needsApp = chosen?.kind === "app";
+  const chooseOnGitHub = () => void api.gitOpen(installUrl).catch((e) => setRepoErr(errText(e)));
 
   return (
     <Modal
@@ -197,7 +225,14 @@ export default function CloneSheet({ me, initial, onClose, onGo }: Props) {
           <ul className="dp-repos" role="listbox" aria-label="Repositories">
             {repos === null && <li className="hint dp-empty">Loading your repositories…</li>}
             {repos !== null && shown.length === 0 && (
-              <li className="hint dp-empty">{repoErr || (q ? "No repository matches." : "This account can not read any repositories yet. Choose which ones EdgePane may read on GitHub, then come back.")}</li>
+              <li className="hint dp-empty">
+                {repoErr ||
+                  (q
+                    ? "No repository matches. If it is not in your list, it may not be shared with EdgePane yet."
+                    : needsApp
+                      ? "EdgePane can not read any of your repositories yet. GitHub only shares the ones you choose, so choose them first."
+                      : "This token can not read any repositories. Give it access to some on GitHub, then look again.")}
+              </li>
             )}
             {shown.map((r) => (
               <li key={r.fullName} role="option" aria-selected={picked === r.fullName}>
@@ -209,6 +244,19 @@ export default function CloneSheet({ me, initial, onClose, onGo }: Props) {
               </li>
             ))}
           </ul>
+          <p className="small muted dp-more">
+            Not seeing a repository?{" "}
+            {needsApp && installUrl && (
+              <button type="button" className="dp-link" onClick={chooseOnGitHub}>
+                Choose repositories on GitHub
+              </button>
+            )}
+            {needsApp && installUrl ? " or " : ""}
+            <button type="button" className="dp-link" onClick={() => setAgain((n) => n + 1)}>
+              look again
+            </button>
+            .
+          </p>
           {picked && (
             <label className="field">
               <span>Branch</span>
@@ -252,26 +300,69 @@ export default function CloneSheet({ me, initial, onClose, onGo }: Props) {
       )}
 
       {(!gh || picking) && (
-        <div className="form-grid dp-sheet">
-          <label className="field">
-            <span>Runs as</span>
-            <input className="mono" value={owner} spellCheck={false} onChange={(e) => setOwner(e.target.value)} />
-          </label>
-          <label className="field">
-            <span>Put it in</span>
-            <input
-              className="mono"
-              value={folder}
-              placeholder="/var/www/project"
-              spellCheck={false}
-              onChange={(e) => {
-                setDirEdited(true);
-                setDir(e.target.value);
-              }}
-            />
-          </label>
-          <small className="muted span2">The folder is created if it does not exist, and must be empty.</small>
+        <div className="dp-sheet dp-where">
+          <div className="form-grid">
+            <div className="field span2">
+              <span>Where to keep it on the server</span>
+              <div className="dp-pathrow">
+                <input className="mono" value={parent} aria-label="Folder to keep it in" placeholder={PROJECTS_ROOT} spellCheck={false} onChange={(e) => setParent(e.target.value)} />
+                <button type="button" className="btn" onClick={() => setBrowsing(true)}>
+                  Browse…
+                </button>
+              </div>
+            </div>
+            <label className="field">
+              <span>Folder name</span>
+              <input
+                className="mono"
+                value={folderName}
+                aria-label="Name of the project's folder"
+                placeholder="project"
+                spellCheck={false}
+                onChange={(e) => {
+                  setNameEdited(true);
+                  setName(e.target.value);
+                }}
+              />
+            </label>
+            <div />
+          </div>
+          <p className="small muted dp-hint">
+            {folder ? (
+              <>
+                It is saved at <b className="mono">{folder}</b>. The folder is made for you; if it already exists it must be empty.
+              </>
+            ) : (
+              "Pick a place, or type a full path. EdgePane keeps everything it makes in one folder so it is easy to find."
+            )}
+          </p>
+          <p className="small muted dp-hint">
+            The files belong to the account <b className="mono">{owner}</b>, the one EdgePane is connected as.{" "}
+            <button type="button" className="dp-link" onClick={() => setOwnerOpen(!ownerOpen)} aria-expanded={ownerOpen}>
+              {ownerOpen ? "Hide" : "Change"}
+            </button>
+          </p>
+          {ownerOpen && (
+            <label className="field">
+              <span>Account that owns the files</span>
+              <input className="mono" value={owner} spellCheck={false} onChange={(e) => setOwner(e.target.value)} />
+              <small className="muted">It fetches the code and runs the builds and the app. Use the account that runs your website, not root, if you have one.</small>
+            </label>
+          )}
         </div>
+      )}
+      {browsing && (
+        <FolderPicker
+          id={id}
+          sudo={sudo}
+          start={parent.trim() || PROJECTS_ROOT}
+          title="Where to keep the project"
+          onClose={() => setBrowsing(false)}
+          onPick={(p) => {
+            setParent(p);
+            setBrowsing(false);
+          }}
+        />
       )}
       {bad && (gh ? !!picked : !!url.trim()) && <p className="small dp-bad">{bad}</p>}
     </Modal>
