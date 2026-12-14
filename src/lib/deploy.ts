@@ -1,0 +1,242 @@
+// Helpers for the Deployments window: labels, how a deploy is summed up, the draft a detected project becomes,
+// the same checks the server runs (see sitedeploy.rs) and plain-English help for a failed log.
+import type { DeployInfo, DeploySpec, Detected, Inspect, Pair, RunResult, ServeKind, StageKey, Steps, Supervisor } from "../types/deploy.ts";
+
+export type Tone = "ok" | "warn" | "bad" | "";
+
+export const STAGES: { key: StageKey; label: string; hint: string; file: string }[] = [
+  { key: "beforeInstall", label: "Before install", hint: "Runs first: install system tools, check something, set a variable.", file: "before_install" },
+  { key: "install", label: "Install", hint: "Fetch dependencies.", file: "install" },
+  { key: "build", label: "Build", hint: "Compile or bundle the project.", file: "build" },
+  { key: "release", label: "Release", hint: "Migrations and cache warm-up. Runs before the app restarts.", file: "release" },
+  { key: "start", label: "Start", hint: "The command that runs the app. It must listen on $PORT.", file: "start" },
+  { key: "afterDeploy", label: "After deploy", hint: "Runs once the new version is live: warm a cache, tell someone.", file: "after_deploy" },
+  { key: "onFailure", label: "On failure", hint: "Runs when a deploy fails, before it goes back to the last good version.", file: "on_failure" },
+];
+
+export const SERVE_LABEL: Record<ServeKind, string> = {
+  static: "Static files",
+  process: "App process",
+  "php-fpm": "PHP",
+  container: "Container",
+};
+
+export const SUPERVISOR_LABEL: Record<Supervisor, string> = {
+  systemd: "systemd service",
+  pm2: "PM2",
+  none: "Not restarted by EdgePane",
+};
+
+export const shortSha = (s: string) => (s ? s.slice(0, 7) : "");
+
+export function resultTone(r: RunResult | string): Tone {
+  return r === "ok" ? "ok" : r === "fail" ? "bad" : r === "rolledback" ? "warn" : "";
+}
+
+export function resultLabel(r: RunResult | string): string {
+  return r === "ok" ? "Deployed" : r === "fail" ? "Failed" : r === "rolledback" ? "Rolled back" : r;
+}
+
+export function triggerLabel(t: string): string {
+  return t === "auto" ? "Automatic" : t === "rollback" ? "Roll back" : "By hand";
+}
+
+export function intervalLabel(min: number): string {
+  if (min < 60) return min === 1 ? "every minute" : `every ${min} minutes`;
+  const h = min / 60;
+  return h === 1 ? "every hour" : h === 24 ? "every day" : `every ${h} hours`;
+}
+
+export const INTERVALS = [1, 2, 5, 10, 15, 30, 60, 120, 360, 1440];
+
+/** What the list shows for one deploy: the colour, a word, and why. */
+export interface Summary {
+  tone: Tone;
+  label: string;
+  detail: string;
+}
+
+export function summarize(d: DeployInfo): Summary {
+  if (!d.spec) return { tone: "bad", label: "Unreadable", detail: "The saved deploy could not be read." };
+  const last = d.last;
+  if (d.service === "failed") return { tone: "bad", label: "Service failed", detail: "The service stopped with an error." };
+  if (last?.result === "fail") return { tone: "bad", label: "Failed", detail: last.message };
+  if (last?.result === "rolledback") return { tone: "warn", label: "Rolled back", detail: last.message };
+  if (d.pinned) return { tone: "warn", label: "Paused", detail: "Automatic deploys wait after a roll back. Deploy the latest version to resume." };
+  if (d.dirty > 0) return { tone: "warn", label: "Local changes", detail: `${d.dirty} changed file${d.dirty === 1 ? "" : "s"} in the folder. Deploys stop until they are committed or removed.` };
+  if (!last) return { tone: "", label: "Not deployed yet", detail: "Run the first deploy." };
+  if (d.service === "inactive" && d.spec.supervisor === "systemd") return { tone: "warn", label: "Stopped", detail: "The service is not running." };
+  return { tone: "ok", label: "Live", detail: last.message };
+}
+
+// ------------------------------------------------------------------------ checks (as the server runs them)
+
+export const validSiteId = (s: string) => /^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/.test(s);
+
+/** A short name made from a domain or a folder, usable as the id. */
+export function slugify(s: string): string {
+  const t = s.toLowerCase().replace(/^www\./, "").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
+  return t || "site";
+}
+
+/** The first thing wrong with a spec, in words, or null. Mirrors check_spec on the server. */
+export function specProblem(s: DeploySpec): string | null {
+  if (!validSiteId(s.id)) return "The name may only contain letters, numbers, - and _.";
+  if (!s.dir.startsWith("/") || s.dir === "/" || /[\s'"`$\\;|&<>*?()[\]{}!#~]/.test(s.dir) || s.dir.split("/").includes("..")) return "The folder must be an absolute path without spaces or special characters.";
+  if (!/^[a-z_][a-z0-9_-]{0,31}$/.test(s.owner)) return "Enter the account that owns the code.";
+  if (s.serve === "process" && s.supervisor !== "none" && !s.port) return "Enter the port the app listens on.";
+  if (s.port !== null && (!Number.isInteger(s.port) || s.port < 1 || s.port > 65535)) return "The port is a number from 1 to 65535.";
+  if (s.supervisor === "pm2" && s.pm2Name && !/^[A-Za-z0-9._-]+$/.test(s.pm2Name)) return "The PM2 name may only contain letters, numbers, - _ and .";
+  if (s.version && !/^[A-Za-z0-9.-]{1,20}$/.test(s.version)) return "The version looks like 20 or 3.12.";
+  if (s.healthUrl && !/^https?:\/\/[^\s'"`$\\]+$/.test(s.healthUrl)) return "The health check address must start with http:// or https://.";
+  if (s.publishDir && (s.publishDir.startsWith("/") || s.publishDir.split("/").includes(".."))) return "The folder to publish is relative to the project, like dist.";
+  if (s.intervalMin < 1 || s.intervalMin > 1440 || (s.intervalMin >= 60 && s.intervalMin % 60 !== 0)) return "Check every 1 to 59 minutes, or every whole number of hours.";
+  return null;
+}
+
+export function envProblem(env: Pair[]): string | null {
+  const seen = new Set<string>();
+  for (const e of env) {
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(e.name)) return `“${e.name || "(empty)"}” is not a valid variable name.`;
+    if (seen.has(e.name)) return `${e.name} is set twice.`;
+    seen.add(e.name);
+    if (/[\r\n\0]/.test(e.value)) return `The value of ${e.name} must be one line.`;
+  }
+  return null;
+}
+
+/** `NAME=value` lines (an .env file, `export` allowed, quotes removed) as a list. Later lines win. */
+export function parseDotenv(text: string): Pair[] {
+  const out = new Map<string, string>();
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim().replace(/^export\s+/, "");
+    if (!line || line.startsWith("#")) continue;
+    const eq = line.indexOf("=");
+    if (eq < 1) continue;
+    const name = line.slice(0, eq).trim();
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) continue;
+    let value = line.slice(eq + 1).trim();
+    const q = value[0];
+    if ((q === '"' || q === "'") && value.lastIndexOf(q) > 0) value = value.slice(1, value.lastIndexOf(q));
+    else value = value.replace(/\s+#.*$/, "");
+    out.set(name, value);
+  }
+  return [...out].map(([name, value]) => ({ name, value }));
+}
+
+export const emptySteps = (): Steps => ({ beforeInstall: "", install: "", build: "", release: "", start: "", afterDeploy: "", onFailure: "" });
+
+export function blankSpec(o: Partial<DeploySpec> & Pick<DeploySpec, "id" | "dir" | "owner">): DeploySpec {
+  return {
+    repo: "", branch: "", language: "", framework: "", runtime: "", version: "", serve: "static", supervisor: "none", unit: "", pm2Name: "", port: null,
+    publishDir: "", healthUrl: "", steps: emptySteps(), autoRollback: true, autoDeploy: false, intervalMin: 5, ...o,
+  };
+}
+
+/** What was found running on the site's port, and what to do about it. */
+export interface Adoption {
+  spec: Partial<DeploySpec>;
+  /** a plain sentence about the running program, or "" */
+  note: string;
+  warn: boolean;
+}
+
+export function adopt(p: Inspect["process"], pm2Name: string): Adoption {
+  if (!p) return { spec: {}, note: "", warn: false };
+  switch (p.supervisor) {
+    case "systemd":
+      return { spec: { supervisor: "systemd", unit: p.unit }, note: `This site is served by the existing service ${p.unit}. EdgePane restarts it after a deploy and leaves its file alone.`, warn: false };
+    case "pm2":
+      return { spec: { supervisor: "pm2", pm2Name }, note: pm2Name ? `This site is served by the PM2 app ${pm2Name}. EdgePane reloads it after a deploy and keeps using PM2.` : "This site is served by an app under PM2. Enter its PM2 name so EdgePane can reload it.", warn: !pm2Name };
+    case "docker":
+      return { spec: { serve: "container", supervisor: "none" }, note: "This site is served from a Docker container. Check how it is brought up in Start.", warn: false };
+    default:
+      return { spec: { supervisor: "none" }, note: `A program (process ${p.pid}) is already serving this site and nothing restarts it. EdgePane will update the code but cannot restart it. Choose a systemd service to let EdgePane manage it, after you stop that program.`, warn: true };
+  }
+}
+
+/** The draft a new deploy starts as: the detector's answer, with what the server already has taking priority. */
+export function specFromDetected(base: Pick<DeploySpec, "id" | "dir" | "owner">, d: Detected, o: { repo: string; branch: string; port?: number | null; adoption?: Adoption }): DeploySpec {
+  const serve = d.serve;
+  const port = serve === "process" || serve === "container" ? (o.port ?? d.port) : null;
+  return blankSpec({
+    ...base,
+    repo: o.repo,
+    branch: o.branch,
+    language: d.language,
+    framework: d.framework,
+    runtime: d.runtime,
+    version: d.version,
+    serve,
+    supervisor: serve === "process" ? "systemd" : "none",
+    port,
+    publishDir: d.publishDir,
+    steps: { ...d.steps },
+    autoDeploy: false,
+    ...o.adoption?.spec,
+  });
+}
+
+/** The names the project documents (an .env.example) that are not set yet, as empty rows to fill in. */
+export function envSuggestions(d: Detected | null, have: Pair[]): Pair[] {
+  const names = new Set(have.map((e) => e.name));
+  const out: Pair[] = [];
+  for (const e of d?.env ?? []) if (!names.has(e.name)) out.push({ ...e });
+  for (const n of d?.envNames ?? []) if (!names.has(n) && !out.some((x) => x.name === n)) out.push({ name: n, value: "" });
+  return out;
+}
+
+export const samePairs = (a: Pair[], b: Pair[]) => a.length === b.length && a.every((e, i) => e.name === b[i].name && e.value === b[i].value);
+export const sameSpec = (a: DeploySpec | null, b: DeploySpec | null) => JSON.stringify(a) === JSON.stringify(b);
+
+// ----------------------------------------------------------------------------------- failure help
+
+export interface Explain {
+  id: string;
+  title: string;
+  detail: string;
+  /** a tab of the window that fixes it */
+  go?: "settings" | "scripts" | "environment";
+}
+
+const RULES: { id: string; test: RegExp; title: string; detail: (m: RegExpExecArray) => string; go?: Explain["go"] }[] = [
+  { id: "busy", test: /Another deploy is already running/i, title: "A deploy is already running", detail: () => "Wait for it to finish, then try again." },
+  { id: "dirty", test: /local changes to tracked files/i, title: "The folder has changes that are not in Git", detail: () => "Someone edited files on the server. Commit them, or restore them with git checkout, then deploy again. Nothing was overwritten." },
+  { id: "diverged", test: /commits that are not on origin|cannot be fast-forwarded/i, title: "The server and the repository have drifted apart", detail: () => "The folder has commits the repository does not. Push them or reset the folder by hand, then deploy again. Nothing was overwritten." },
+  { id: "auth", test: /could not (read|fetch)|Authentication failed|Permission denied \(publickey\)|could not read Username|repository not found|Invalid username or password/i, title: "The server could not read the repository", detail: () => "If it is private, connect your GitHub account with the GitHub button in the toolbar and get the code again. Public repositories need no access. Otherwise check the address and the branch name in Settings." },
+  { id: "branch", test: /branch .* was not found on the remote|couldn't find remote ref|not on a branch/i, title: "The branch was not found", detail: () => "Check the branch name in Settings.", go: "settings" },
+  { id: "port", test: /EADDRINUSE|address already in use|port is already allocated|Address already in use/i, title: "Another program is using the port", detail: () => "Stop the other program, or give this app a different port in Settings.", go: "settings" },
+  { id: "restart-perm", test: /Could not restart .*service|sudo: a password is required|sudo: a terminal is required|no tty present/i, title: "EdgePane may not restart the service", detail: () => "The permission to restart it is missing. Save the deploy again in Settings to put it back.", go: "settings" },
+  { id: "disk", test: /ENOSPC|No space left on device/i, title: "The server is out of disk space", detail: () => "Free some space (old logs, Docker images, caches), then deploy again." },
+  { id: "memory", test: /JavaScript heap out of memory|Cannot allocate memory|Out of memory|\bKilled\b/i, title: "The server ran out of memory", detail: () => "The build needs more memory than the server has. Add swap space or build with a smaller toolchain, then try again." },
+  { id: "script", test: /Missing script: ?"?([\w:.-]+)"?|npm ERR! missing script: ?([\w:.-]+)/i, title: "The project has no script with that name", detail: (m) => `package.json has no “${m[1] || m[2]}” script. Change the command in Scripts.`, go: "scripts" },
+  { id: "peer", test: /ERESOLVE|peer dep|unable to resolve dependency tree/i, title: "Two dependencies cannot be installed together", detail: () => "npm found a version conflict. Fix it in package.json, or install with --legacy-peer-deps in Scripts.", go: "scripts" },
+  { id: "notfound", test: /(?:sh: \d+: |: line \d+: |^)([\w./+-]+): (?:command )?not found/im, title: "A program the deploy needs is not installed", detail: (m) => `“${m[1]}” was not found for this account. Install it on the server, or set the runtime in Settings.`, go: "settings" },
+  { id: "eacces", test: /EACCES|Permission denied/i, title: "The account is not allowed to write there", detail: () => "The folder or a file in it belongs to another account. The deploy runs as the owner chosen in Settings.", go: "settings" },
+  { id: "health", test: /health check did not pass|is not running\. Last log lines|The app is not running/i, title: "The app started but did not stay up", detail: () => "The new version did not answer, so the old one was put back. Read the last lines of the log above for the reason." },
+  { id: "env", test: /(?:Missing|Undefined|Required).{0,40}(?:environment variable|env var)|is not set\b/i, title: "A setting the app needs is missing", detail: () => "Add it in Environment, then deploy again.", go: "environment" },
+];
+
+/** The first known cause found in a deploy's log, in plain words; null when none matches. */
+export function explainFailure(log: string): Explain | null {
+  const text = log.length > 60000 ? log.slice(-60000) : log;
+  for (const r of RULES) {
+    const m = r.test.exec(text);
+    if (m) return { id: r.id, title: r.title, detail: r.detail(m), go: r.go };
+  }
+  return null;
+}
+
+/** The stage that failed, from the log's own "The build step failed." line. */
+export function failedStage(log: string): string | null {
+  const m = /The (.+?) step failed\./.exec(log);
+  return m ? m[1] : null;
+}
+
+/** What was found in a repository through the Git host, in a sentence. */
+export function foundText(d: Detected): string {
+  const what = d.framework || d.language || "";
+  if (!what || d.language === "unknown" || d.confidence === "low") return "EdgePane will look at the project once the code is on the server.";
+  const rt = d.runtime && d.version ? ` using ${d.runtime[0].toUpperCase()}${d.runtime.slice(1)} ${d.version}` : "";
+  return `Looks like ${/^[aeiou]/i.test(what) ? "an" : "a"} ${what} project${rt}. The build and start commands are set up next.`;
+}

@@ -6,7 +6,7 @@ import { BrandIcon, UiIcon } from "../components/Icons.tsx";
 import { JobPanel, useJob } from "../components/Job.tsx";
 import AddHttps from "./AddHttps.tsx";
 import { certOfSite, certState, daysText } from "../lib/certs.ts";
-import { cleanSpec, defaultSpec, specProblem } from "../lib/pm2.ts";
+import { cleanSpec, defaultSpec, specProblem, upstreamPort } from "../lib/pm2.ts";
 import { openWebsiteWorkspace } from "../lib/related.ts";
 import type { AppViewProps } from "../os/registry.tsx";
 import type { Cert, NewSite as NewSiteReq, Site, SiteKind, Sites as SitesInfo } from "../types/manage.ts";
@@ -425,6 +425,9 @@ export default function Sites({ session, openApp, elevated, siteId, newSite, n }
               )}
               <button className="btn sm" onClick={() => openApp("terminal", { cwd: s.root || "/var/www" })}>
                 <UiIcon name="terminal" size={13} /> Terminal
+              </button>
+              <button className="btn sm" onClick={() => openApp("deploys", { deploy: { siteId: s.id, root: s.root ?? undefined, name: s.domains[0] || s.name, port: upstreamPort(s.upstream) ?? undefined } })} title="Deploy this site from Git, with automatic deploys and roll back">
+                <UiIcon name="git" size={13} /> Deploy
               </button>
               {s.kind === "proxy" && (
                 <button className="btn sm" onClick={() => openApp("pm2")} title="See the Node apps PM2 runs on this server">

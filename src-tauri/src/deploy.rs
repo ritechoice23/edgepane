@@ -133,7 +133,7 @@ pub fn as_user(me: &str, user: &str, script: &str) -> (String, bool) {
 
 // ----------------------------------------------------------------- the app
 
-#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+#[derive(Deserialize, serde::Serialize, Clone, Debug, Default, PartialEq)]
 pub struct EnvVar {
     pub name: String,
     pub value: String,

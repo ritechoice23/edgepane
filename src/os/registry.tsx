@@ -9,7 +9,7 @@ import type { SnapSide } from "./windowLayout.ts";
 export type AppId =
   | "files" | "terminal" | "websites" | "settings" | "cron" | "updates" | "services" | "firewall" | "fail2ban"
   | "certificates" | "users" | "software" | "monitor" | "overview" | "activity" | "logs" | "security"
-  | "database" | "editor" | "tunnels" | "backups" | "docker" | "kubernetes" | "pm2";
+  | "database" | "editor" | "tunnels" | "backups" | "docker" | "kubernetes" | "pm2" | "deploys";
 
 /** Extra props an app is opened with (a start folder, a log search...). `n` changes on every re-open so a running window notices. */
 export interface AppLaunchProps {
@@ -32,6 +32,8 @@ export interface AppLaunchProps {
   logSources?: { file: string; label: string }[];
   /** Config whose successful reload should refresh a paired Logs window. */
   configPath?: string;
+  /** open Deployments on one deploy, or on a folder to set one up */
+  deploy?: { id?: string; siteId?: string; root?: string; name?: string; port?: number; repo?: string };
   /** open Websites with a new site started: an existing app on this port, for a domain to point at it */
   newSite?: { name?: string; port?: number };
   n?: number;
@@ -122,6 +124,7 @@ const loaders: Record<string, () => Promise<ViewModule>> = {
   Docker: () => import("../views/Docker.tsx"),
   Kubernetes: () => import("../views/Kubernetes.tsx"),
   Pm2: () => import("../views/Pm2.tsx"),
+  Deploys: () => import("../views/Deploys.tsx"),
 };
 const L = (k: string) => lazy<ComponentType<AppViewProps>>(loaders[k]);
 const Files = L("Files");
@@ -148,6 +151,7 @@ const Backups = L("Backups");
 const Docker = L("Docker");
 const Kubernetes = L("Kubernetes");
 const Pm2 = L("Pm2");
+const Deploys = L("Deploys");
 
 export function preloadApps(): void {
   const queue = Object.values(loaders);
@@ -183,6 +187,7 @@ export const APPS: Record<AppId, AppDef> = {
   database: { title: "Databases", icon: "db", color: ["#e879f9", "#a21caf"], w: 1120, h: 700, Component: Database, desktop: true, single: true },
   kubernetes: { title: "Kubernetes", icon: "services", color: ["#60a5fa", "#1d4ed8"], w: 1020, h: 640, Component: Kubernetes, desktop: true, single: true },
   pm2: { title: "Node (PM2)", icon: "services", color: ["#4ade80", "#15803d"], w: 1000, h: 640, Component: Pm2, desktop: true, single: true },
+  deploys: { title: "Deployments", icon: "git", color: ["#a78bfa", "#6d28d9"], w: 1040, h: 660, Component: Deploys, desktop: true, single: true },
   docker: { title: "Docker", icon: "services", color: ["#38bdf8", "#0369a1"], w: 980, h: 620, Component: Docker, desktop: true, single: true },
   backups: { title: "Backups", icon: "history", color: ["#34d399", "#047857"], w: 900, h: 600, Component: Backups, desktop: true, single: true },
   tunnels: { title: "Tunnels", icon: "external", color: ["#60a5fa", "#1d4ed8"], w: 820, h: 540, Component: Tunnels, desktop: true, single: true },
@@ -193,7 +198,7 @@ export const APP_LIST = Object.entries(APPS) as [AppId, AppDef][];
 
 export const isAppId = (s: string): s is AppId => Object.hasOwn(APPS, s);
 
-export const PINNED: AppId[] = ["files", "terminal", "overview", "websites", "services", "firewall", "fail2ban", "certificates", "users", "software", "database", "docker", "kubernetes", "pm2", "backups", "tunnels", "updates", "cron", "monitor", "activity", "logs", "security", "settings"];
+export const PINNED: AppId[] = ["files", "terminal", "overview", "websites", "services", "firewall", "fail2ban", "certificates", "users", "software", "database", "docker", "kubernetes", "pm2", "deploys", "backups", "tunnels", "updates", "cron", "monitor", "activity", "logs", "security", "settings"];
 
 export interface AppIconProps {
   app: AppId;

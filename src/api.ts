@@ -4,6 +4,8 @@ import { AUDITED, auditEntry } from "./audit.ts";
 import { coreCommands } from "./commands/core.ts";
 import { dbCommands } from "./commands/db.ts";
 import { manageCommands } from "./commands/manage.ts";
+import { deployCommands } from "./commands/deploy.ts";
+import { gitCommands } from "./commands/git.ts";
 import { opsCommands } from "./commands/ops.ts";
 import { securityCommands } from "./commands/security.ts";
 import type { Session } from "./types/core.ts";
@@ -17,6 +19,8 @@ const { auditAppend: auditAppendRaw, ...raw } = {
   ...securityCommands,
   ...dbCommands,
   ...opsCommands,
+  ...deployCommands,
+  ...gitCommands,
 };
 
 type Raw = typeof raw;
@@ -63,7 +67,7 @@ interface Slot {
 const slots = new Map<string, Slot>(); // "id|name|args" -> prefetched call
 const gens = new Map<string, number>(); // server id -> bump counter, voids in-flight prefetches
 const PREFETCHED = new Set(["sitesList", "servicesList", "usersList", "namesList", "cronInfo", "fwStatus", "overview", "systemInfo", "appsCatalog", "certsScan", "listDir", "dbDetect", "reposList", "updatesCheck"]);
-const KEEPS = /^(readText|snapshot|serviceLogs|download|httpsPreflight|db|shell|logs|audit|history|snap|alerts|vault|prefs|data|agent|profile|fp|find|changes|login|path(Info|sExist)|conf(Read|Live)|cron(Read|Logs|Info)|ssh(KeysRead))/;
+const KEEPS = /^(deploy(Status|EnvGet|Log)|siteInspect|git(SigninInfo|Accounts|DeviceStart|DevicePoll|Repos|Branches|Detect|RepoFromUrl)|readText|snapshot|serviceLogs|download|httpsPreflight|db|shell|logs|audit|history|snap|alerts|vault|prefs|data|agent|profile|fp|find|changes|login|path(Info|sExist)|conf(Read|Live)|cron(Read|Logs|Info)|ssh(KeysRead))/;
 const slotKey = (name: string, args: unknown[]) => `${args[0]}|${name}|${JSON.stringify(args)}`;
 
 function warm(name: string, args: unknown[]) {

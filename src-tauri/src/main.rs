@@ -6,6 +6,7 @@ mod agent;
 mod connectors;
 mod backups;
 mod deploy;
+mod detect;
 mod docker;
 mod fleet;
 mod kube;
@@ -21,6 +22,8 @@ mod pkgfix;
 mod importers;
 mod reconnect;
 mod security;
+mod gitprovider;
+mod sitedeploy;
 mod ssh;
 mod sshconfig;
 mod store;
@@ -211,6 +214,34 @@ fn main() {
             pm2::pm2_start,
             pm2::pm2_redeploy,
             pm2::pm2_install,
+            sitedeploy::deploy_status,
+            sitedeploy::site_inspect,
+            sitedeploy::deploy_save,
+            sitedeploy::deploy_clone,
+            sitedeploy::deploy_run,
+            sitedeploy::deploy_rollback,
+            sitedeploy::deploy_restart,
+            sitedeploy::deploy_stage,
+            sitedeploy::deploy_command,
+            sitedeploy::deploy_log,
+            sitedeploy::deploy_env_get,
+            sitedeploy::deploy_env_set,
+            sitedeploy::deploy_remove,
+            gitprovider::git_open,
+            gitprovider::git_signin_info,
+            gitprovider::git_accounts,
+            gitprovider::git_device_start,
+            gitprovider::git_device_poll,
+            gitprovider::git_token_connect,
+            gitprovider::git_repos,
+            gitprovider::git_branches,
+            gitprovider::git_detect,
+            gitprovider::git_repo_from_url,
+            gitprovider::git_token_push,
+            gitprovider::git_token_drop,
+            gitprovider::git_token_refresh,
+            gitprovider::git_disconnect,
+            gitprovider::git_sync_pending,
             kube::kube_status,
             kube::kube_namespaces,
             kube::kube_list,

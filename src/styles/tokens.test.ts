@@ -97,7 +97,7 @@ assert.deepEqual(named, [...ACCENTS].sort(), "ACCENTS in lib/accent.ts and the [
 // Raw colours belong in tokens.css. The files below predate the rule and are held at their current count:
 // the number may go down, never up. Every new stylesheet starts at zero.
 const ratchet: Record<string, number> = {
-  "apps.css": 0, "base.css": 0, "database.css": 0, "glass.css": 0, "home.css": 0, "identity.css": 0,
+  "apps.css": 0, "base.css": 0, "database.css": 0, "deploys.css": 0, "glass.css": 0, "home.css": 0, "identity.css": 0,
   "monitor.css": 0, "observe.css": 0, "os.css": 0, "polish.css": 0, "security.css": 0, "update.css": 0,
 };
 const rawColour = /#[0-9a-fA-F]{3,8}\b|rgba?\(/g;

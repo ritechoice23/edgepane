@@ -9,6 +9,7 @@ import "./styles/monitor.css";
 import "./styles/apps.css";
 import "./styles/security.css";
 import "./styles/observe.css";
+import "./styles/deploys.css";
 import "./styles/home.css";
 import "./styles/database.css";
 import "./styles/glass.css";

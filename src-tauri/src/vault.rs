@@ -78,16 +78,18 @@ pub struct Secret {
     pub key_pem: Option<String>,
     pub passphrase: Option<String>,
     pub sudo: Option<String>,
+    /// a Git host token (a connected account, not a server)
+    pub token: Option<String>,
 }
 
 impl Secret {
     fn wipe(&mut self) {
-        for s in [&mut self.password, &mut self.key_pem, &mut self.passphrase, &mut self.sudo].into_iter().flatten() {
+        for s in [&mut self.password, &mut self.key_pem, &mut self.passphrase, &mut self.sudo, &mut self.token].into_iter().flatten() {
             s.zeroize();
         }
     }
     fn is_empty(&self) -> bool {
-        self.password.is_none() && self.key_pem.is_none() && self.passphrase.is_none() && self.sudo.is_none()
+        self.password.is_none() && self.key_pem.is_none() && self.passphrase.is_none() && self.sudo.is_none() && self.token.is_none()
     }
 }
 
@@ -291,7 +293,7 @@ impl Vault {
             exists: f.is_some(),
             unlocked,
             remembered: f.as_ref().is_some_and(|f| Self::remembered_key(&f.id).is_some()),
-            servers: self.lock_state().as_ref().map(|u| u.secrets.len()).unwrap_or(0),
+            servers: self.lock_state().as_ref().map(|u| u.secrets.keys().filter(|k| !k.starts_with("git:")).count()).unwrap_or(0),
         }
     }
 
@@ -585,7 +587,7 @@ pub async fn vault_put(state: State<'_, AppState>, id: String, secret: SecretIn)
         None => None,
     };
     let v = state.vault.clone();
-    let new = Secret { password: clean(secret.password), key_pem, passphrase: clean(secret.passphrase), sudo: clean(secret.sudo) };
+    let new = Secret { password: clean(secret.password), key_pem, passphrase: clean(secret.passphrase), sudo: clean(secret.sudo), token: None };
     let r = blocking(move || v.put(&id, new)).await;
     note(&state, "Saved credentials for a server", "", r.is_ok());
     r
