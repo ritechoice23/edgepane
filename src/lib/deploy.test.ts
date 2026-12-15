@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { DeployInfo, DeploySpec, Detected } from "../types/deploy.ts";
-import { adopt, blankSpec, deployOf, envProblem, envSuggestions, explainFailure, failedStage, foundText, intervalLabel, parseDotenv, resultTone, shortSha, slugify, specFromDetected, specProblem, summarize, withoutSite, workDir, previewName, isFreeName } from "./deploy.ts";
+import { adopt, blankSpec, deployOf, envProblem, isLocalUpstream, siteCandidates, envSuggestions, explainFailure, failedStage, foundText, intervalLabel, parseDotenv, resultTone, shortSha, slugify, specFromDetected, specProblem, summarize, withoutSite, workDir, previewName, isFreeName } from "./deploy.ts";
 import type { Site } from "../types/manage.ts";
 
 const spec = (o: Partial<DeploySpec> = {}): DeploySpec => blankSpec({ id: "shop", dir: "/var/www/shop", owner: "deploy", serve: "process", supervisor: "systemd", port: 3000, ...o });
@@ -34,7 +34,7 @@ test("a spec is checked like the server does", () => {
   assert.equal(specProblem(spec()), null);
   for (const bad of [
     spec({ id: "a b" }), spec({ id: "" }), spec({ dir: "var/www" }), spec({ dir: "/" }), spec({ dir: "/var/../etc" }), spec({ dir: "/var/www/my site" }),
-    spec({ owner: "A;b" }), spec({ port: null }), spec({ port: 70000 }), spec({ supervisor: "pm2", pm2Name: "a b" }), spec({ version: "20; rm" }),
+    spec({ owner: "A;b" }), spec({ owner: "root" }), spec({ port: null }), spec({ port: 70000 }), spec({ supervisor: "pm2", pm2Name: "a b" }), spec({ version: "20; rm" }),
     spec({ healthUrl: "ftp://x" }), spec({ publishDir: "../x" }), spec({ publishDir: "/abs" }), spec({ appDir: "../x" }), spec({ appDir: "/abs" }), spec({ appDir: "a b" }), spec({ intervalMin: 0 }), spec({ intervalMin: 90 }),
   ]) assert.notEqual(specProblem(bad), null, JSON.stringify(bad));
   assert.equal(specProblem(spec({ serve: "static", supervisor: "none", port: null })), null);
@@ -146,7 +146,14 @@ test("a website matches only an exact published directory and compatible runtime
   assert.equal(deployOf(site({root:"/srv/shop/public",kind:"php"}), [files,php]), php);
   assert.equal(deployOf(site({root:"/srv/shop/public"}), [php]), null);
   assert.equal(deployOf(site(), [info()]), null);
-  assert.ok(specProblem(spec({owner:"root"})));
+});
+
+test("a relative root is not a project folder", () => {
+  // nginx resolves `root html;` against its own prefix: it must not equal a deploy whose folder is /html
+  const html = info({ spec: spec({ serve: "static", dir: "/html", publishDir: "." }) });
+  assert.equal(deployOf(site({ root: "html" }), [html]), null);
+  assert.equal(deployOf(site({ root: "/html" }), [html]), html);
+  assert.deepEqual(siteCandidates(site({ root: "./html" }), [html]), []);
 });
 
 test("a persistent link survives renaming and port changes without falling back to a different project", () => {
@@ -166,7 +173,9 @@ test("legacy projects match by route independent of list order", () => {
     assert.equal(deployOf(site({root:"/var/www/shop/docs/dist"}), list),child);
     assert.equal(deployOf(site({upstream:"http://localhost:4000"}), list),app);
     assert.equal(deployOf(site({upstream:"http://remote.test:4000"}), list),null);
-    assert.deepEqual(withoutSite(list, []),list);
+    assert.deepEqual(withoutSite(list, []).map(d => d.id).sort(), ["api", "docs", "shop"]);
+    assert.deepEqual(withoutSite(list, [site({root:"/var/www/shop/docs/dist"})]).map(d => d.id).sort(), ["api", "shop"]);
+    assert.deepEqual(withoutSite(list, [site({upstream:"http://localhost:4000"}), site({id:"s2", root:"/var/www/shop/docs/dist"})]).map(d => d.id), ["shop"]);
   }
   assert.equal(deployOf(site({upstream:"http://localhost:4000"}),[app,{...app}]),null);
   assert.equal(deployOf(site(),[info({spec:null})]),null);
@@ -186,4 +195,37 @@ test("script and variable limits count UTF-8 bytes", () => {
   assert.match(specProblem(spec({steps})) ?? "", /8 KB/);
   assert.match(envProblem([{name:"LABEL", value:"\u00e9".repeat(2049)}]) ?? "", /4 KB/);
   assert.equal(envProblem([{name:"LABEL", value:"\u00e9".repeat(2048)}]), null);
+});
+
+test("only an upstream on this server can be a program running here", () => {
+  for (const up of ["http://127.0.0.1:3000", "127.0.0.1:3000", "http://localhost:3000/app", "https://[::1]:3000", "[::1]:3000", "HTTP://LOCALHOST:3000", "http://127.0.0.2:3000"]) assert.equal(isLocalUpstream(up), true, up);
+  for (const up of ["http://10.0.0.5:3000", "http://remote.test:3000", "http://localhost.evil.test:3000", "http://127.0.0.1.evil.test:3000", "http://[2001:db8::1]:3000", "unix:/run/app.sock", "http://localhost", "", null, undefined]) assert.equal(isLocalUpstream(up), false, String(up));
+  const app = info({ id: "api", spec: spec({ port: 3000 }) });
+  assert.equal(deployOf(site({ upstream: "http://127.0.0.1:3000" }), [app]), app);
+  assert.equal(deployOf(site({ upstream: "127.0.0.1:3000" }), [app]), app, "a scheme-less upstream is the same");
+  assert.equal(deployOf(site({ upstream: "http://[::1]:3000" }), [app]), app);
+  assert.equal(deployOf(site({ upstream: "http://10.0.0.5:3000" }), [app]), null, "the same port on another machine is not this app");
+});
+
+test("a website forwarding to several upstreams stands for none of them", () => {
+  const app = info({ id: "api", spec: spec({ port: 3000 }) });
+  const pool = site({ upstream: "http://127.0.0.1:3000", upstreamCount: 3 } as Partial<Site>);
+  assert.deepEqual(siteCandidates(pool, [app]), []);
+  assert.equal(deployOf(site({ upstream: "http://127.0.0.1:3000", upstreamCount: 1 } as Partial<Site>), [app]), app);
+  assert.equal(deployOf(site({ upstream: "http://127.0.0.1:3000" }), [app]), app, "an older server does not say: one");
+  // the explicit marker is the user's own link, and still holds
+  assert.equal(deployOf(site({ deploymentId: "api", upstreamCount: 2 } as Partial<Site>), [app]), app);
+});
+
+test("a lost connection is said to be one, and not to mean the work did not run", () => {
+  for (const log of ["client_loop: send disconnect: Broken pipe", "Connection reset by peer", "ssh: connect to host x port 22: Connection timed out", "Connection to 203.0.113.7 closed.", "process exited with status 255"]) {
+    const e = explainFailure(log);
+    assert.equal(e?.id, "connection", log);
+    assert.equal(`${e!.title}. ${e!.detail}`, "Connection lost. The server may still be running this: check History before running it again.");
+  }
+  assert.equal(explainFailure("", 255)?.id, "connection", "ssh's own exit status");
+  assert.equal(explainFailure("", 1), null);
+  // a specific cause in the log wins over the generic one
+  assert.equal(explainFailure("sh: 1: composer: not found\nConnection to x closed.")?.id, "notfound");
+  assert.equal(explainFailure("The build step failed.\nnpm ERR! 255 errors")?.id ?? null, null);
 });

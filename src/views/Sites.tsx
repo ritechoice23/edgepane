@@ -8,9 +8,11 @@ import { BrandIcon, UiIcon } from "../components/Icons.tsx";
 import { JobPanel, useJob } from "../components/Job.tsx";
 import Modal from "../components/Modal.tsx";
 import { useToast } from "../components/Toast.tsx";
-import { siteCandidates, deployOf, explainFailure, failedStage, previewName, shortSha, slugify, summarize, withoutSite, workDir } from "../lib/deploy.ts";
+import { explainFailure, failedStage, isLocalUpstream, previewName, shortSha, slugify, workDir } from "../lib/deploy.ts";
 import { copyText } from "../lib/clipboard.ts";
 import { ago } from "../lib/format.ts";
+import { buildRows, busyReason, keepDraft, launchTarget, linkSites, needsSudoFor, pickSel, selKey, staleLink, viewOf } from "../lib/links.ts";
+import type { Held, Row, Sel } from "../lib/links.ts";
 import { upstreamPort } from "../lib/pm2.ts";
 import { openWebsiteWorkspace } from "../lib/related.ts";
 import type { AppViewProps } from "../os/registry.tsx";
@@ -22,6 +24,7 @@ import type { CloneReq } from "./sites/CloneSheet.tsx";
 import type { Target } from "./sites/inspect.ts";
 import NewWebsite, { domainInput } from "./sites/NewWebsite.tsx";
 import { domainDefaults, type DomainTarget } from "../lib/domainTarget.ts";
+import { Notice } from "./sites/parts.tsx";
 import type { Ctx } from "./sites/parts.tsx";
 import Plain from "./sites/Plain.tsx";
 import Project from "./sites/Project.tsx";
@@ -30,29 +33,12 @@ import Setup from "./sites/Setup.tsx";
 import { KIND_LABEL, siteName } from "./sites/Web.tsx";
 import type { Web } from "./sites/Web.tsx";
 
-/** What is selected in the list. */
-type Sel =
-  | { k: "site"; id: string }
-  /** a project that has code on the server but no website yet */
-  | { k: "deploy"; id: string }
-  /** the review of what was found, before deploys are set up for a website */
-  | { k: "setup"; siteId: string }
-  /** the same, for a folder with no website */
-  | { k: "folder"; target: Target };
-
-interface Row {
-  key: string;
-  sel: Sel;
-  name: string;
-  sub: string;
-  tone: "" | "ok" | "warn" | "bad";
-  off: boolean;
-}
+const AMBIGUOUS = "More than one website or project could be this one, so EdgePane will not make another website for it. Review the web server configuration first.";
 
 const base = (p: string) => p.replace(/\/+$/, "").split("/").pop() || "";
 
 /** Everything about a website on one server: where it is served, what it runs, how it gets its code and how to go back. */
-export default function Sites({ session, active, elevated, openApp, openSettings, setTitle, siteId, newSite, deploy: launch, n }: AppViewProps) {
+export default function Sites({ session, active, elevated, openApp, openSettings, setTitle, guard, siteId, newSite, deploy: launch, n }: AppViewProps) {
   const id = session.id;
   const toast = useToast();
   const [info, setInfo] = useState<SitesInfo | null>(null);
@@ -99,32 +85,52 @@ export default function Sites({ session, active, elevated, openApp, openSettings
   const [adding, setAdding] = useState<DomainTarget | null | false>(false);
   const [toggling, setToggling] = useState<string | null>(null);
   const [loadedAt, setLoadedAt] = useState(0);
+  /** where a finished job left something the user may want, when they were busy elsewhere */
+  const [followUp, setFollowUp] = useState<{ text: string; sel: Sel; tab: Tab } | null>(null);
   const thenRef = useRef<((ok: boolean) => void) | null>(null);
+  // the latest of these, for callbacks that outlive the render that made them (a job's end, a response, a confirm dialog)
+  const dirtyRef = useRef(false);
+  dirtyRef.current = dirty;
+  const selRef = useRef<Sel | null>(null);
+  selRef.current = sel;
+  /** a job was started and the render that shows it has not happened yet */
+  const jobLock = useRef(false);
+  /** a direct change (switch, domain, delete, restore) is in flight */
+  const opRef = useRef(false);
+  const heldRef = useRef<Held | null>(null);
+  const targetRef = useRef<{ sel: string; target: Target } | null>(null);
 
   const sites = useMemo(() => info?.sites ?? [], [info]);
   const list = useMemo(() => deploys ?? [], [deploys]);
   const webServers = useMemo(() => info?.servers.filter((s) => s.name !== "caddy") ?? [], [info]);
   const ready = !!info && !!deploys;
 
-  const generation = useRef(0);
+  // A slow scan must not leave the window empty: an answer is shown unless a newer one already was.
+  const loads = useRef({ made: 0, applied: 0, inflight: 0 });
   const load = useCallback(async () => {
-    const request = ++generation.current;
+    const request = ++loads.current.made;
+    loads.current.inflight++;
     try {
       const [d, i, c] = await Promise.all([api.deployStatus(id), api.sitesList(id), api.certsScan(id).then((r) => r.certs).catch(() => [] as Cert[])]);
-      if (request !== generation.current) return { d, s: i.sites };
-      setDeploys(d);
-      setInfo(i);
-      setCerts(c);
-      setError("");
-      setLoadedAt(Date.now());
+      if (request > loads.current.applied) {
+        loads.current.applied = request;
+        setDeploys(d);
+        setInfo(i);
+        setCerts(c);
+        setError("");
+        setLoadedAt(Date.now());
+      }
       return { d, s: i.sites };
     } catch (e) {
-      if (request === generation.current) setError(errText(e));
+      if (request > loads.current.applied) setError(errText(e));
       return null;
+    } finally {
+      loads.current.inflight--;
     }
   }, [id]);
 
   const { job: rawJob, running, start, dismiss, panel } = useJob((ok) => {
+    jobLock.current = false;
     void load();
     const t = thenRef.current;
     thenRef.current = null;
@@ -139,9 +145,15 @@ export default function Sites({ session, active, elevated, openApp, openSettings
   useEffect(() => {
     if (!active) return;
     void load();
-    const t = setInterval(() => !document.hidden && void load(), 15000);
+    // not while the last look is still going: on a big server it can take longer than the interval
+    const t = setInterval(() => !document.hidden && loads.current.inflight === 0 && void load(), 15000);
     return () => clearInterval(t);
   }, [active, load]);
+
+  // closing the window, the workspace or the connection must not drop a draft without asking
+  useEffect(() => {
+    guard(() => !dirtyRef.current || confirm("Discard unsaved website changes?"));
+  }, [guard]);
 
   // a search hit or another window's link to one website
   useEffect(() => {
@@ -153,13 +165,15 @@ export default function Sites({ session, active, elevated, openApp, openSettings
 
   // the Node apps window asks for a domain in front of an app that already runs
   useEffect(() => {
-    if (newSite && !dirty) setAdding({ name: newSite.name || (newSite.port ? `app-${newSite.port}` : "app"), port: newSite.port, kind: "proxy" });
+    if (!newSite) return;
+    if (dirty) return void toast("Save or discard your unsaved changes, then add the domain again.", "error");
+    setAdding({ name: newSite.name || (newSite.port ? `app-${newSite.port}` : "app"), port: newSite.port, kind: "proxy" });
   }, [newSite, n]);
 
   // a link to one deploy, or to a folder to set deploys up for
   useEffect(() => {
     if (!launch || !ready || (dirty && !confirm("Discard unsaved changes to open another deployment?"))) return;
-    const d = list.find((x) => (launch.id && x.id === launch.id) || (launch.root && x.spec?.dir === launch.root));
+    const d = launchTarget(list, launch);
     if (d) {
       setSel({ k: "deploy", id: d.id });
       setTab("overview");
@@ -174,55 +188,14 @@ export default function Sites({ session, active, elevated, openApp, openSettings
   }, [n, ready]);
 
   // ---- what each row of the list stands for
-  const orphans = useMemo(() => withoutSite(list, sites), [list, sites]);
-  const rows: Row[] = useMemo(() => {
-    const t = q.trim().toLowerCase();
-    const out: Row[] = [];
-    for (const s of sites) {
-      const d = deployOf(s, list);
-      if (t && ![s.name, ...s.domains, s.root, d?.id, d?.spec?.repo, d?.spec?.framework, d?.branch].join(" ").toLowerCase().includes(t)) continue;
-      const sm = d ? summarize(d) : null;
-      let sub: string;
-      let tone: Row["tone"] = "ok";
-      if (d && sm) {
-        tone = sm.tone;
-        sub = sm.tone === "bad" || sm.tone === "warn" ? sm.label : d.head ? `${d.branch || d.spec?.branch || "main"} · ${shortSha(d.head)}${d.last && sm.tone === "ok" ? ` · ${ago(d.last.at)}` : ""}` : sm.label;
-      } else {
-        sub = `${KIND_LABEL[s.kind] ?? s.kind}${s.ssl ? " · HTTPS" : ""}`;
-      }
-      out.push({ key: `w:${s.id}`, sel: { k: "site", id: s.id }, name: siteName(s), sub: s.enabled ? sub : `Off · ${sub}`, tone: s.enabled ? tone : "", off: !s.enabled });
-    }
-    for (const d of orphans) {
-      if (t && ![d.id, d.spec?.repo, d.spec?.framework, d.branch].join(" ").toLowerCase().includes(t)) continue;
-      const sm = summarize(d);
-      out.push({ key: `d:${d.id}`, sel: { k: "deploy", id: d.id }, name: d.id, sub: `No domain yet · ${sm.label}`, tone: sm.tone, off: false });
-    }
-    return out.filter(r => {
-      if (statusFilter === "attention") return r.tone === "bad" || r.tone === "warn";
-      if (statusFilter === "off") return r.off;
-      if (statusFilter === "unlinked") return r.key.startsWith("d:");
-      return true;
-    }).sort((a, b) => {
-      const group = Number(b.key.startsWith("w:")) - Number(a.key.startsWith("w:"));
-      const pinned = Number(pins.includes(b.key)) - Number(pins.includes(a.key));
-      const attention = (r: Row) => Number(r.tone === "bad" || r.tone === "warn");
-      return group || pinned || (order === "name" ? a.name.localeCompare(b.name) : order === "attention" ? attention(b) - attention(a) : 0);
-    });
-  }, [sites, list, orphans, q, statusFilter, order, pins]);
+  const links = useMemo(() => linkSites(sites, list), [sites, list]);
+  const rows: Row[] = useMemo(
+    () => buildRows(sites, list, { query: q, filter: statusFilter, order, pins, siteName, kindLabel: (k) => KIND_LABEL[k] ?? k }),
+    [sites, list, q, statusFilter, order, pins],
+  );
 
   // ---- what the detail pane shows
-  const view = useMemo(() => {
-    if (!sel) return null;
-    if (sel.k === "folder") return { mode: "setup" as const, site: null, deploy: null, key: `f:${sel.target.root}` };
-    if (sel.k === "setup") return { mode: "setup" as const, site: sites.find((s) => s.id === sel.siteId) ?? null, deploy: null, key: `w:${sel.siteId}` };
-    if (sel.k === "site") {
-      const site = sites.find((s) => s.id === sel.id) ?? null;
-      return { mode: "view" as const, site, deploy: site ? deployOf(site, list) : null, key: `w:${sel.id}` };
-    }
-    const deploy = list.find((d) => d.id === sel.id) ?? null;
-    const site = deploy ? sites.find((s) => deployOf(s, list)?.id === deploy.id) ?? null : null;
-    return { mode: "view" as const, site, deploy, key: site ? `w:${site.id}` : `d:${sel.id}` };
-  }, [sel, sites, list]);
+  const view = useMemo(() => viewOf(sel, sites, list), [sel, sites, list]);
 
   // with nothing chosen, show the first one
   useEffect(() => {
@@ -231,23 +204,48 @@ export default function Sites({ session, active, elevated, openApp, openSettings
     setTab("overview");
   }, [rows, sel]);
 
-  const current = view?.mode === "view" ? view.deploy : null;
+  // once they are looking at it, a pointer to what a job made has done its work
+  useEffect(() => {
+    if (followUp && selKey(sel) === selKey(followUp.sel)) setFollowUp(null);
+  }, [sel, followUp]);
+
+  // while the user is editing, the project stays what it was when they started, whatever one read of the server says
+  const wanted = view?.mode === "view" ? view.deploy : null;
+  const kept = keepDraft({ sel: selKey(sel), current: wanted, held: heldRef.current, dirty });
+  heldRef.current = kept.held;
+  const current = kept.shown;
+
+  const busy = running || !!error || savingAlias || deleting || restoring || !!toggling;
+  const latest = useRef({ error: "", running: false, changing: false });
+  latest.current = { error, running, changing: savingAlias || deleting || restoring || !!toggling };
+  /** True (after saying why) when a change cannot start now. Reads the latest state, so a callback from an older render is refused too. */
+  const guardBusy = (): boolean => {
+    const why = busyReason({ error: latest.current.error, running: latest.current.running || jobLock.current, changing: latest.current.changing || opRef.current });
+    if (why) toast(why, "error");
+    return !!why;
+  };
+
+  /** Run a job in the output drawer. False when it was refused, so a sheet that asked for it can stay open. */
+  const startJob = (title: string, begin: (jobId: string) => Promise<unknown>, then?: (ok: boolean) => void, retryable = false, at?: { key: string; subject: string }): boolean => {
+    if (guardBusy()) return false;
+    jobLock.current = true;
+    setJobSite(at?.key ?? view?.key ?? "");
+    thenRef.current = then ?? null;
+    setMode("normal");
+    setStream((x) => x + 1);
+    setOut(null);
+    start((at?.subject ?? (view?.site ? siteName(view.site) : current?.id || session.label)) + " · " + title, begin, undefined, retryable).catch(() => { jobLock.current = false; });
+    return true;
+  };
+
   const ctx: Ctx = {
     id,
     session,
     elevated,
     openApp,
     toast,
-    busy: running || !!error || savingAlias || deleting || !!toggling,
-    job: (title, begin, then, retryable = false) => {
-      if (running || error) return toast(error ? "Refresh the server before making changes." : "Another website operation is already running.", "error");
-      setJobSite(view?.key ?? "");
-      thenRef.current = then ?? null;
-      setMode("normal");
-      setStream(n => n + 1);
-      setOut(null);
-      void start((view?.site ? siteName(view.site) : current?.id || session.label) + " · " + title, begin, undefined, retryable);
-    },
+    busy,
+    job: (title, begin, then, retryable = false) => void startJob(title, begin, then, retryable),
     showLog: (title, text) => {
       if (running) return toast("Wait for the current task to finish before opening a saved log.");
       setMode("normal");
@@ -264,13 +262,28 @@ export default function Sites({ session, active, elevated, openApp, openSettings
     return { deploymentId: d.id, name: d.id, root: workDir(s), subdir: s.publishDir || undefined, kind: s.serve === "php-fpm" ? "php" : "static" };
   };
 
+  /** Go to what a finished job made. If the user has moved on, or has edits to keep, say where it is instead of taking the view away. */
+  const arrive = (to: Sel, to_tab: Tab, text: string, started: string, draftIsTheJob = false) => {
+    if (selKey(selRef.current) === started && (draftIsTheJob || !dirtyRef.current)) {
+      setSel(to);
+      setTab(to_tab);
+      setFollowUp(null);
+      return;
+    }
+    setFollowUp({ text, sel: to, tab: to_tab });
+    toast(text);
+  };
+
   const toggle = async (s: Site) => {
+    if (guardBusy()) return;
+    opRef.current = true;
     setToggling(s.id);
     try {
       toast(await api.siteToggle(id, s.server, s.name, !s.enabled));
     } catch (e) {
       toast(errText(e), "error");
     }
+    opRef.current = false;
     setToggling(null);
     void load();
   };
@@ -281,7 +294,8 @@ export default function Sites({ session, active, elevated, openApp, openSettings
     catch (e) { toast(errText(e), "error"); }
   };
   const restoreSite = async (archive: string, original: string) => {
-    if (error || restoring || !confirm("Restore " + original + " and reload the web server if previously enabled?")) return;
+    if (restoring || guardBusy() || !confirm("Restore " + original + " and reload the web server if previously enabled?")) return;
+    opRef.current = true;
     setRestoring(true);
     try {
       await api.siteRestore(id, archive);
@@ -289,7 +303,7 @@ export default function Sites({ session, active, elevated, openApp, openSettings
       setArchives(null);
       toast("Website configuration restored");
     } catch (e) { toast(errText(e), "error"); }
-    finally { setRestoring(false); }
+    finally { opRef.current = false; setRestoring(false); }
   };
 
   const askDelete = (site: Site) => {
@@ -298,7 +312,8 @@ export default function Sites({ session, active, elevated, openApp, openSettings
     setDeleteSite(site);
   };
   const confirmDelete = async () => {
-    if (error || !deleteSite || deleting || running || confirmation !== siteName(deleteSite)) return;
+    if (!deleteSite || deleting || confirmation !== siteName(deleteSite) || guardBusy()) return;
+    opRef.current = true;
     setDeleting(true);
     try {
       const backup = await api.siteDelete(id, deleteSite.file, deleteSite.domains);
@@ -310,14 +325,16 @@ export default function Sites({ session, active, elevated, openApp, openSettings
     } catch (e) {
       setDeleteError(errText(e));
     } finally {
+      opRef.current = false;
       setDeleting(false);
     }
   };
 
   const alias = info && domainInput(aliasValue, info);
-  const canAddAlias = !error && alias?.valid && !alias.duplicate && !savingAlias && !running;
+  const canAddAlias = alias?.valid && !alias.duplicate && !busy;
   const addAlias = async () => {
-    if (!aliasSite || !alias || !canAddAlias) return;
+    if (!aliasSite || !alias || !canAddAlias || guardBusy()) return;
+    opRef.current = true;
     setSavingAlias(true);
     try {
       await api.siteAddDomain(id, aliasSite.file, aliasSite.domains[0], alias.domain);
@@ -327,16 +344,18 @@ export default function Sites({ session, active, elevated, openApp, openSettings
     } catch (e) {
       setAliasError(errText(e));
     } finally {
+      opRef.current = false;
       setSavingAlias(false);
     }
   };
 
   const changeDomain = async (site: Site, domain: string, action: "primary" | "remove") => {
-    if (savingAlias || running) return;
+    if (guardBusy()) return;
     const message = action === "remove"
       ? "Remove " + domain + " from " + siteName(site) + "? DNS and certificates will stay unchanged."
       : "Make " + domain + " primary? The previous address will stay connected. This does not create a redirect.";
     if (!confirm(message)) return;
+    opRef.current = true;
     setSavingAlias(true);
     try {
       await api.siteAddDomain(id, site.file, site.domains[0], domain, action);
@@ -344,10 +363,10 @@ export default function Sites({ session, active, elevated, openApp, openSettings
       toast(action === "remove" ? "Domain removed" : "Primary domain changed");
     } catch (e) {
       toast(errText(e), "error");
-    } finally { setSavingAlias(false); }
+    } finally { opRef.current = false; setSavingAlias(false); }
   };
 
-  const webFor = (site: Site | null, d: DeployInfo | null): Web => ({
+  const webFor = (site: Site | null, d: DeployInfo | null, ambiguous = false): Web => ({
     site,
     certs,
     canHost: webServers.length > 0,
@@ -359,12 +378,14 @@ export default function Sites({ session, active, elevated, openApp, openSettings
     changeDomain,
     onChanged: () => void load(),
     onFreeAddress: (ip, allowIp) => {
-      if (!d?.spec || !info) return;
+      if (ambiguous) return toast(AMBIGUOUS, "error");
+      if (!d?.spec || !info) return toast("This project's settings could not be read. Refresh, then try again.", "error");
       const t = domainFor(d);
       const domain = previewName(d.id, ip);
+      if (!domain) return toast("A free address cannot be made from this server's address. Add a domain instead.", "error");
       const { name, preferred, servers } = domainDefaults(t, info);
       const server = preferred ?? servers[0];
-      if (!domain || !server) return;
+      if (!server) return toast("Install Nginx or Apache first: a free address needs a web server to serve it.", "error");
       const proxy = t.kind === "proxy";
       create({ name, domain, server, kind: t.kind, deploymentId: t.deploymentId, port: proxy ? t.port ?? null : null, root: proxy ? null : t.root, subdir: proxy ? null : t.subdir || null, allowIp });
     },
@@ -373,21 +394,23 @@ export default function Sites({ session, active, elevated, openApp, openSettings
         setAliasValue("");
         setAliasError("");
         setAliasSite(site);
-      } else if (d?.spec) setAdding(domainFor(d));
+      } else if (ambiguous) toast(AMBIGUOUS, "error");
+      else if (d?.spec) setAdding(domainFor(d));
+      else toast("This project's settings could not be read. Refresh, then try again.", "error");
     },
   });
 
-  const deployNow = (d: { id: string; spec: { owner: string } | null }) => d.spec && ctx.job(`Deploying ${d.id}`, (jid) => api.deployRun(id, jid, d.id, d.spec!.owner));
-  const restart = (d: DeployInfo) => d.spec && ctx.job(`Restarting ${d.id}`, (jid) => api.deployRestart(id, jid, d.id, d.spec!.owner));
-
-  /** The row that stands for a deploy: its website when it has one. */
-  const pick = (deployId: string, s: Site[], d: DeployInfo[]): Sel => {
-    const dep = d.find((x) => x.id === deployId);
-    const site = dep && s.find((x) => deployOf(x, d)?.id === dep.id);
-    return site ? { k: "site", id: site.id } : { k: "deploy", id: deployId };
+  const deployNow = (d: { id: string; spec: { owner: string } | null }) => {
+    if (!d.spec) return toast("This project's settings could not be read, so it cannot be deployed.", "error");
+    ctx.job(`Deploying ${d.id}`, (jid) => api.deployRun(id, jid, d.id, d.spec!.owner));
+  };
+  const restart = (d: DeployInfo) => {
+    if (!d.spec) return toast("This project's settings could not be read, so it cannot be restarted.", "error");
+    ctx.job(`Restarting ${d.id}`, (jid) => api.deployRestart(id, jid, d.id, d.spec!.owner));
   };
 
   const onCreated = async (newId: string, owner: string, andDeploy: boolean, account: string) => {
+    const started = selKey(selRef.current);
     // the server needs the token before its first fetch, so it goes first
     let accessReady = true;
     if (account) {
@@ -398,49 +421,50 @@ export default function Sites({ session, active, elevated, openApp, openSettings
         toast(`The site is set up, but it could not be given access to the repository: ${errText(e)}`, "error");
       }
     }
-    void load().then((r) => {
-      if (r) setSel(pick(newId, r.s, r.d));
-      setTab("overview");
-    });
-    if (andDeploy && accessReady) ctx.job(`Deploying ${newId}`, (jid) => api.deployRun(id, jid, newId, owner));
+    const looked = load();
+    const deployed = andDeploy && accessReady && startJob(`Deploying ${newId}`, (jid) => api.deployRun(id, jid, newId, owner), undefined, false, { key: `d:${newId}`, subject: newId });
+    const r = await looked;
+    const to = r ? pickSel(newId, r.s, r.d) : ({ k: "deploy", id: newId } as Sel);
+    // what made the view unsaved is the draft that was just saved, so only a move to another selection counts
+    arrive(to, "overview", `${newId} is set up on the server. Open it to deploy.`, started, true);
+    // the help for a failed first deploy belongs to the project's own row, which is not the setup view the job started from
+    if (deployed && r) setJobSite(viewOf(to, r.s, r.d)?.key ?? `d:${newId}`);
   };
 
   const go = (r: CloneReq) => {
-    setCloning(null);
+    const started = selKey(selRef.current);
     const name = base(r.dir);
-    ctx.job("Getting the code", (jid) => api.deployClone(id, jid, r.repo, r.branch, r.dir, r.owner, r.account, r.isolated), (ok) => {
+    const ok = startJob("Getting the code", (jid) => api.deployClone(id, jid, r.repo, r.branch, r.dir, r.owner, r.account, r.isolated), (ok) => {
       if (!ok) return;
-      setSel({ k: "folder", target: { root: r.dir, name, port: null, owner: r.owner, repo: r.repo, account: r.account ?? undefined, appDir: r.appDir } });
-      setTab("settings");
+      arrive({ k: "folder", target: { root: r.dir, name, port: null, owner: r.owner, repo: r.repo, account: r.account ?? undefined, appDir: r.appDir } }, "settings", `The code for ${name} is on the server. Open it to set up deploys.`, started);
     });
+    if (ok) setCloning(null);
   };
 
   const create = (site: NewSite) => {
-    setAdding(false);
-    ctx.job(`Creating ${site.name}`, (jid) => api.siteCreate(id, jid, site), (ok) => {
+    const started = selKey(selRef.current);
+    const ok = startJob(`Creating ${site.name}`, (jid) => api.siteCreate(id, jid, site), (ok) => {
       if (!ok) return;
       void load().then((r) => {
         const s = r?.s.find((x) => x.server === site.server && (x.name === site.name || x.name === site.name + ".conf"));
-        if (s) {
-          setSel({ k: "site", id: s.id });
-          setTab("overview");
-        }
+        if (s) arrive({ k: "site", id: s.id }, "overview", `${site.domain || site.name} is ready. Open it to see the website.`, started);
       });
     });
+    if (ok) setAdding(false);
   };
 
   const confirmRollback = () => {
     const { d, row } = rollback!;
+    if (!startJob(`Rolling ${d.id} back to ${shortSha(row.sha)}`, (jid) => api.deployRollback(id, jid, d.id, d.spec!.owner, row.sha))) return;
     setRollback(null);
     setTab("overview");
-    ctx.job(`Rolling ${d.id} back to ${shortSha(row.sha)}`, (jid) => api.deployRollback(id, jid, d.id, d.spec!.owner, row.sha));
   };
   const confirmRemove = () => {
     const d = removing!;
-    setRemoving(null);
-    ctx.job(`Removing the deploy setup of ${d.id}`, (jid) => api.deployRemove(id, jid, d.id), (ok) => {
+    if (!startJob(`Removing the deploy setup of ${d.id}`, (jid) => api.deployRemove(id, jid, d.id), (ok) => {
       if (ok) setTab("overview");
-    });
+    })) return;
+    setRemoving(null);
   };
 
   const choose = (s: Sel) => {
@@ -452,7 +476,7 @@ export default function Sites({ session, active, elevated, openApp, openSettings
   };
 
   const setUp = (s: Site) => {
-    setSel({ k: "setup", siteId: s.id });
+    if (!choose({ k: "setup", siteId: s.id })) return;
     setTab("settings");
   };
 
@@ -461,16 +485,19 @@ export default function Sites({ session, active, elevated, openApp, openSettings
     if (error) return;
     if (!choose(r.sel)) return;
     const s = r.sel.k === "site" ? sites.find((x) => x.id === (r.sel as { id: string }).id) ?? null : null;
-    const d = s ? deployOf(s, list) : r.sel.k === "deploy" ? list.find((x) => x.id === (r.sel as { id: string }).id) ?? null : null;
+    const link = s ? links.of(s) : null;
+    const d = link ? link.deploy : r.sel.k === "deploy" ? list.find((x) => x.id === (r.sel as { id: string }).id) ?? null : null;
     const dir = s?.root ?? d?.spec?.dir;
+    // a removed setup leaves its id in the website's configuration, so it needs its own way back in
+    const canSetUp = !!s && !d && link!.candidates.length === 0 && (!s.deploymentId || staleLink(s, list));
     setMenu({
       x: e.clientX,
       y: e.clientY,
       items: [
         { label: pins.includes(r.key) ? "Unpin" : "Pin to top", run: () => togglePin(r.key) },
         { sep: true },
-        d && { label: "Deploy now", hint: "Ctrl+Enter", disabled: running || dirty || !d.spec, run: () => deployNow(d) },
-        d && { label: "Restart", disabled: running || dirty || !d.spec || d.spec.supervisor === "none" || d.spec.serve !== "process", run: () => restart(d) },
+        d && { label: "Deploy now", hint: "Ctrl+Enter", disabled: busy || dirty || !d.spec, run: () => deployNow(d) },
+        d && { label: "Restart", disabled: busy || dirty || !d.spec || d.spec.supervisor === "none" || d.spec.serve !== "process", run: () => restart(d) },
         d && { sep: true },
         s && { label: "Open the config", run: () => openApp("editor", { path: s.file }) },
         s && { label: "Open the config beside its logs", run: () => openWebsiteWorkspace(s, openApp) },
@@ -478,12 +505,12 @@ export default function Sites({ session, active, elevated, openApp, openSettings
         !!dir && { label: "Open the folder in Files", run: () => openApp("files", { startPath: dir }) },
         !!dir && { label: "Open a terminal here", run: () => openApp("terminal", { cwd: dir }) },
         s?.canToggle && { sep: true },
-        s?.canToggle && { label: s.enabled ? "Turn off" : "Turn on", disabled: toggling === s.id, run: () => void toggle(s) },
-        s?.enabled && { label: s.ssl ? "Certificates…" : "Add HTTPS…", disabled: running, run: () => secure(s) },
+        s?.canToggle && { label: s.enabled ? "Turn off" : "Turn on", disabled: busy, run: () => void toggle(s) },
+        s?.enabled && { label: s.ssl ? "Certificates…" : "Add HTTPS…", disabled: busy, run: () => secure(s) },
         (s && !d) || d ? { sep: true } : null,
-        s && !s.deploymentId && !d && siteCandidates(s, list).length === 0 && { label: "Set up deploys…", run: () => setUp(s) },
-        d && { label: "Remove deploy setup…", danger: true, disabled: running, run: () => setRemoving(d) },
-        s && { label: "Delete website", danger: true, disabled: running || toggling === s.id, run: () => askDelete(s) },
+        canSetUp && { label: "Set up deploys…", run: () => setUp(s!) },
+        d && { label: "Remove deploy setup…", danger: true, disabled: busy, run: () => setRemoving(d) },
+        s && { label: "Delete website", danger: true, disabled: busy, run: () => askDelete(s) },
       ],
     });
   };
@@ -501,11 +528,15 @@ export default function Sites({ session, active, elevated, openApp, openSettings
   const onKey = (e: ReactKeyboardEvent) => {
     if (e.defaultPrevented || e.nativeEvent.isComposing || (e.target as HTMLElement).closest("input, textarea, select, [contenteditable], [role=dialog]")) return;
     if (error || archives || deleteSite || removing || rollback || securing || cloning || aliasSite || adding !== false) return;
-    if ((e.ctrlKey || e.metaKey) && e.key === "Enter" && current && !running && !dirty) {
+    const mod = e.ctrlKey || e.metaKey;
+    // only where the user is working with the list or with the Deploy button: a stray Ctrl+Enter elsewhere must not start a deploy
+    if (mod && e.key === "Enter" && current && (e.target as HTMLElement).closest(".dp-list, .dp-toolbar, button[title*='Ctrl+Enter']")) {
       e.preventDefault();
+      if (dirty) return void toast("Save or discard your unsaved changes before deploying.", "error");
+      if (current.spec && needsSudoFor(current.spec.owner, session.user, elevated, session.isRoot) && !confirm(`Deploying as ${current.spec.owner} needs administrator rights, and Sudo is off in the top bar. Try anyway?`)) return;
       deployNow(current);
     }
-    if (!running && !dirty && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "n") {
+    if (!busy && !dirty && mod && e.key.toLowerCase() === "n") {
       e.preventDefault();
       setCloning({});
     }
@@ -523,10 +554,44 @@ export default function Sites({ session, active, elevated, openApp, openSettings
     });
   };
 
-  const help = job?.done && job.code !== 0 ? explainFailure(job.text) : null;
+  // ---- what the user should know about the selection that the pane itself does not say
+  const notices: ReactNode[] = [];
+  if (kept.stale) notices.push(<Notice key="changed" tone="warn">This project changed on the server while you were editing it. Your edits are kept here: save or discard them, then refresh to see the new state.</Notice>);
+  if (view?.mode === "view" && current && view.users > 1) notices.push(<Notice key="shared">{view.users} websites use {current.id}. Changes to the project apply to all of them; showing {view.site ? siteName(view.site) : current.id}.</Notice>);
+  if (view?.mode === "view" && view.site && !current && staleLink(view.site, list)) notices.push(
+    <Notice key="gone" tone="warn" action={<button className="btn sm" disabled={busy} onClick={() => setUp(view.site!)}>Set up deploys…</button>}>
+      This website still names the deployment <b className="mono">{view.site.deploymentId}</b>, which is no longer on the server. Set deploys up again to link them.
+    </Notice>,
+  );
+  if (view?.mode === "view" && view.ambiguous && current && !view.site) notices.push(<Notice key="ambiguous" tone="warn">{AMBIGUOUS}</Notice>);
+  if (followUp) notices.push(
+    <Notice key="follow" action={<span className="dp-actions">
+      <button className="btn sm" onClick={() => { if (choose(followUp.sel)) { setTab(followUp.tab); setFollowUp(null); } }}>Open</button>
+      <button className="btn sm ghost" onClick={() => setFollowUp(null)}>Dismiss</button>
+    </span>}>{followUp.text}</Notice>,
+  );
+
+  const help = job?.done && job.code !== 0 ? explainFailure(job.text, job.code) : null;
   const stage = job?.done && job.code !== 0 ? failedStage(job.text) : null;
   const trouble = rows.filter((r) => r.tone === "bad" || r.tone === "warn").length;
   const live = sites.filter((s) => s.enabled).length;
+
+  // what a setup looks at. Once the user has edited it, it stays what it was: a re-read of the server must not restart the inspection and drop the draft.
+  let setupTarget: Target | null = null;
+  if (view?.mode === "setup") {
+    const s = view.site;
+    const key = selKey(sel);
+    const held = targetRef.current;
+    if (dirty && held && held.sel === key) setupTarget = held.target;
+    else if (sel?.k === "folder") setupTarget = sel.target;
+    else if (s) {
+      // a website whose setup was removed still names it: setting up again under that name links the two again
+      const name = s.deploymentId && staleLink(s, list) ? s.deploymentId : slugify(s.domains[0] || s.name);
+      // only a program on this server itself can be what listens on the port; a remote upstream is somebody else's
+      setupTarget = { root: s.root ?? "", name, port: isLocalUpstream(s.upstream) ? upstreamPort(s.upstream) : null };
+    }
+    targetRef.current = setupTarget ? { sel: key, target: setupTarget } : null;
+  } else targetRef.current = null;
 
   // ------------------------------------------------------------------------------ the detail pane
   let detail: ReactNode;
@@ -543,20 +608,19 @@ export default function Sites({ session, active, elevated, openApp, openSettings
     );
   } else if (!ready) {
     detail = <p className="hint dp-pad">Looking for websites on this server…</p>;
-  } else if (view?.mode === "setup") {
-    const s = view.site;
-    const target: Target = sel?.k === "folder" ? sel.target : { root: s?.root ?? "", name: s ? slugify(s.domains[0] || s.name) : "", port: s ? upstreamPort(s.upstream) : null };
-    detail = <Setup onDirty={setDirty} key={view.key} ctx={ctx} target={target} taken={list.map((d) => d.id)} tab={tab} setTab={setTab} web={webFor(s, null)} onCreated={onCreated} onReload={() => void load()} onClone={(dir) => setCloning({ dir, owner: target.owner })} />;
+  } else if (setupTarget) {
+    const target = setupTarget;
+    detail = <Setup onDirty={setDirty} key={view!.key} ctx={ctx} target={target} taken={list.map((d) => d.id)} tab={tab} setTab={setTab} web={webFor(view!.site, null)} onCreated={onCreated} onReload={() => void load()} onClone={(dir) => setCloning({ dir, owner: target.owner })} />;
   } else if (current && !current.spec) {
     detail = <div className="empty-state"><h3>Cannot read deployment settings for {current.id}</h3>
       <p>Check the saved configuration and permissions, then refresh.</p>
       <button className="btn" onClick={() => void load()}>Refresh</button>
     </div>;
   } else if (view && current) {
-    detail = <Project onDirty={setDirty} key={current.id} ctx={ctx} info={current} initial={null} onRemove={() => setRemoving(current)} onRestart={() => restart(current)} web={webFor(view.site, current)} tab={tab} setTab={setTab} onDeploy={() => deployNow(current)} onRollback={(row) => setRollback({ d: current, row })} onCreated={onCreated} onReload={() => void load()} />;
+    detail = <Project onDirty={setDirty} key={current.id} ctx={ctx} info={current} initial={null} onRemove={() => setRemoving(current)} onRestart={() => restart(current)} web={webFor(view.site, current, view.ambiguous)} tab={tab} setTab={setTab} onDeploy={() => deployNow(current)} onRollback={(row) => setRollback({ d: current, row })} onCreated={onCreated} onReload={() => void load()} />;
   } else if (view?.site) {
     const site = view.site;
-    detail = <Plain tab={tab} setTab={setTab} key={view.key} ctx={ctx} web={webFor(site, null)} matches={siteCandidates(site, list).map(d => d.id)} review={id => { setSel({ k: "deploy", id }); setTab("overview"); }} onSetUp={() => setUp(site)} />;
+    detail = <Plain tab={tab} setTab={setTab} key={view.key} ctx={ctx} web={webFor(site, null)} matches={links.of(site).candidates.map(d => d.id)} review={id => { setSel({ k: "deploy", id }); setTab("overview"); }} onSetUp={() => setUp(site)} />;
   } else if (sel) {
     detail = (
       <div className="empty-state">
@@ -606,7 +670,7 @@ export default function Sites({ session, active, elevated, openApp, openSettings
   return (
     <div className="dp" onKeyDown={onKey}>
       <div className="dp-toolbar" role="toolbar" aria-label="Websites">
-        <button className="btn sm primary" onClick={newMenu} aria-haspopup="menu" disabled={running || dirty} title="A website from a repository, or a blank one (Ctrl+N)">
+        <button className="btn sm primary" onClick={newMenu} aria-haspopup="menu" disabled={busy || dirty} title="A website from a repository, or a blank one (Ctrl+N)">
           <UiIcon name="plus" size={13} stroke={2.2} /> New website
           <UiIcon name="chevronDown" size={11} />
         </button>
@@ -660,6 +724,7 @@ export default function Sites({ session, active, elevated, openApp, openSettings
 
         <main className="dp-main">
           {error && ready && <div className="dp-notice warn" role="alert">Refresh failed. Showing the last known state. {error}</div>}
+          {notices}
           <div className="dp-pane">{detail}</div>
           {(job || out) && (
             <section className={`dp-drawer dp-output-${mode}`} aria-label="Output">
@@ -715,8 +780,7 @@ export default function Sites({ session, active, elevated, openApp, openSettings
           onClose={() => setSecuring(null)}
           onStart={(req) => {
             const name = securing.name;
-            setSecuring(null);
-            ctx.job(`Adding HTTPS to ${name}`, (jid) => api.siteHttps(id, jid, req));
+            if (startJob(`Adding HTTPS to ${name}`, (jid) => api.siteHttps(id, jid, req))) setSecuring(null);
           }}
         />
       )}
@@ -777,13 +841,13 @@ export default function Sites({ session, active, elevated, openApp, openSettings
         <Modal title={`Delete ${siteName(deleteSite)}?`} onClose={deleting ? undefined : () => setDeleteSite(null)}
           footer={<>
             <button className="btn ghost" disabled={deleting} onClick={() => setDeleteSite(null)}>Cancel</button>
-            <button className="btn danger" disabled={!!error || deleting || running || confirmation !== siteName(deleteSite)} onClick={confirmDelete}>
+            <button className="btn danger" disabled={busy || confirmation !== siteName(deleteSite)} onClick={confirmDelete}>
               {deleting ? "Deleting…" : "Delete website"}
             </button>
           </>}>
           <p>This removes all routes in <strong className="mono">{deleteSite.file}</strong> and archives the configuration on the server.</p>
           {!!deleteSite.domains.length && <p>Addresses affected<br /><strong>{deleteSite.domains.join(", ")}</strong></p>}
-          {deployOf(deleteSite, list)?.spec?.autoDeploy && <p className="dp-notice warn">Automatic deployment is enabled. Disable it in Settings first if you want to stop code updates.</p>}
+          {links.of(deleteSite).candidates.some((d) => d.spec?.autoDeploy) && <p className="dp-notice warn">Automatic deployment is enabled. Disable it in Settings first if you want to stop code updates.</p>}
           {deleteSite.root && <p>Retained folder <strong className="mono">{deleteSite.root}</strong></p>}
           <p>Application files, databases, certificates and DNS records stay in place. Running processes and automatic deployments can continue.</p>
           <label>Type <b>{siteName(deleteSite)}</b> to confirm

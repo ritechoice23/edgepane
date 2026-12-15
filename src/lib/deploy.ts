@@ -80,15 +80,27 @@ export function summarize(d: DeployInfo): Summary {
 
 // ------------------------------------------------------------------------ websites and their deploys
 
+/** An upstream on this server itself: only then can a port on it be a program running here. A remote address says nothing about local processes. */
+export const isLocalUpstream = (upstream: string | null | undefined): boolean =>
+  !!upstream && /^(?:https?:\/\/)?(?:localhost|127(?:\.\d{1,3}){3}|\[::1\]):/i.test(upstream.trim());
+
+/** How many upstreams the website forwards to. The server reports it; an older server does not, so an unknown count is one. */
+export const upstreamCountOf = (site: Site): number => {
+  const n = (site as Site & { upstreamCount?: number | null }).upstreamCount;
+  return typeof n === "number" && n > 0 ? n : 1;
+};
+
 /** Only associate a unique routing match. A configuration name alone is not proof of ownership. */
 export function siteCandidates(site: Site, deploys: DeployInfo[]): DeployInfo[] {
   if (site.deploymentId) return deploys.filter(d => d.id === site.deploymentId && d.spec);
   if (site.upstream) {
-    if (!/^(?:https?:\/\/)?(?:localhost|127\.0\.0\.1|\[::1\]):/i.test(site.upstream)) return [];
+    // several upstreams (a load-balanced pool) do not stand for one program
+    if (upstreamCountOf(site) > 1 || !isLocalUpstream(site.upstream)) return [];
     const port = upstreamPort(site.upstream);
     return port ? deploys.filter(d => d.spec?.port === port && ["process", "container"].includes(d.spec.serve)) : [];
   }
-  if (!site.root || !["static", "php"].includes(site.kind)) return [];
+  // a relative root (nginx `root html;`) is relative to the server's prefix, not to any project folder
+  if (!site.root || !site.root.startsWith("/") || !["static", "php"].includes(site.kind)) return [];
   const normal = (path: string) => path.split("/").filter(part => part && part !== ".").join("/");
   const root = normal(site.root);
   const matches = deploys.filter(d => {
@@ -106,8 +118,8 @@ export function deployOf(site: Site, deploys: DeployInfo[]): DeployInfo | null {
 }
 
 export function withoutSite(deploys: DeployInfo[], sites: Site[]): DeployInfo[] {
-  const linked = new Set(sites.map(site => deployOf(site, deploys)));
-  return deploys.filter(d => !linked.has(d));
+  const linked = new Set(sites.map(site => deployOf(site, deploys)?.id));
+  return deploys.filter(d => !linked.has(d.id));
 }
 
 // ------------------------------------------------------------------------ checks (as the server runs them)
@@ -273,6 +285,10 @@ export interface Explain {
   go?: "runtime" | "settings" | "scripts" | "environment";
 }
 
+/** The SSH connection dropped mid-way: ssh's own exit status 255, a reset or closed connection, a broken pipe or a timeout. */
+const CONNECTION_LOST = /\bexit(?:ed)?(?: with)?(?: status| code)? ?:? ?255\b|\bbroken pipe\b|\bconnection (?:was )?(?:lost|closed|reset|timed out)\b|\bconnection to \S+ (?:closed|lost|timed out)|\bpacket_write_wait\b|\b(?:ssh|connection|session)\b.{0,40}timed out/i;
+const CONNECTION_HELP = "The server may still be running this: check History before running it again.";
+
 const RULES: { id: string; test: RegExp; title: string; detail: (m: RegExpExecArray) => string; go?: Explain["go"] }[] = [
   { id: "busy", test: /Another deploy is already running/i, title: "A deploy is already running", detail: () => "Wait for it to finish, then try again." },
   { id: "dirty", test: /local changes to tracked files/i, title: "The folder has changes that are not in Git", detail: () => "Someone edited files on the server. Commit them, or restore them with git checkout, then deploy again. Nothing was overwritten." },
@@ -289,15 +305,18 @@ const RULES: { id: string; test: RegExp; title: string; detail: (m: RegExpExecAr
   { id: "eacces", test: /EACCES|Permission denied/i, title: "The account is not allowed to write there", detail: () => "The folder or a file in it belongs to another account. The deploy runs as the owner chosen in Runtime.", go: "runtime" },
   { id: "health", test: /health check did not pass|is not running\. Last log lines|The app is not running/i, title: "The app started but did not stay up", detail: () => "The new version did not answer, so the old one was put back. Read the last lines of the log above for the reason." },
   { id: "env", test: /(?:Missing|Undefined|Required).{0,40}(?:environment variable|env var)|is not set\b/i, title: "A setting the app needs is missing", detail: () => "Add it in Environment, then deploy again.", go: "environment" },
+  // last: a dropped connection can cut any step short, so every specific cause above is tried first
+  { id: "connection", test: CONNECTION_LOST, title: "Connection lost", detail: () => CONNECTION_HELP },
 ];
 
-/** The first known cause found in a deploy's log, in plain words; null when none matches. */
-export function explainFailure(log: string): Explain | null {
+/** The first known cause found in a deploy's log, in plain words; null when none matches. `code` is the job's exit code: 255 is how ssh reports that it lost the connection. */
+export function explainFailure(log: string, code?: number): Explain | null {
   const text = log.length > 60000 ? log.slice(-60000) : log;
   for (const r of RULES) {
     const m = r.test.exec(text);
     if (m) return { id: r.id, title: r.title, detail: r.detail(m), go: r.go };
   }
+  if (code === 255) return { id: "connection", title: "Connection lost", detail: CONNECTION_HELP };
   return null;
 }
 
