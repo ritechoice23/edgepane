@@ -4,7 +4,7 @@ import { copyText } from "../../lib/clipboard.ts";
 import { ago, dateTime, duration } from "../../lib/format.ts";
 import { resultLabel, resultTone, shortSha, triggerLabel } from "../../lib/deploy.ts";
 import type { DeployInfo, HistoryRow } from "../../types/deploy.ts";
-import type { Ctx } from "./parts.tsx";
+import { SUDO_HINT, adminRequired, type Ctx } from "./parts.tsx";
 
 interface Props {
   ctx: Ctx;
@@ -25,6 +25,12 @@ export default function History({ ctx, info, onRollback, onLog }: Props) {
   const active = visible.find(r => keyOf(r) === selected) ?? visible[0];
   const current = rows.find(r => r.sha && r.sha === info.head && r.result === "ok");
   const canBack = (r: HistoryRow) => !!r.sha && r.sha !== info.head && r.result === "ok";
+  // a roll back runs as the site's account: it needs Sudo unless that is who is signed in
+  const blocked = adminRequired(ctx, info.spec?.owner);
+  const copyCommit = async (sha: string) => {
+    const ok = await copyText(sha);
+    ctx.toast(ok ? "Commit copied" : "Could not copy the commit", ok ? undefined : "error");
+  };
 
   if (!rows.length) return <div className="empty-state dp-pad"><h3>No deployments yet</h3><p>Choose Deploy to run the first one.</p></div>;
 
@@ -62,9 +68,9 @@ export default function History({ ctx, info, onRollback, onLog }: Props) {
             <strong>{active.subject || "No commit message"}</strong>
             <span>{dateTime(active.at)}</span>
             <span>{triggerLabel(active.trigger)} · {duration(active.secs)} · {resultLabel(active.result)}</span>
-            {active.sha && <button className="dp-link" onClick={() => void copyText(active.sha).then(ok => ok && ctx.toast("Commit copied"))}>Copy commit {shortSha(active.sha)}</button>}
+            {active.sha && <button className="dp-link" onClick={() => void copyCommit(active.sha)}>Copy commit {shortSha(active.sha)}</button>}
             <button className="btn sm" disabled={ctx.busy} onClick={() => onLog(active.logId ?? (active === rows[0] ? undefined : active.at))}>View log</button>
-            {canBack(active) && <button className="btn sm" disabled={ctx.busy} onClick={() => onRollback(active)}>Roll back to this version</button>}
+            {canBack(active) && <button className="btn sm" disabled={ctx.busy || blocked} title={blocked ? SUDO_HINT : undefined} onClick={() => onRollback(active)}>Roll back to this version</button>}
           </div>
         </div>}
       {menu && (
@@ -73,10 +79,10 @@ export default function History({ ctx, info, onRollback, onLog }: Props) {
           y={menu.y}
           onClose={() => setMenu(null)}
           items={[
-            { label: "Roll back to this version", disabled: ctx.busy || !canBack(menu.row), run: () => onRollback(menu.row) },
+            { label: "Roll back to this version", disabled: ctx.busy || blocked || !canBack(menu.row), run: () => onRollback(menu.row) },
             { sep: true },
             { label: "Show log", disabled: ctx.busy, run: () => onLog(menu.row.logId ?? (menu.i ? menu.row.at : undefined)) },
-            { label: "Copy the commit", disabled: !menu.row.sha, run: () => void copyText(menu.row.sha) },
+            { label: "Copy the commit", disabled: !menu.row.sha, run: () => void copyCommit(menu.row.sha) },
           ]}
         />
       )}

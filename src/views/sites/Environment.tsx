@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { UiIcon } from "../../components/Icons.tsx";
 import { envProblem, parseDotenv } from "../../lib/deploy.ts";
+import { hideAll, isRevealed, removeReveal, renameReveal, toggleReveal, type Revealed } from "../../lib/envReveal.ts";
 import type { Pair } from "../../types/deploy.ts";
 import { Notice } from "./parts.tsx";
 
@@ -12,20 +13,38 @@ interface Props {
   /** variables the saved deploy sets for the app itself (PORT) */
   note?: string;
   loading?: boolean;
+  /** the tab is in front. Values are hidden again when it is not. */
+  active?: boolean;
+  /** changes when the list was replaced (loaded, saved, reverted): shown values and the paste box are forgotten */
+  resetKey?: string | number;
 }
 
 /** The variables the app runs with. Values are hidden until asked for, since they are usually secrets. */
-export default function Environment({ env, onChange, suggestions, note, loading }: Props) {
-  const [shown, setShown] = useState<Record<number, boolean>>({});
+export default function Environment({ env, onChange, suggestions, note, loading, active = true, resetKey }: Props) {
+  const [shown, setShown] = useState<Revealed>(hideAll);
+  const [paste, setPaste] = useState<string | null>(null);
   useEffect(() => {
-    const hide = () => setShown({});
+    // the window loses focus: nothing secret stays on screen, shown or pasted (an empty paste box stays open)
+    const hide = () => {
+      setShown(hideAll);
+      setPaste((text) => (text ? null : text));
+    };
     window.addEventListener("blur", hide);
     return () => window.removeEventListener("blur", hide);
   }, []);
-  const [paste, setPaste] = useState<string | null>(null);
+  useEffect(() => {
+    setShown(hideAll);
+    setPaste(null);
+  }, [resetKey]);
+  useEffect(() => {
+    if (!active) setShown(hideAll);
+  }, [active]);
   const problem = envProblem(env.filter((e) => e.name !== "" || e.value !== ""));
 
-  const edit = (i: number, p: Partial<Pair>) => onChange(env.map((e, j) => (j === i ? { ...e, ...p } : e)));
+  const edit = (i: number, p: Partial<Pair>) => {
+    if (p.name !== undefined) setShown((s) => renameReveal(s, { name: env[i].name, index: i }, p.name!));
+    onChange(env.map((e, j) => (j === i ? { ...e, ...p } : e)));
+  };
   const add = (p: Pair = { name: "", value: "" }) => onChange([...env, p]);
   const incomingKeys = [...new Set(parseDotenv(paste ?? "").map(v => v.name))];
   const replacements = incomingKeys.filter(key => env.some(v => v.name === key));
@@ -35,7 +54,7 @@ export default function Environment({ env, onChange, suggestions, note, loading 
     const by = new Map(env.map((e) => [e.name, e.value]));
     for (const e of incoming) by.set(e.name, e.value);
     onChange([...by].map(([name, value]) => ({ name, value })));
-    setShown({});
+    setShown(hideAll);
     setPaste(null);
   };
 
@@ -60,20 +79,24 @@ export default function Environment({ env, onChange, suggestions, note, loading 
         </div>
       )}
 
-      <div className="dp-env" role="table" aria-label="Environment variables">
+      <div className="dp-env" role="group" aria-label="Environment variables">
         {env.length === 0 && <div className="empty dp-empty">No variables yet.</div>}
-        {env.map((e, i) => (
-          <div className="dp-env-row" role="row" key={i}>
-            <input className="mono" role="cell" aria-label="Name" value={e.name} placeholder="NAME" spellCheck={false} onChange={(ev) => edit(i, { name: ev.target.value.trim() })} />
-            <input className="mono" role="cell" aria-label={`Value of ${e.name || "variable"}`} type={shown[i] ? "text" : "password"} autoComplete="off" value={e.value} placeholder="value" spellCheck={false} onChange={(ev) => edit(i, { value: ev.target.value })} />
-            <button className="btn sm ghost icon" aria-label={shown[i] ? "Hide value" : "Show value"} title={shown[i] ? "Hide value" : "Show value"} onClick={() => setShown({ ...shown, [i]: !shown[i] })}>
-              <UiIcon name="eye" size={14} />
-            </button>
-            <button className="btn sm ghost icon" aria-label={`Remove ${e.name || "variable"}`} title="Remove" onClick={() => { setShown({}); onChange(env.filter((_, j) => j !== i)); }}>
-              <UiIcon name="close" size={14} />
-            </button>
-          </div>
-        ))}
+        {env.map((e, i) => {
+          const label = e.name || `variable ${i + 1}`;
+          const open = isRevealed(shown, e.name, i);
+          return (
+            <div className="dp-env-row" role="group" aria-label={label} key={i}>
+              <input className="mono" aria-label={`Name of variable ${i + 1}`} value={e.name} placeholder="NAME" spellCheck={false} onChange={(ev) => edit(i, { name: ev.target.value.trim() })} />
+              <input className="mono" aria-label={`Value of ${label}`} type={open ? "text" : "password"} autoComplete="off" value={e.value} placeholder="value" spellCheck={false} onChange={(ev) => edit(i, { value: ev.target.value })} />
+              <button className="btn sm ghost icon" aria-label={`${open ? "Hide" : "Show"} value of ${label}`} title={open ? "Hide value" : "Show value"} onClick={() => setShown(toggleReveal(shown, e.name, i))}>
+                <UiIcon name="eye" size={14} />
+              </button>
+              <button className="btn sm ghost icon" aria-label={`Remove ${label}`} title="Remove" onClick={() => { setShown(removeReveal(shown, e.name)); onChange(env.filter((_, j) => j !== i)); }}>
+                <UiIcon name="close" size={14} />
+              </button>
+            </div>
+          );
+        })}
       </div>
 
       {problem && <Notice tone="warn">{problem}</Notice>}

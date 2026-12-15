@@ -1,5 +1,5 @@
 /*
- * Deployments: a window of its own, not a page. A source list on the left, a toolbar on top, tabs and a status
+ * Websites: a window of its own, not a page. A source list on the left, a toolbar on top, tabs and a status
  * bar, the way a desktop tool is laid out. Tokens only (see docs/design-system.md).
  */
 
@@ -8,7 +8,6 @@
 /* ---- toolbar and status bar: quiet chrome, one line each ---- */
 .dp-toolbar { display: flex; align-items: center; gap: 6px; height: var(--h-app-bar); padding: 0 var(--sp-3); background: var(--chrome); border-bottom: 1px solid var(--hair); flex: none; }
 .dp-toolbar .btn { display: inline-flex; align-items: center; gap: 5px; }
-.dp-sep { width: 1px; height: 16px; background: var(--hair-strong); margin: 0 var(--sp-1); }
 .dp-status { display: flex; align-items: center; gap: var(--sp-3); height: var(--h-bar); padding: 0 var(--sp-3); background: var(--chrome); border-top: 1px solid var(--hair); font-size: var(--fs-xs); color: var(--text-2); flex: none; }
 .dp-busy { display: inline-flex; align-items: center; gap: 4px; color: var(--text); }
 
@@ -157,14 +156,23 @@
 .btn.icon { width: var(--h-sm); padding: 0; display: inline-flex; align-items: center; justify-content: center; }
 
 /* ---- the output drawer: what a job prints, under the detail ---- */
-.dp-drawer { flex: none; border-top: 1px solid var(--hair); background: var(--surface-2); max-height: 42%; display: flex; flex-direction: column; min-height: 0; overflow: auto; }
+.dp-drawer { flex: none; border-top: 1px solid var(--hair); background: var(--surface-2); max-height: min(42%, 360px); display: flex; flex-direction: column; min-height: 0; overflow: auto; }
 .dp-drawer .job { flex: none; border: 0; border-radius: 0; overflow: visible; }
 .dp-drawer .job-head { position: sticky; top: 0; z-index: 1; background: var(--chrome); flex-wrap: wrap; gap: var(--sp-1); padding: var(--sp-2) var(--sp-3); }
 .dp-drawer .job-head b { min-width: 0; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dp-drawer .term-log { max-height: none; height: clamp(110px, 27cqh, 280px); padding: var(--sp-3) var(--sp-4); font: 12px/1.65 var(--font-mono); scrollbar-gutter: stable; overflow: auto; overflow-anchor: none; }
 .dp-main:has(.dp-drawer) { container-type: size; }
-.dp-output-expanded { max-height: 78%; }
+.dp-output-expanded { max-height: min(78%, 640px); }
 .dp-output-expanded .term-log { height: 62cqh; }
+/* a short window keeps most of its height for the page: the drawer is capped, and the output collapses by itself (see JobPanel) */
+@media (max-height: 760px) {
+  .dp-drawer { max-height: min(34%, 220px); }
+  .dp-drawer .term-log { height: clamp(80px, 20cqh, 160px); }
+  .dp-output-expanded { max-height: 50%; }
+  .dp-output-expanded .term-log { height: 34cqh; }
+}
+.job-note { padding: var(--sp-2) var(--sp-4); background: var(--warn-bg); color: var(--text); border-bottom: 1px solid var(--hair); font-size: var(--fs-sm); }
+.dp-trust-script { margin: 0; max-height: 140px; overflow: auto; }
 .dp-output-compact :is(.term-log, .job-fixes, .dp-help) { display: none; }
 .dp-output-compact .job-head b { max-width: 60%; }
 
@@ -194,13 +202,6 @@ div.dp-code { font-family: var(--mono, monospace); font-size: var(--fs-2xl); fon
 .dp-repo-desc { flex-basis: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dp-found { margin: 0; color: var(--text-2); }
 .dp-warn { color: var(--warn); margin: 2px 0 0; }
-
-.dp-accounts { list-style: none; margin: 0 0 var(--sp-3); padding: 0; border: 1px solid var(--hair); border-radius: var(--r-md); background: var(--surface); }
-.dp-accounts:empty { display: none; }
-.dp-account { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); padding: var(--sp-2) var(--sp-3); }
-.dp-account + .dp-account { border-top: 1px solid var(--hair); }
-.dp-account-main { flex: 1; min-width: 200px; }
-.dp-account-warn { flex-basis: 100%; margin: 0; }
 
 @media (max-width: 760px) {
   .dp-side { width: 190px; }

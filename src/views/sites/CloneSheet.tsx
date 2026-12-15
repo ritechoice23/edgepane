@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { api, errText } from "../../api.ts";
 import FolderPicker from "../../components/FolderPicker.tsx";
 import Modal from "../../components/Modal.tsx";
@@ -39,6 +39,8 @@ interface Props {
 /** Get a project onto the server: pick it from a connected GitHub account, or give its address. */
 export default function CloneSheet({ id, sudo, me, initial, onClose, onGo }: Props) {
   const { require } = useVault();
+  const ids = useId();
+  const tabId = (t: "github" | "address") => ids + t;
   const [accounts, setAccounts] = useState<GitAccount[] | null>(null);
   const [account, setAccount] = useState("");
   const [adding, setAdding] = useState(false);
@@ -189,13 +191,21 @@ export default function CloneSheet({ id, sudo, me, initial, onClose, onGo }: Pro
       }
     >
       <div className="seg dp-seg" role="tablist" aria-label="Where the code is">
-        <button role="tab" aria-selected={gh} className={gh ? "on" : ""} onClick={() => setTab("github")}>
-          GitHub
-        </button>
-        <button role="tab" aria-selected={!gh} className={!gh ? "on" : ""} onClick={() => setTab("address")}>
-          Repository address
-        </button>
+        {(["github", "address"] as const).map((t) => (
+          <button key={t} id={tabId(t)} role="tab" aria-selected={tab === t} aria-controls={ids + "panel"} tabIndex={tab === t ? 0 : -1} className={tab === t ? "on" : ""}
+            onClick={() => setTab(t)}
+            onKeyDown={(e) => {
+              if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
+              e.preventDefault();
+              const next = e.key === "Home" || e.key === "ArrowLeft" ? "github" : "address";
+              setTab(next);
+              document.getElementById(tabId(next))?.focus();
+            }}>
+            {t === "github" ? "GitHub" : "Repository address"}
+          </button>
+        ))}
       </div>
+      <div role="tabpanel" id={ids + "panel"} aria-labelledby={tabId(tab)}>
 
       {gh && accounts === null && <p className="hint">Looking for your GitHub accounts…</p>}
 
@@ -238,7 +248,7 @@ export default function CloneSheet({ id, sudo, me, initial, onClose, onGo }: Pro
             </p>
           )}
           <input className="dp-search" type="search" placeholder="Search your repositories" aria-label="Search your repositories" value={q} onChange={(e) => setQ(e.target.value)} />
-          <ul className="dp-repos" role="listbox" aria-label="Repositories">
+          <ul className="dp-repos" aria-label="Repositories">
             {repos === null && <li className="hint dp-empty">Loading your repositories…</li>}
             {repos !== null && shown.length === 0 && (
               <li className="hint dp-empty">
@@ -251,8 +261,8 @@ export default function CloneSheet({ id, sudo, me, initial, onClose, onGo }: Pro
               </li>
             )}
             {shown.map((r) => (
-              <li key={r.fullName} role="option" aria-selected={picked === r.fullName}>
-                <button type="button" className={`dp-repo ${picked === r.fullName ? "on" : ""}`} onClick={() => setPicked(r.fullName)}>
+              <li key={r.fullName}>
+                <button type="button" className={`dp-repo ${picked === r.fullName ? "on" : ""}`} aria-pressed={picked === r.fullName} onClick={() => setPicked(r.fullName)}>
                   <span className="dp-repo-name">{r.fullName}</span>
                   {r.private && <span className="pill">Private</span>}
                   {r.description && <span className="dp-repo-desc muted small">{r.description}</span>}
@@ -374,6 +384,7 @@ export default function CloneSheet({ id, sudo, me, initial, onClose, onGo }: Pro
           )}
         </div>
       )}
+      </div>
       {browsing && (
         <FolderPicker
           id={id}

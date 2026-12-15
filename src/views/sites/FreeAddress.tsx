@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { api, errText } from "../../api.ts";
 import { previewName } from "../../lib/deploy.ts";
+import { isIp } from "../../lib/ipAddress.ts";
 import type { Address, Site } from "../../types/manage.ts";
-import { Group, Notice, Row } from "./parts.tsx";
+import { Group, Notice, Row, SUDO_HINT, adminRequired } from "./parts.tsx";
 import type { Ctx } from "./parts.tsx";
 
 interface CardProps {
@@ -24,7 +25,8 @@ export const FREE_NOTES = [
   "For HTTPS, add your own domain.",
 ];
 
-const anyIp = (s: string) => /^[0-9a-fA-F:.]{2,45}$/.test(s.trim()) && (s.includes(".") || s.includes(":"));
+/** The question before a preview is opened to everyone. */
+export const OPEN_TO_ALL = "Anyone who has the link will be able to open this site, over plain HTTP. Continue?";
 
 /** A running site with no address yet: offer a free one, limited to the user by default. */
 export function FreeAddressCard({ ctx, name, canHost, onCreate, onInstallWeb }: CardProps) {
@@ -52,14 +54,15 @@ export function FreeAddressCard({ ctx, name, canHost, onCreate, onInstallWeb }: 
   }, [ctx.id, ctx.session.host, canHost]);
 
   const domain = previewName(name, ip);
-  const ready = !!domain && (who === "anyone" || anyIp(me));
+  const ready = !!domain && (who === "anyone" || isIp(me));
+  const blocked = adminRequired(ctx);
 
   if (!canHost) {
     return (
       <Notice
         tone=""
         action={
-          <button className="btn sm primary" disabled={ctx.busy} onClick={onInstallWeb}>
+          <button className="btn sm primary" disabled={ctx.busy || blocked} title={blocked ? SUDO_HINT : undefined} onClick={onInstallWeb}>
             Install Nginx
           </button>
         }
@@ -83,11 +86,14 @@ export function FreeAddressCard({ ctx, name, canHost, onCreate, onInstallWeb }: 
             <option value="me">Only me</option>
             <option value="anyone">Anyone with the link</option>
           </select>
-          {who === "me" && <input className="dp-mid mono" value={me} placeholder="your IP address" spellCheck={false} onChange={(e) => setMe(e.target.value)} aria-label="Your IP address" />}
+          {who === "me" && <input className="dp-mid mono" value={me} placeholder="your IP address" spellCheck={false} onChange={(e) => setMe(e.target.value)} aria-label="Your IP address" aria-invalid={!!me.trim() && !isIp(me)} />}
         </span>
       </Row>
       <Row name={domain ?? "Enter the server's address"} help="The address the site will have.">
-        <button className="btn primary" disabled={!ready || ctx.busy} onClick={() => domain && onCreate(ip.trim(), who === "me" ? me.trim() : null)}>
+        <button className="btn primary" disabled={!ready || ctx.busy || blocked} title={blocked ? SUDO_HINT : undefined} onClick={() => {
+          if (!domain || (who === "anyone" && !confirm(OPEN_TO_ALL))) return;
+          onCreate(ip.trim(), who === "me" ? me.trim() : null);
+        }}>
           Get free address
         </button>
       </Row>
@@ -149,7 +155,7 @@ export function AccessRow({ ctx, site, onChanged }: AccessProps) {
           {limited ? "Allow my current IP" : "Only my IP"}
         </button>
         {limited && (
-          <button className="btn sm" disabled={busy || ctx.busy} onClick={() => void run(null, "Anyone with the link can open it now")}>
+          <button className="btn sm" disabled={busy || ctx.busy} onClick={() => confirm(OPEN_TO_ALL) && void run(null, "Anyone with the link can open it now")}>
             Anyone with the link
           </button>
         )}

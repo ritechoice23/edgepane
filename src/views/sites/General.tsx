@@ -11,18 +11,24 @@ interface Props {
   onChange: (s: DeploySpec) => void;
   /** a new deploy: the repository and the owner can still be chosen */
   setup: boolean;
+}
+
+interface GeneralProps extends Props {
+  /** more rows for the Source group (who the server reads the repository as) */
+  access?: ReactNode;
+}
+
+interface RuntimeProps extends Props {
   /** the program found running on the site's port, for context */
   detected?: Detected | null;
   /** a PM2 or systemd app that exists already: its name is fixed by what runs */
   adopted?: boolean;
-  /** more rows for the Source group (who the server reads the repository as) */
-  access?: ReactNode;
   /** what the site needs on the server, with install buttons */
   needs?: ReactNode;
 }
 
 /** The settings of one deploy as a grouped list, the way a settings pane in a desktop app looks. */
-export default function General({ spec, onChange, setup, access }: Props) {
+export default function General({ spec, onChange, setup, access }: GeneralProps) {
   const set = <K extends keyof DeploySpec>(k: K, v: DeploySpec[K]) => onChange({ ...spec, [k]: v });
   return (
     <div className="dp-form">
@@ -69,7 +75,7 @@ export default function General({ spec, onChange, setup, access }: Props) {
   );
 }
 
-export function RuntimeSettings({ spec, onChange, setup, detected, adopted, needs }: Props) {
+export function RuntimeSettings({ spec, onChange, setup, detected, adopted, needs }: RuntimeProps) {
   const set = <K extends keyof DeploySpec>(k: K, v: DeploySpec[K]) => onChange({ ...spec, [k]: v });
   const proc = spec.serve === "process";
   const files = spec.serve === "static" || spec.serve === "php-fpm";

@@ -76,10 +76,8 @@ export default function Setup({ ctx, target, taken, tab, setTab, web, onCreated,
       info={null}
       initial={found.initial}
       web={web}
-      tab={tab === "overview" || tab === "history" ? "settings" : tab}
+      tab={tab}
       setTab={setTab}
-      onDeploy={() => {}}
-      onRollback={() => {}}
       onCreated={onCreated}
       onReload={onReload}
     />
