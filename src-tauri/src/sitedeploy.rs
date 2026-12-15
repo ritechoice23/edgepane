@@ -12,10 +12,14 @@
 //! | `run.sh` | the deploy: fetch, fast-forward, stages, restart, health check, rollback. Run by hand, by the app and by cron |
 //! | `start.sh`, `stage-*.sh` | the service command and one file per stage script |
 //! | `env`, `env.sh` | the environment (`NAME=value`, and shell form), readable by the owner only |
-//! | `last.status`, `history.log`, `pinned`, `bad.sha`, `checked` | results and bookkeeping |
+//! | `health.url` | the health check address, readable by the owner only (it may hold a token) |
+//! | `last.status`, `history.log`, `pinned`, `bad.sha`, `checked`, `poll.status` | results and bookkeeping |
+//! | `trusted`, `verified` | the first deploy was confirmed by a person; a manual deploy has succeeded |
+//! | `raw.log`, `run.log`, `runner.pid`, `rc`, `inflight` | the running deploy: its output, its process, its exit code, and a marker that is removed when it records a result |
 //!
 //! Values that end up in a shell script are validated and single-quoted with `sq`. User scripts are never put into a
-//! command line: they are written to files and run with `sh -e`.
+//! command line: they are written to files and run with `sh -e` (POSIX sh: dash on Debian and Ubuntu, so no bashisms),
+//! or with `bash -e` when the script's first line is `#!/bin/bash`.
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State, Emitter, Manager};
@@ -65,6 +69,8 @@ pub struct DeploySpec {
     pub publish_dir: String,
     /// checked after every deploy; empty checks that the service stays up
     pub health_url: String,
+    /// the status the health check must get (no redirects followed); 0 means any 2xx, after up to three redirects
+    pub health_status: u16,
     pub steps: Steps,
     pub disabled_stages: Vec<String>,
     pub log_retention: u32,
@@ -94,6 +100,7 @@ impl Default for DeploySpec {
             port: None,
             publish_dir: String::new(),
             health_url: String::new(),
+            health_status: 0,
             steps: Steps::default(),
             disabled_stages: Vec::new(),
             log_retention: 30,
@@ -143,6 +150,29 @@ fn clean_script(label: &str, t: &str, max: usize) -> Res<String> {
     Ok(t)
 }
 
+/// An address with a password or token in it (`https://user:pass@host`, `https://TOKEN@host`, `ssh://user:pass@host`).
+/// Those end up in the spec, in the clone command line and in `.git/config`, so they are refused for every scheme.
+/// `ssh://git@host/...` and `git@host:path` carry only a user name and are fine.
+pub fn has_embedded_credentials(url: &str) -> bool {
+    let Some((scheme, rest)) = url.split_once("://") else { return false };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let Some((userinfo, _)) = authority.rsplit_once('@') else { return false };
+    if scheme.eq_ignore_ascii_case("ssh") { userinfo.contains(':') } else { true }
+}
+
+/// Accounts that exist on every server and are never a website's owner.
+const SYSTEM_ACCOUNTS: [&str; 8] = ["root", "daemon", "bin", "sys", "sync", "nobody", "sshd", "systemd-network"];
+
+/// Check every 1, 2, 3, 4, 5, 6, 10, 12, 15, 20 or 30 minutes, or every 1, 2, 3, 4, 6, 8, 12 or 24 hours: cron's `*/n`
+/// restarts every hour (or day), so any other number fires at uneven times.
+fn valid_interval(m: u32) -> bool {
+    match m {
+        1..=59 => 60 % m == 0,
+        60..=1440 => m % 60 == 0 && 24 % (m / 60) == 0,
+        _ => false,
+    }
+}
+
 pub fn check_spec(mut s: DeploySpec) -> Res<DeploySpec> {
     if !valid_site_id(&s.id) {
         return Err("The site name may only contain letters, numbers, - and _".into());
@@ -150,7 +180,7 @@ pub fn check_spec(mut s: DeploySpec) -> Res<DeploySpec> {
     if !valid_path(&s.dir) || s.dir == "/" {
         return Err("The code folder has invalid characters".into());
     }
-    if s.owner == "root" || !valid_user(&s.owner) {
+    if SYSTEM_ACCOUNTS.contains(&s.owner.as_str()) || !valid_user(&s.owner) {
         return Err("Invalid account name".into());
     }
     if ![10, 30, 50, 100].contains(&s.log_retention) { return Err("Choose a supported log retention count.".into()); }
@@ -160,6 +190,9 @@ pub fn check_spec(mut s: DeploySpec) -> Res<DeploySpec> {
     s.repo = s.repo.trim().to_string();
     if !s.repo.is_empty() {
         deploy::check_repo(&s.repo)?;
+        if has_embedded_credentials(&s.repo) {
+            return Err("Use a connected account instead of embedding credentials in the repository address.".into());
+        }
     }
     s.branch = s.branch.trim().to_string();
     deploy::check_branch(&s.branch)?;
@@ -213,8 +246,14 @@ pub fn check_spec(mut s: DeploySpec) -> Res<DeploySpec> {
     s.app_dir = deploy::check_subdir(&s.app_dir)?;
     s.publish_dir = deploy::check_subdir(&s.publish_dir)?;
     s.health_url = s.health_url.trim().to_string();
-    if !s.health_url.is_empty() && !((s.health_url.starts_with("http://") || s.health_url.starts_with("https://")) && s.health_url.len() <= 300 && s.health_url.chars().all(|c| c.is_ascii_graphic() && !"'\"`$\\".contains(c))) {
+    if !s.health_url.is_empty() && !((s.health_url.starts_with("http://") || s.health_url.starts_with("https://")) && s.health_url.len() <= 300 && s.health_url.chars().all(|c| c.is_ascii_graphic() && !"'\"`$\\[]{}".contains(c))) {
         return Err("The health check address must be an http:// or https:// URL".into());
+    }
+    if has_embedded_credentials(&s.health_url) {
+        return Err("Do not put a password in the health check address.".into());
+    }
+    if s.health_status != 0 && !(100..=599).contains(&s.health_status) {
+        return Err("The expected health check status must be between 100 and 599".into());
     }
     for f in [&s.language, &s.framework] {
         if f.len() > 60 || f.chars().any(|c| c.is_control()) {
@@ -229,8 +268,8 @@ pub fn check_spec(mut s: DeploySpec) -> Res<DeploySpec> {
     if total > MAX_STEPS {
         return Err("The scripts are too long altogether".into());
     }
-    if s.interval_min == 0 || s.interval_min > 1440 || (s.interval_min >= 60 && s.interval_min % 60 != 0) {
-        return Err("Check every 1 to 59 minutes, or every whole number of hours".into());
+    if !valid_interval(s.interval_min) {
+        return Err("Check every 1, 2, 3, 4, 5, 6, 10, 12, 15, 20 or 30 minutes, or every 1, 2, 3, 4, 6, 8, 12 or 24 hours".into());
     }
     Ok(s)
 }
@@ -327,6 +366,13 @@ fn fill(template: &str, vals: &[(&str, String)]) -> String {
 
 const RUN_SH: &str = r##"#!/bin/sh
 # Written by EdgePane. Saving the deploy again rewrites this file.
+#
+# Two processes do the work. The one you start takes the locks, starts the deploy detached (its own session, output
+# in a file) and streams that file until the deploy ends, so a dropped connection cannot stop a deploy half way. The
+# detached one (EDGEPANE_WORKER) does the real work and always records a result: a cancel or a lost session is a
+# failed build, and a deploy that was killed outright is recorded as failed by the next run.
+EDGEPANE_RUNNER=2
+case "$0" in /*) SELF=$0 ;; *) SELF=$PWD/$0 ;; esac
 ST=@ST@
 D=@DIR@
 APP=@APP@
@@ -334,61 +380,116 @@ BR=@BRANCH@
 RT=@RUNTIME@
 SITE=@ID@
 SUP=@SUP@
+SERVE=@SERVE@
 PORT=@PORT@
-HEALTH=@HEALTH@
+HC_STATUS=@HSTATUS@
 AUTO_ROLLBACK=@AR@
 UNIT=@UNIT@
 PM2N=@PM2@
 STAGES=@STAGES@
 @PRELUDE@
-# Run again with the output kept, so "last deploy log" can be read later. The log is saved only when the run
-# recorded a result, so a poller that finds nothing new does not replace the log of the last real deploy.
-if [ -z "$EDGEPANE_LOGGED" ]; then
+now() { date +%s; }
+say() { printf '%s\n' "$*"; }
+
+# mask: copy standard input, hiding the values of the environment (every value of six or more characters, and shorter
+# ones with a secret-looking name) and the health check address
+mask() {
+  awk -v file="$ST/env" -v hfile="$ST/health.url" '
+    BEGIN {
+      while ((getline line < file) > 0) {
+        n = index(line, "="); if (!n) continue
+        name = toupper(substr(line, 1, n - 1)); val = substr(line, n + 1)
+        if (name ~ /^(NODE_ENV|RAILS_ENV|RACK_ENV|APP_ENV|FLASK_ENV|HOST|HOSTNAME|PORT|TZ|LANG)$/) continue
+        if (length(val) >= 6 || (length(val) >= 4 && name ~ /(TOKEN|SECRET|PASS|PWD|KEY|CREDENTIAL|DATABASE|PRIVATE|AUTH|COOKIE|SALT|SIGN|CERT|_URL|_URI|DSN|DB_)/)) secrets[++total] = val
+      }
+      close(file)
+      if ((getline u < hfile) > 0 && length(u) >= 6) secrets[++total] = u
+      close(hfile)
+      for (i = 1; i <= total; i++) for (j = i + 1; j <= total; j++) if (length(secrets[j]) > length(secrets[i])) { t = secrets[i]; secrets[i] = secrets[j]; secrets[j] = t }
+    }
+    {
+      for (i = 1; i <= total; i++) {
+        rest = $0; clean = ""
+        while ((p = index(rest, secrets[i])) > 0) { clean = clean substr(rest, 1, p - 1) "[hidden]"; rest = substr(rest, p + length(secrets[i])) }
+        $0 = clean rest
+      }
+      print; fflush()
+    }'
+}
+
+# stream_run: print the output of the running deploy until it ends, then set RC to its exit code
+stream_run() {
+  n=1; t0=$(now)
+  while :; do
+    [ -s "$ST/rc" ] && break
+    p=$(cat "$ST/runner.pid" 2>/dev/null)
+    if [ -n "$p" ]; then
+      kill -0 "$p" 2>/dev/null || { sleep 1; [ -s "$ST/rc" ] || break; }
+    elif [ $(( $(now) - t0 )) -gt 60 ]; then
+      break
+    fi
+    total=$(wc -l < "$ST/raw.log" 2>/dev/null | tr -d ' ')
+    if [ -n "$total" ] && [ "$total" -ge "$n" ]; then
+      tail -n +"$n" "$ST/raw.log" 2>/dev/null | head -n $(( total - n + 1 )) | mask
+      n=$(( total + 1 ))
+    fi
+    sleep 1
+  done
+  src="$ST/raw.log"; [ -s "$ST/rc" ] && src="$ST/run.log"
+  tail -n +"$n" "$src" 2>/dev/null | mask
+  RC=$(cat "$ST/rc" 2>/dev/null)
+  if [ -z "$RC" ]; then RC=1; say "The deploy stopped unexpectedly. The next deploy records what was left unfinished."; fi
+}
+
+# busy MESSAGE: a lock is taken; say so, naming a running deploy when that is what holds it
+busy() {
+  p=$(cat "$ST/runner.pid" 2>/dev/null)
+  if [ -n "$p" ] && kill -0 "$p" 2>/dev/null; then echo "Another deploy is already running."; else echo "$1"; fi
+}
+
+if [ -z "$EDGEPANE_WORKER" ]; then
+  mkdir -p "$ST" 2>/dev/null
+  case "${1:-run}" in
+    cancel)
+      p=$(cat "$ST/runner.pid" 2>/dev/null)
+      if [ -z "$p" ] || ! kill -0 "$p" 2>/dev/null; then say "No deploy is running."; exit 0; fi
+      case "$(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null)" in *run.sh*|"") ;; *) say "No deploy is running."; exit 0 ;; esac
+      say "Stopping the deploy..."
+      command -v pkill >/dev/null 2>&1 && pkill -TERM -s "$p" 2>/dev/null
+      kill -TERM "$p" 2>/dev/null
+      exit 0
+      ;;
+    follow)
+      p=$(cat "$ST/runner.pid" 2>/dev/null)
+      if [ -z "$p" ] || ! kill -0 "$p" 2>/dev/null; then say "No deploy is running."; exit 0; fi
+      stream_run
+      exit "$RC"
+      ;;
+  esac
   command -v flock >/dev/null || { echo "Install flock before deploying."; exit 1; }
   if [ -z "$EDGEPANE_ENV_CHANGE" ]; then
     exec 7<"$ST" || exit 1
-    flock -n 7 || { echo "Configuration is being updated."; exit 3; }
+    flock -n 7 || { busy "Configuration is being updated."; exit 3; }
     exec 8>"$ST/env.lock" || exit 1
-    flock -n 8 || { echo "Another deployment or environment change is in progress."; exit 3; }
+    flock -n 8 || { busy "Another deployment or environment change is in progress."; exit 3; }
   fi
   exec 9>"$ST/lock" || exit 1
-  flock -n 9 || { echo "Another deploy is already running."; exit 3; }
-  EDGEPANE_LOGGED=1; export EDGEPANE_LOGGED
-  mkdir -p "$ST" 2>/dev/null
-  rm -f "$ST/rc" || exit 1
-  BEFORE=$(cat "$ST/last.log-id" 2>/dev/null)
-  # Remove known secret values before they reach either the stream or the retained output.
-  ( umask 077; ( sh "$0" "$@" 7>&- 8>&- 9>&-; echo $? > "$ST/rc" ) 2>&1 |
-    awk -v file="$ST/env" '
-      BEGIN {
-        while ((getline line < file) > 0) {
-          n=index(line,"="); val=substr(line,n+1)
-          if (n && length(val)>=4 && toupper(substr(line,1,n-1)) ~ /(TOKEN|SECRET|PASSWORD|PASSWD|KEY|CREDENTIAL|DATABASE_URL|PRIVATE)/) secrets[++total]=val
-        }
-        close(file)
-      }
-      {
-        for(i=1;i<=total;i++){
-          rest=$0; clean=""
-          while((p=index(rest,secrets[i]))>0){
-            clean=clean substr(rest,1,p-1) "[hidden]"
-            rest=substr(rest,p+length(secrets[i]))
-          }
-          $0=clean rest
-        }
-        print; fflush()
-      }' | tee "$ST/run.log" )
-  RC=$(cat "$ST/rc" 2>/dev/null); [ -n "$RC" ] || RC=1
-  if [ "$(cat "$ST/last.log-id" 2>/dev/null)" != "$BEFORE" ]; then
-    umask 077
-    stamp=$(cat "$ST/last.log-id")
-    tail -c 262144 "$ST/run.log" > "$ST/last.log"
-    chmod 600 "$ST/last.log"
-    cp "$ST/last.log" "$ST/output-$stamp.log"
-    ls -t "$ST"/output-*.log | tail -n +@EXPIRE@ | while IFS= read -r old; do rm -f -- "$old"; done
+  flock -n 9 || { busy "Another deploy is already running."; exit 3; }
+  # the locks are inherited by the detached deploy, which keeps them until it ends. The output goes to a file; it is
+  # masked on its way out and again when the deploy ends, so no secret is kept in a log.
+  ( umask 077; [ -f "$ST/raw.log" ] && mv -f "$ST/raw.log" "$ST/prev.raw"; : > "$ST/raw.log" ) || exit 1
+  rm -f "$ST/rc" "$ST/runner.pid"
+  if command -v setsid >/dev/null 2>&1; then
+    EDGEPANE_WORKER=1 setsid sh "$SELF" "$@" </dev/null >>"$ST/raw.log" 2>&1 &
+  else
+    EDGEPANE_WORKER=1 nohup sh "$SELF" "$@" </dev/null >>"$ST/raw.log" 2>&1 &
   fi
+  stream_run
   exit "$RC"
 fi
+
+# ------------------------------------------------------------------ the detached deploy
+unset EDGEPANE_WORKER
 MODE=${1:-run}
 ARG=${2:-}
 TRIG=$MODE
@@ -396,11 +497,26 @@ T0=$(date +%s)
 PREV=""
 NEW=""
 FAILED=""
+TARGET=""
+PHASE=pre
+IN_SIG=""
 export EDGEPANE_SITE="$SITE" EDGEPANE_DIR="$APP" EDGEPANE_ENV="$ST/env" EDGEPANE_PORT="$PORT" GIT_TERMINAL_PROMPT=0
+HEALTH=$(cat "$ST/health.url" 2>/dev/null)
+HC_N=${EDGEPANE_HC_N:-8}; HC_GAP=${EDGEPANE_HC_GAP:-4}; HC_MAX=${EDGEPANE_HC_MAX:-150}
 
-now() { date +%s; }
-say() { printf '%s\n' "$*"; }
 oneline() { printf '%s' "$1" | tr '|\r\n' '   ' | cut -c1-300; }
+
+# Programs this script starts must not inherit the locks: a daemon they leave behind would hold them.
+git() { command git "$@" 7>&- 8>&- 9>&-; }
+pm2() { command pm2 "$@" 7>&- 8>&- 9>&-; }
+docker() { command docker "$@" 7>&- 8>&- 9>&-; }
+systemctl() { command systemctl "$@" 7>&- 8>&- 9>&-; }
+# tmo SECONDS COMMAND...: run with a time limit, when the server has `timeout`
+tmo() {
+  secs=$1; shift
+  if command -v timeout >/dev/null 2>&1; then timeout "$secs" "$@" 7>&- 8>&- 9>&-; else "$@" 7>&- 8>&- 9>&-; fi
+}
+
 record() {
   stamp=$(now)
   SECS=$(( stamp - T0 ))
@@ -412,35 +528,158 @@ record() {
   [ -n "$2" ] && SUBJ=$(oneline "$(git -C "$D" log -1 --format=%s "$2" 2>/dev/null)")
   printf '%s|%s|%s|%s|%s|%s|%s\n' "$stamp:$key" "$1" "$2" "$PREV" "$SECS" "$TRIG" "$SUBJ" >> "$ST/history.log"
   tail -n 100 "$ST/history.log" > "$ST/history.tmp" 2>/dev/null && mv -f "$ST/history.tmp" "$ST/history.log"
+  rm -f "$ST/inflight"
 }
-die() { say "$1"; record fail "${NEW:-$PREV}" "$1"; exit 1; }
+head_sha() { git -C "$D" rev-parse HEAD 2>/dev/null; }
+short() { printf '%.7s' "$1"; }
+
+# keep_log FILE: keep FILE (already masked) as the log of the result that was just recorded
+keep_log() {
+  stamp=$(cat "$ST/last.log-id" 2>/dev/null) || return 0
+  ( umask 077
+    tail -c 262144 "$1" > "$ST/last.log"
+    cp "$ST/last.log" "$ST/output-$stamp.log" )
+  ls -t "$ST"/output-*.log 2>/dev/null | tail -n +@EXPIRE@ | while IFS= read -r old; do rm -f -- "$old"; done
+}
+
+# finish runs however the deploy ends: it masks and keeps the log, and writes the exit code the starter waits for
+finish() {
+  rc=$?
+  trap - EXIT
+  rm -f "$ST/runner.pid"
+  if [ -f "$ST/raw.log" ]; then
+    ( umask 077; mask < "$ST/raw.log" > "$ST/run.log" )
+    # the log is kept only when the run recorded a result, so a poller that finds nothing new does not replace the
+    # log of the last real deploy
+    if [ "$(cat "$ST/last.log-id" 2>/dev/null)" != "$BEFORE" ]; then keep_log "$ST/run.log"; fi
+    rm -f "$ST/raw.log"
+  fi
+  echo "$rc" > "$ST/rc"
+  exit "$rc"
+}
+
+# A failed check before anything was changed. A person who started the run sees it in the history; the poller does
+# not, or a repository that is unreachable for an hour would fill the history with the same failure.
+pre_die() {
+  say "$1"
+  if [ "$MODE" = auto ]; then
+    printf '%s|%s\n' "$(now)" "$(oneline "$1")" > "$ST/poll.status"
+  else
+    record fail "$(head_sha)" "$1"
+  fi
+  exit 1
+}
+
+# Cancelling, or losing the session, is a failed build: the same record and the same way back.
+on_signal() {
+  [ -n "$IN_SIG" ] && return 0
+  IN_SIG=1
+  say "Stopped ($1)."
+  case "$PHASE" in
+    build) FAILED="interrupted"; fail_flow ;;
+    revert) record fail "$(head_sha)" "Stopped while going back."; exit 1 ;;
+    post) record ok "$NEW" "Warning: after deploy was stopped"; exit 1 ;;
+    *) exit 1 ;;
+  esac
+}
 
 mkdir -p "$ST" 2>/dev/null
+echo $$ > "$ST/runner.pid"
+BEFORE=$(cat "$ST/last.log-id" 2>/dev/null)
+trap finish EXIT
+trap 'on_signal HUP' HUP
+trap 'on_signal TERM' TERM
+trap 'on_signal INT' INT
 
-
-g() {
-  if [ -s "$ST/cred" ]; then git -c credential.helper= -c "credential.helper=store --file=$ST/cred" "$@"; else git "$@"; fi
+dirty_files() { git status --porcelain --untracked-files=no 2>/dev/null; }
+# a fingerprint of the tracked files that differ from HEAD, to tell the changes a build leaves from a person's edits
+wtsig() {
+  { git status --porcelain --untracked-files=no 2>/dev/null; git ls-files -m -z 2>/dev/null | xargs -0 sha256sum 2>/dev/null; } | sha256sum | cut -d' ' -f1
 }
+snapshot_wt() { head_sha > "$ST/wt.head" 2>/dev/null; wtsig > "$ST/wt.sig" 2>/dev/null; }
 dirty() {
-  changes=$(git status --porcelain --untracked-files=no 2>/dev/null) || die "Could not check the working tree."
-  [ -n "$changes" ]
+  changes=$(dirty_files) || pre_die "Could not check the working tree."
+  [ -n "$changes" ] || return 1
+  # a build may rewrite tracked files (a lock file, committed output). Those, as the last deploy left them, are not
+  # local edits.
+  [ -s "$ST/wt.sig" ] && [ "$(cat "$ST/wt.head" 2>/dev/null)" = "$(head_sha)" ] && [ "$(cat "$ST/wt.sig")" = "$(wtsig)" ] && return 1
+  return 0
+}
+# Put back what a build changed in tracked files, so the checkout can move to another commit. Only used when the
+# folder was clean before the build.
+restore_artifacts() {
+  git diff --quiet HEAD >/dev/null 2>&1 && return 0
+  ( umask 077; git diff --binary HEAD 2>/dev/null | head -c 10485760 > "$ST/artifacts.patch" )
+  git checkout HEAD -- . >/dev/null 2>&1 || say "Warning: files the build changed could not be put back."
+  return 0
+}
+
+fetch_remote() {
+  if [ -s "$ST/cred" ]; then set -- -c credential.helper= -c "credential.helper=store --file=$ST/cred"; else set --; fi
+  if [ -z "$GIT_SSH_COMMAND" ] && [ -z "$(git config --get core.sshCommand 2>/dev/null)" ]; then
+    export GIT_SSH_COMMAND="ssh -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=3"
+  fi
+  tmo 180 git "$@" -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 fetch --quiet origin "+refs/heads/$BR:refs/remotes/origin/$BR"
 }
 
 TO=""
 command -v timeout >/dev/null 2>&1 && TO="timeout 900"
+
+# tool_version TOOL: the version a tool reports, as digits and dots
+tool_version() {
+  case "$1" in
+    go) go version 2>&1 | head -n 1 ;;
+    elixir) elixir --version 2>&1 | grep -i '^elixir' | head -n 1 ;;
+    java) java -version 2>&1 | head -n 1 ;;
+    *) "$1" --version 2>&1 | head -n 1 ;;
+  esac | sed 's/^[^0-9]*//;s/[^0-9.].*//'
+}
+
+cd "$D" 2>/dev/null || pre_die "The folder $D does not exist."
+git rev-parse --is-inside-work-tree >/dev/null 2>&1 || pre_die "$D is not a Git repository."
+[ -n "$BR" ] || BR=$(git rev-parse --abbrev-ref HEAD 2>/dev/null)
+{ [ -n "$BR" ] && [ "$BR" != HEAD ]; } || pre_die "The repository is not on a branch. Choose the branch to deploy."
+PREV=$(git rev-parse HEAD 2>/dev/null)
+NEW=$PREV
+
+# A deploy that was killed outright (power, out of memory) never recorded a result. Say so now, so the poller does
+# not take "already up to date" for success.
+if [ -z "$EDGEPANE_ENV_CHANGE" ] && [ -f "$ST/env.pending" ]; then
+  [ -f "$ST/env.prev" ] && mv -f "$ST/env.prev" "$ST/env"
+  [ -f "$ST/env.sh.prev" ] && mv -f "$ST/env.sh.prev" "$ST/env.sh"
+  rm -f "$ST/env.pending"
+  say "A change of variables was interrupted. The previous variables were put back."
+fi
+if [ -f "$ST/inflight" ]; then
+  IFS='|' read -r i_prev i_new i_mode < "$ST/inflight"
+  rm -f "$ST/inflight"
+  say "The last $i_mode did not finish: the server or the connection stopped it."
+  if [ "$i_mode" != rollback ] && [ -n "$i_new" ] && [ "$i_new" != "$i_prev" ]; then printf '%s\n' "$i_new" > "$ST/bad.sha"; fi
+  SAVE_PREV=$PREV; SAVE_TRIG=$TRIG
+  PREV=$i_prev; TRIG=$i_mode
+  record fail "$PREV" "Interrupted: the deploy stopped before it finished"
+  PREV=$SAVE_PREV; TRIG=$SAVE_TRIG
+  if [ -f "$ST/prev.raw" ]; then ( umask 077; mask < "$ST/prev.raw" > "$ST/prev.log" ); keep_log "$ST/prev.log"; rm -f "$ST/prev.log"; fi
+  BEFORE=$(cat "$ST/last.log-id" 2>/dev/null)
+fi
+rm -f "$ST/prev.raw"
+
 if [ -n "$RT" ] && ! command -v mise >/dev/null 2>&1; then
   tool=${RT%@*}
   requested=${RT#*@}
   case "$tool" in python) tool=python3 ;; esac
-  command -v "$tool" >/dev/null || die "Missing $tool. Check Runtime requirements."
+  command -v "$tool" >/dev/null || pre_die "Missing $tool. Check Runtime requirements."
   case "$requested" in
     latest|lts) say "Using the installed $tool runtime." ;;
-    *) actual=$("$tool" --version 2>&1 | head -1 | sed 's/^[^0-9]*//;s/[^0-9.].*//')
-       case "$actual." in "$requested."*) ;; *) die "Requested runtime $RT is unavailable. Check Runtime requirements." ;; esac ;;
+    *) actual=$(tool_version "$tool")
+       if [ -z "$actual" ]; then say "Could not read the version of $tool, so the version was not checked."
+       else case "$actual." in "$requested."*) ;; *) pre_die "Requested runtime $RT is unavailable. Check Runtime requirements." ;; esac
+       fi ;;
   esac
 fi
 
-# runfile NAME FILE: run one script in the app folder with the app's environment
+# runfile NAME FILE: run one script in the app folder with the app's environment. A script that starts with
+# #!/bin/bash runs in bash; every other one in sh (dash on Debian and Ubuntu, so no bashisms there).
 runfile() {
   [ -s "$2" ] || return 0
   say "==> $1"
@@ -448,8 +687,10 @@ runfile() {
     [ -f "$ST/env.sh" ] && . "$ST/env.sh"
     export EDGEPANE_STAGE="$1" EDGEPANE_SHA="$NEW" EDGEPANE_PREV_SHA="$PREV" EDGEPANE_BRANCH="$BR"
     cd "$APP" 2>/dev/null || { say "The folder $APP is not in the repository at this version."; exit 1; }
-    if [ -n "$RT" ] && command -v mise >/dev/null 2>&1; then exec $TO mise exec "$RT" -- sh -e "$2"; else exec $TO sh -e "$2"; fi
-  )
+    SHB=sh
+    case "$(head -n 1 "$2")" in '#!/bin/bash'*|'#!/usr/bin/env bash'*) command -v bash >/dev/null 2>&1 && SHB=bash ;; esac
+    if [ -n "$RT" ] && command -v mise >/dev/null 2>&1; then exec $TO mise exec "$RT" -- $SHB -e "$2"; else exec $TO $SHB -e "$2"; fi
+  ) </dev/null 7>&- 8>&- 9>&-
 }
 runstage() {
   [ -s "$ST/stage-$1.sh" ] || return 0
@@ -464,48 +705,91 @@ restart_app() {
   case "$SUP" in
     systemd)
       say "==> restart $UNIT"
-      if [ "$(id -u)" = 0 ]; then systemctl restart "$UNIT"; else sudo -n systemctl restart "$UNIT"; fi || { say "Could not restart $UNIT. Save the deploy again to repair the permission."; return 1; }
+      if [ "$(id -u)" = 0 ]; then tmo 90 systemctl restart "$UNIT"; else tmo 90 sudo -n systemctl restart "$UNIT"; fi || { say "Could not restart $UNIT. Save the deploy again to repair the permission."; return 1; }
       ;;
     pm2)
       say "==> reload $PM2N"
-      if pm2 describe "$PM2N" >/dev/null 2>&1; then
-        pm2 reload "$PM2N" --update-env || return 1
+      if tmo 30 pm2 describe "$PM2N" >/dev/null 2>&1; then
+        tmo 90 pm2 reload "$PM2N" --update-env || return 1
       else
-        pm2 start "$ST/start.sh" --name "$PM2N" --interpreter sh || return 1
+        tmo 90 pm2 start "$ST/start.sh" --name "$PM2N" --interpreter sh || return 1
       fi
-      pm2 save --force >/dev/null 2>&1 || { say "PM2 could not persist the process list."; return 1; }
+      tmo 30 pm2 save --force >/dev/null 2>&1 || say "Warning: PM2 could not save the process list, so the app may not come back after a reboot."
       ;;
   esac
   return 0
 }
 
-health() {
-  if [ -n "$HEALTH" ]; then
-    if ! command -v curl >/dev/null 2>&1; then say "Install curl to verify the configured health check."; return 1; fi
-    say "==> health check $HEALTH"
-    i=0
-    while [ "$i" -lt 10 ]; do
-      curl -fsS -o /dev/null -m 8 "$HEALTH" 2>"$ST/health.err" && return 0
-      i=$((i+1)); sleep 3
-    done
-    say "The health check did not pass: $(head -c 200 "$ST/health.err" 2>/dev/null)"
-    return 1
+# the health check address as it is shown: no password, no query
+shown_url() { printf '%s' "$HEALTH" | sed 's|^\([A-Za-z]*://\)[^/]*@|\1|; s|[?#].*$||'; }
+
+probe_http() {
+  if [ "$HC_STATUS" -gt 0 ]; then FLAGS=""; else FLAGS="-L --max-redirs 3"; fi
+  code=$(curl -gsS $FLAGS -o /dev/null -m 8 -w '%{http_code}' "$HEALTH" 2>"$ST/health.err")
+  if [ "$HC_STATUS" -gt 0 ]; then
+    [ "$code" = "$HC_STATUS" ] && return 0
+  else
+    case "$code" in 2??) return 0 ;; esac
   fi
-  case "$SUP" in
-    systemd)
-      sleep 3
-      for n in 1 2; do
-        systemctl is-active --quiet "$UNIT" || { say "$UNIT is not running. Last log lines:"; journalctl -u "$UNIT" -n 25 --no-pager 2>&1 | tail -n 40; return 1; }
-        sleep 3
-      done
-      ;;
-    pm2)
-      sleep 3
-      P=$(pm2 pid "$PM2N" 2>/dev/null | tail -n 1)
-      [ -n "$P" ] && [ "$P" != 0 ] || { say "The app is not running. Last log lines:"; pm2 logs "$PM2N" --nostream --lines 25 2>&1 | tail -n 40; return 1; }
-      ;;
-  esac
+  [ -s "$ST/health.err" ] || echo "the address answered $code" > "$ST/health.err"
+  return 1
+}
+
+probe_container() {
+  command -v docker >/dev/null 2>&1 || return 0
+  ids=$(docker inspect --format '{{.Id}}' "edgepane-$SITE" 2>/dev/null)
+  if [ -z "$ids" ]; then ids=$( ( [ -f "$ST/env.sh" ] && . "$ST/env.sh"; cd "$APP" 2>/dev/null && docker compose ps -q 2>/dev/null ) ); fi
+  [ -n "$ids" ] || return 0
+  for cid in $ids; do
+    cs=$(docker inspect --format '{{.State.Running}} {{.State.Restarting}} {{if .State.Health}}{{.State.Health.Status}}{{end}}' "$cid" 2>/dev/null)
+    cs=$(echo $cs)
+    case "$cs" in "true false"|"true false healthy") ;; *) echo "a container is not healthy ($cs)" > "$ST/health.err"; return 1 ;; esac
+  done
   return 0
+}
+
+probe_once() {
+  if [ -n "$HEALTH" ]; then probe_http; return $?; fi
+  case "$SUP" in
+    systemd) systemctl is-active --quiet "$UNIT" ;;
+    pm2)
+      P=$(pm2 pid "$PM2N" 2>/dev/null | tail -n 1)
+      # a process that keeps being replaced is crashing
+      if [ -n "$P" ] && [ "$P" != 0 ] && { [ -z "$HC_PID" ] || [ "$P" = "$HC_PID" ]; }; then HC_PID=$P; return 0; fi
+      HC_PID=""; return 1
+      ;;
+    *) if [ "$SERVE" = container ]; then probe_container; else return 0; fi ;;
+  esac
+}
+
+# The app has to answer (or stay running) HC_N times in a row, a few seconds apart: a start that crashes after a
+# moment does not pass.
+health() {
+  HC_PID=""
+  need=""
+  [ -n "$HEALTH" ] && need=1
+  case "$SUP" in systemd|pm2) need=1 ;; esac
+  [ "$SERVE" = container ] && need=1
+  if [ -n "$HEALTH" ] && ! command -v curl >/dev/null 2>&1; then say "Install curl to verify the configured health check."; return 1; fi
+  [ -n "$need" ] || return 0
+  if [ -n "$HEALTH" ]; then say "==> health check $(shown_url)"; else say "==> checking that the app stays up"; fi
+  ok=0; hstart=$(now)
+  while :; do
+    if probe_once; then
+      ok=$((ok+1))
+      [ "$ok" -ge "$HC_N" ] && return 0
+    else
+      ok=0
+    fi
+    [ $(( $(now) - hstart )) -ge "$HC_MAX" ] && break
+    sleep "$HC_GAP"
+  done
+  case "$SUP" in
+    systemd) say "$UNIT did not stay up. Last log lines:"; journalctl -u "$UNIT" -n 25 --no-pager 2>&1 | tail -n 40 ;;
+    pm2) say "The app did not stay up. Last log lines:"; pm2 logs "$PM2N" --nostream --lines 25 2>&1 | tail -n 40 ;;
+  esac
+  say "The health check did not pass: $(head -c 200 "$ST/health.err" 2>/dev/null)"
+  return 1
 }
 
 build_and_start() {
@@ -515,12 +799,52 @@ build_and_start() {
   return 0
 }
 
-cd "$D" 2>/dev/null || die "The folder $D does not exist."
-git rev-parse --is-inside-work-tree >/dev/null 2>&1 || die "$D is not a Git repository."
-[ -n "$BR" ] || BR=$(git rev-parse --abbrev-ref HEAD 2>/dev/null)
-{ [ -n "$BR" ] && [ "$BR" != HEAD ]; } || die "The repository is not on a branch. Choose the branch to deploy."
-PREV=$(git rev-parse HEAD 2>/dev/null)
-NEW=$PREV
+# the build failed: go back to what was running, and say what happened
+fail_flow() {
+  if [ "$FAILED" = interrupted ]; then WHY="Stopped"; say "The deploy was stopped."; else WHY="$FAILED failed"; say "The $FAILED step failed."; fi
+  runstage on_failure || true
+  CUR=$(head_sha)
+  if [ "$MODE" = rollback ]; then
+    # the version that was running is put back; a failed rollback never leaves auto-deploy free to redeploy the
+    # newer commit
+    if [ "$CUR" != "$PREV" ]; then
+      PHASE=revert
+      say "Going back to $(short "$PREV")..."
+      if restore_artifacts && git reset --keep "$PREV" >/dev/null 2>&1; then
+        NEW=$PREV
+        printf '%s\n' "$PREV" > "$ST/pinned"
+        if build_and_start; then
+          snapshot_wt
+          record fail "$PREV" "Going back to $(short "$TARGET") failed ($FAILED). The version that was running is running again."
+          exit 1
+        fi
+      fi
+      snapshot_wt
+      record fail "$(head_sha)" "Going back to $(short "$TARGET") failed ($FAILED), and going back failed too."
+      exit 1
+    fi
+    snapshot_wt
+    record fail "$CUR" "$WHY"
+    exit 1
+  fi
+  printf '%s\n' "$CUR" > "$ST/bad.sha"
+  if [ "$AUTO_ROLLBACK" = 1 ] && [ -n "$PREV" ] && [ "$CUR" != "$PREV" ]; then
+    PHASE=revert
+    say "Going back to $(short "$PREV")..."
+    NEW=$PREV
+    if restore_artifacts && git reset --keep "$PREV" >/dev/null 2>&1 && build_and_start; then
+      snapshot_wt
+      record rolledback "$PREV" "$WHY. The previous version is running."
+      exit 1
+    fi
+    snapshot_wt
+    record fail "$(head_sha)" "$WHY and going back failed too."
+    exit 1
+  fi
+  snapshot_wt
+  record fail "$CUR" "$WHY"
+  exit 1
+}
 
 case "$MODE" in
   restart)
@@ -551,33 +875,33 @@ case "$MODE" in
     ;;
   rollback)
     say "Rolling back..."
-    case "$ARG" in ''|*[!0-9a-f]*) die "Choose a commit to roll back to." ;; esac
-    NEW=$(git rev-parse --verify --quiet "$ARG^{commit}") || die "That commit is not in this repository."
-    dirty && die "The folder has local changes to tracked files. Rolling back was stopped so nothing is lost."
-    git reset --keep "$NEW" >/dev/null 2>&1 || die "Could not move to $NEW."
+    case "$ARG" in ''|*[!0-9a-f]*) pre_die "Choose a commit to roll back to." ;; esac
+    TARGET=$(git rev-parse --verify --quiet "$ARG^{commit}") || pre_die "That commit is not in this repository."
+    [ "$(git rev-parse --abbrev-ref HEAD)" = "$BR" ] || pre_die "Checked-out branch differs from deployment settings. Switch branches before deploying."
+    if git rev-parse --verify --quiet "refs/remotes/origin/$BR" >/dev/null; then
+      git merge-base --is-ancestor "$TARGET" "refs/remotes/origin/$BR" || pre_die "That commit is not part of origin/$BR any more, so it will not be deployed."
+    else
+      git merge-base --is-ancestor "$TARGET" HEAD || pre_die "That commit is not part of $BR, so it will not be deployed."
+    fi
+    dirty && pre_die "The folder has local changes to tracked files. Rolling back was stopped so nothing is lost."
     ;;
   run|auto)
     if [ "$MODE" = auto ]; then date +%s > "$ST/checked"; fi
     if [ "$MODE" = auto ] && [ "$(cat "$ST/pause-until" 2>/dev/null || echo 0)" -gt "$(now)" ]; then say "Automatic deployment paused."; exit 0; fi
     if [ "$MODE" = auto ] && [ ! -f "$ST/verified" ]; then say "Waiting for a successful manual deployment."; exit 0; fi
-    [ "$(git rev-parse --abbrev-ref HEAD)" = "$BR" ] || die "Checked-out branch differs from deployment settings. Switch branches before deploying."
-    g fetch --quiet origin "+refs/heads/$BR:refs/remotes/origin/$BR" || die "Could not fetch from the repository. Check that the server is allowed to read it."
-    REMOTE=$(git rev-parse "refs/remotes/origin/$BR" 2>/dev/null) || die "The branch $BR was not found on the remote."
+    [ "$(git rev-parse --abbrev-ref HEAD)" = "$BR" ] || pre_die "Checked-out branch differs from deployment settings. Switch branches before deploying."
+    fetch_remote || pre_die "Could not fetch from the repository. Check that the server is allowed to read it."
+    REMOTE=$(git rev-parse "refs/remotes/origin/$BR" 2>/dev/null) || pre_die "The branch $BR was not found on the remote."
     if [ "$MODE" = auto ]; then
       [ -f "$ST/pinned" ] && { say "Auto-deploy is paused after a rollback. Deploy the latest version to resume."; exit 0; }
       [ "$REMOTE" = "$(cat "$ST/bad.sha" 2>/dev/null)" ] && { say "The latest commit failed to deploy. Waiting for a new commit."; exit 0; }
-      if [ "$REMOTE" = "$PREV" ]; then date +%s > "$ST/checked"; say "Already up to date."; exit 0; fi
+      if [ "$REMOTE" = "$PREV" ]; then date +%s > "$ST/checked"; rm -f "$ST/poll.status"; say "Already up to date."; exit 0; fi
     fi
-    dirty && die "The folder has local changes to tracked files, so nothing was deployed."
+    dirty && pre_die "The folder has local changes to tracked files, so nothing was deployed."
     if [ "$REMOTE" != "$PREV" ]; then
-      git merge-base --is-ancestor "$PREV" "$REMOTE" || die "The folder has commits that are not on origin/$BR, so it cannot be fast-forwarded."
-      say "Updating $(printf '%.7s' "$PREV") -> $(printf '%.7s' "$REMOTE")"
-      git merge --ff-only --quiet "$REMOTE" || die "Could not fast-forward to origin/$BR."
-    else
-      say "Already at the latest commit. Rebuilding."
+      git merge-base --is-ancestor "$PREV" "$REMOTE" || pre_die "The folder has commits that are not on origin/$BR, so it cannot be fast-forwarded."
     fi
-    NEW=$(git rev-parse HEAD)
-    rm -f "$ST/pinned"
+    TARGET=$REMOTE
     ;;
   *)
     say "Unknown mode."
@@ -585,10 +909,34 @@ case "$MODE" in
     ;;
 esac
 
+# From here the checkout may change. The marker lets the next run tell that this one never recorded a result.
+PHASE=build
+printf '%s|%s|%s\n' "$PREV" "$TARGET" "$MODE" > "$ST/inflight"
+rm -f "$ST/poll.status"
+if [ "$MODE" = rollback ]; then
+  # auto-deploy stays paused even if the rollback fails
+  printf '%s\n' "$TARGET" > "$ST/pinned"
+else
+  rm -f "$ST/pinned"
+fi
+if [ "$TARGET" != "$PREV" ]; then
+  restore_artifacts
+  say "Updating $(short "$PREV") -> $(short "$TARGET")"
+  if [ "$MODE" = rollback ]; then
+    git reset --keep "$TARGET" >/dev/null 2>&1 || { rm -f "$ST/inflight"; PHASE=pre; printf '%s\n' "$PREV" > "$ST/pinned"; pre_die "Could not move to $(short "$TARGET")."; }
+  else
+    git merge --ff-only --quiet "$TARGET" || { rm -f "$ST/inflight"; PHASE=pre; pre_die "Could not fast-forward to origin/$BR."; }
+  fi
+else
+  [ "$MODE" = rollback ] || say "Already at the latest commit. Rebuilding."
+fi
+NEW=$(head_sha)
+
 if build_and_start; then
+  PHASE=post
   touch "$ST/verified"
   rm -f "$ST/bad.sha"
-  [ "$MODE" = rollback ] && printf '%s\n' "$NEW" > "$ST/pinned"
+  snapshot_wt
   if runstage after_deploy; then
     record ok "$NEW" "Deployed"
   else
@@ -598,25 +946,7 @@ if build_and_start; then
   say "Done."
   exit 0
 fi
-
-WHY=$FAILED
-say "The $WHY step failed."
-runstage on_failure || true
-if [ "$MODE" != rollback ]; then
-  printf '%s\n' "$NEW" > "$ST/bad.sha"
-  if [ "$AUTO_ROLLBACK" = 1 ] && [ -n "$PREV" ] && [ "$NEW" != "$PREV" ]; then
-    say "Going back to $(printf '%.7s' "$PREV")..."
-    NEW=$PREV
-    if git reset --keep "$PREV" >/dev/null 2>&1 && build_and_start; then
-      record rolledback "$PREV" "$WHY failed. The previous version is running."
-      exit 1
-    fi
-    record fail "$PREV" "$WHY failed and going back failed too."
-    exit 1
-  fi
-fi
-record fail "$NEW" "$WHY failed"
-exit 1
+fail_flow
 "##;
 
 pub fn run_script(s: &DeploySpec) -> String {
@@ -632,7 +962,8 @@ pub fn run_script(s: &DeploySpec) -> String {
             ("ID", sq(&s.id)),
             ("SUP", sq(&s.supervisor)),
             ("PORT", sq(&s.port.map(|p| p.to_string()).unwrap_or_default())),
-            ("HEALTH", sq(&s.health_url)),
+            ("SERVE", sq(&s.serve)),
+            ("HSTATUS", s.health_status.to_string()),
             ("AR", sq(if s.auto_rollback { "1" } else { "0" })),
             ("UNIT", sq(&unit_name(s))),
             ("PM2", sq(&s.pm2_name)),
@@ -658,7 +989,7 @@ fn runtime_spec(s: &DeploySpec) -> String {
 pub fn start_script(s: &DeploySpec) -> String {
     let st = state_dir(&s.id);
     format!(
-        "#!/bin/sh\n# Written by EdgePane: how the app starts.\n{}cd {} || exit 1\n[ -f {env} ] && . {env}\nexport EDGEPANE_SITE={} EDGEPANE_STAGE=start\nRT={}\nF={}\nif [ -n \"$RT\" ] && command -v mise >/dev/null 2>&1; then exec mise exec \"$RT\" -- sh -e \"$F\"; else exec sh -e \"$F\"; fi\n",
+        "#!/bin/sh\n# Written by EdgePane: how the app starts.\n{}cd {} || exit 1\n[ -f {env} ] && . {env}\nexport EDGEPANE_SITE={} EDGEPANE_STAGE=start\nRT={}\nF={}\nSHB=sh\ncase \"$(head -n 1 \"$F\")\" in '#!/bin/bash'*|'#!/usr/bin/env bash'*) command -v bash >/dev/null 2>&1 && SHB=bash ;; esac\nif [ -n \"$RT\" ] && command -v mise >/dev/null 2>&1; then exec mise exec \"$RT\" -- $SHB -e \"$F\"; else exec $SHB -e \"$F\"; fi\n",
         prelude(&s.owner),
         sq(&work_dir(s)),
         sq(&s.id),
@@ -699,7 +1030,7 @@ pub fn cron_text(s: &DeploySpec) -> String {
         m => format!("0 */{} * * *", m / 60),
     };
     format!(
-        "# Managed by EdgePane: deploys {id} when its branch has a new commit. Change it in the Deployments app.\nSHELL=/bin/sh\nPATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin\n{when} {owner} {st}/run.sh auto >/dev/null 2>&1\n",
+        "# Managed by EdgePane: deploys {id} when its branch has a new commit. Change it in the Deployments app.\nSHELL=/bin/sh\nPATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin\n{when} {owner} /bin/sh {st}/run.sh auto >/dev/null 2>&1\n",
         id = s.id,
         owner = s.owner,
         st = state_dir(&s.id),
@@ -713,9 +1044,41 @@ pub fn install_script(s: &DeploySpec, env: Option<&[EnvVar]>) -> String {
     guarded_install(s, env, "")
 }
 
+/// Shell: `owner_problem ACCOUNT` prints why an account must not own a website (nothing when it is fine). It is used
+/// when a site gets a new owner, and to warn about an owner that was accepted before. An account made by EdgePane
+/// (`ep-*`) is a system account on purpose and is allowed. The narrow rule EdgePane itself writes to restart a
+/// service does not count as administrator rights.
+const OWNER_PROBLEM_SH: &str = r##"owner_problem() {
+  o=$1
+  u=$(id -u "$o" 2>/dev/null) || { echo "There is no account named $o."; return 0; }
+  if [ "$u" -eq 0 ]; then echo "$o has full administrator rights. Choose a normal account."; return 0; fi
+  case "$o" in
+    ep-*) ;;
+    *) if [ "$u" -lt 1000 ]; then echo "$o is a system account (user id $u). Choose an account made for the website."; return 0; fi ;;
+  esac
+  for g in $(id -nG "$o" 2>/dev/null); do
+    case "$g" in
+      root|sudo|wheel|admin|docker|lxd) echo "$o can act as an administrator (it is in the $g group). Choose an account that cannot."; return 0 ;;
+    esac
+  done
+  if [ "$(id -u)" = 0 ] && command -v sudo >/dev/null 2>&1; then
+    if sudo -n -l -U "$o" 2>/dev/null | grep NOPASSWD | sed 's/^.*NOPASSWD: *//' | tr ',' '\n' | sed 's/^ *//' | grep -v -E '^[^ ]*/systemctl (restart|is-active) [A-Za-z0-9@:._-]+\.service$' | grep -q .; then
+      echo "$o may run commands as administrator without a password. Choose an account that cannot."; return 0
+    fi
+  fi
+  return 0
+}
+"##;
+
+/// Units a website owner must never get a password-less restart of (the rule covers whatever unit is adopted).
+const CRITICAL_UNITS: &str = "ssh.service|sshd.service|systemd-*|dbus*|polkit*|docker.service|containerd.service|cron.service|crond.service|networking.service|NetworkManager.service|rsyslog.service|firewalld.service|ufw.service|sudo.service|getty@*|user@*";
+
 fn guarded_install(s: &DeploySpec, env: Option<&[EnvVar]>, guard: &str) -> String {
     let st = state_dir(&s.id);
+    let o = sq(&s.owner);
+    let sudoers_needed = s.supervisor == "systemd" && s.owner != "root";
     let mut t = String::from("set -e\n");
+    // every prerequisite is checked before anything is written, so a failure leaves the old setup as it was
     t += "command -v sha256sum >/dev/null || { echo 'Install coreutils before setup.'; exit 1; }\n";
     t += "command -v flock >/dev/null || { echo 'Install flock before setup.'; exit 1; }\n";
     if s.auto_deploy {
@@ -724,16 +1087,66 @@ fn guarded_install(s: &DeploySpec, env: Option<&[EnvVar]>, guard: &str) -> Strin
     if !s.health_url.is_empty() {
         t += "command -v curl >/dev/null || { echo 'Install curl before enabling HTTP checks.'; exit 1; }\n";
     }
-    t += &format!("id -u {o} >/dev/null 2>&1 || {{ echo 'There is no account named '{o}; exit 1; }}\n", o = sq(&s.owner));
-    t += &format!("test \"$(id -u {})\" -gt 0 || exit 1\n", sq(&s.owner));
-    t += &format!("ST={}\n[ ! -L \"$ST\" ] && {{ [ ! -d \"$ST\" ] || [ \"$(stat -c %U \"$ST\")\" = {} ]; }} || {{ echo 'Deployment ownership conflict.'; exit 1; }}\n", sq(&st), sq(&s.owner));
-    t += &format!("ST={}\nmkdir -p /var/lib/edgepane \"$ST\"\nchmod 755 /var/lib/edgepane /var/lib/edgepane/deploy \"$ST\"\nchown {} \"$ST\"\n", sq(&st), sq(&s.owner));
+    if s.supervisor == "systemd" {
+        t += "command -v systemctl >/dev/null || { echo 'systemd is not available on this server.'; exit 1; }\n";
+    }
+    if sudoers_needed {
+        t += "command -v visudo >/dev/null 2>&1 || { echo 'sudo is not installed, so the service cannot be restarted without a password.'; exit 1; }\n";
+    }
+    t += &format!("id -u {o} >/dev/null 2>&1 || {{ echo 'There is no account named '{o}; exit 1; }}\n");
+    t += &format!("test \"$(id -u {o})\" -gt 0 || exit 1\n");
+    t += OWNER_PROBLEM_SH;
+    // a new owner (a new site, or a changed account) must be an ordinary account; one that was accepted before keeps working
+    t += &format!(
+        "ST={}\nOLD_OWNER=$(grep -o '\"owner\":\"[^\"]*\"' \"$ST/spec.json\" 2>/dev/null | head -n 1 | cut -d'\"' -f4 || true)\nif [ \"$OLD_OWNER\" != {o} ]; then why=$(owner_problem {o}); [ -z \"$why\" ] || {{ echo \"$why\"; exit 1; }}; fi\n",
+        sq(&st)
+    );
+    t += &format!("[ ! -L \"$ST\" ] && {{ [ ! -d \"$ST\" ] || [ \"$(stat -c %U \"$ST\")\" = {o} ]; }} || {{ echo 'Deployment ownership conflict.'; exit 1; }}\n");
+    t += &format!("mkdir -p /var/lib/edgepane \"$ST\"\nchmod 755 /var/lib/edgepane /var/lib/edgepane/deploy \"$ST\"\nchown {o} \"$ST\"\n");
     t += "exec 7<\"$ST\"\nflock -n 7 || { echo 'Another operation is in progress.'; exit 1; }\n";
     t += guard;
-    t += &format!(r#"work=$(mktemp -d /var/lib/edgepane/.config.XXXXXXXX)
-w() {{ ( umask 077; printf '%s' "$3" | base64 -d > "$work/new" && chmod "$2" "$work/new" && chown {} "$work/new" && mv -fT "$work/new" "$ST/$1" ); }}
-trap 'rm -f "$work/new"; rmdir "$work"' EXIT
-"#, sq(&s.owner));
+    // what is replaced is copied first, and put back if setup fails part of the way
+    t += &format!(
+        r#"work=$(mktemp -d /var/lib/edgepane/.config.XXXXXXXX)
+w() {{ ( umask 077; printf '%s' "$3" | base64 -d > "$work/new" && chmod "$2" "$work/new" && chown {o} "$work/new" && mv -fT "$work/new" "$ST/$1" ); }}
+MANAGED="spec.json dir unit run.sh start.sh env env.sh health.url"
+mkdir "$work/bk"
+for f in $MANAGED; do if [ -f "$ST/$f" ]; then cp -p "$ST/$f" "$work/bk/$f"; fi; done
+for f in "$ST"/stage-*.sh; do if [ -f "$f" ]; then cp -p "$f" "$work/bk/"; fi; done
+DONE=""
+undo() {{
+  rc=$?
+  trap - EXIT
+  if [ "$rc" -ne 0 ] && [ -z "$DONE" ]; then
+    for f in $MANAGED; do rm -f "$ST/$f"; done
+    rm -f "$ST"/stage-*.sh
+    cp -p "$work"/bk/* "$ST"/ 2>/dev/null || true
+    echo 'Setup stopped. The previous settings were put back.'
+  fi
+  rm -rf "$work"
+  exit "$rc"
+}}
+trap undo EXIT
+trap 'exit 1' HUP INT TERM PIPE
+"#
+    );
+    let sudoers = format!("/etc/sudoers.d/edgepane-{}", s.id);
+    if s.supervisor == "systemd" {
+        let unit = unit_name(s);
+        let u = sq(&unit);
+        if !managed_unit(s) {
+            // an adopted service: its restart permission must not reach a service that matters to the whole server
+            t += &format!(
+                "case {u} in {CRITICAL_UNITS}) echo 'That service is part of the server itself, so it cannot be restarted from a website account.'; exit 1 ;; esac\nUU=$(systemctl show -p User {u} 2>/dev/null | sed 's/^User=//')\nif [ -z \"$UU\" ] || [ \"$UU\" = root ]; then echo 'Note: '{u}' runs as root, so the website account will be able to restart a service that runs as root.'; fi\n"
+            );
+        }
+        if sudoers_needed {
+            // written and checked now, before anything changes; installed with the other system files below
+            t += &format!(
+                "SC=$(command -v systemctl)\nprintf '%s ALL=(root) NOPASSWD: %s restart %s, %s is-active %s\\n' {o} \"$SC\" {u} \"$SC\" {u} > \"$work/sudoers\"\nchmod 440 \"$work/sudoers\"\nvisudo -cf \"$work/sudoers\" >/dev/null 2>&1 || {{ echo 'Could not set up the permission to restart the service.'; exit 1; }}\n"
+            );
+        }
+    }
     t += "if [ ! -f \"$ST/verified\" ] && grep -q '^[0-9]*|ok|' \"$ST/last.status\" 2>/dev/null; then w verified 600 ''; fi\n";
     let spec_json = serde_json::to_string(s).unwrap_or_default();
     let spec_write = format!("w spec.json 644 {}\n", sq(&b64(&spec_json)));
@@ -754,6 +1167,12 @@ trap 'rm -f "$work/new"; rmdir "$work"' EXIT
     } else {
         t += "rm -f \"$ST\"/start.sh\n";
     }
+    // the health check address may hold a token, so it is kept where the app's variables are: readable by the owner only
+    if s.health_url.is_empty() {
+        t += "rm -f \"$ST\"/health.url\n";
+    } else {
+        t += &format!("w health.url 600 {}\n", sq(&b64(&s.health_url)));
+    }
     match env {
         Some(e) => {
             t += &format!("w env 600 {}\nw env.sh 600 {}\n", sq(&b64(&env_file(e))), sq(&b64(&env_sh(e))));
@@ -762,19 +1181,14 @@ trap 'rm -f "$work/new"; rmdir "$work"' EXIT
     }
 
     // the service, and the one permission the owner needs to restart it
-    let sudoers = format!("/etc/sudoers.d/edgepane-{}", s.id);
     if s.supervisor == "systemd" {
         let unit = unit_name(s);
         if managed_unit(s) {
             t += &format!("echo 'Writing the service...'\nprintf '%s' {} | base64 -d > {}\nsystemctl daemon-reload\nsystemctl enable {} >/dev/null 2>&1 || true\n", sq(&b64(&unit_text(s))), sq(&format!("/etc/systemd/system/{unit}")), sq(&unit));
         }
-        if s.owner != "root" {
-            t += &format!(
-                "SC=$(command -v systemctl)\ncommand -v visudo >/dev/null 2>&1 || {{ echo 'sudo is not installed, so the service cannot be restarted without a password.'; exit 1; }}\nprintf '%s ALL=(root) NOPASSWD: %s restart %s, %s is-active %s\\n' {o} \"$SC\" {u} \"$SC\" {u} > {f}.new\nchmod 440 {f}.new\nif visudo -cf {f}.new >/dev/null 2>&1; then mv -f {f}.new {f}; else rm -f {f}.new; echo 'Could not set up the permission to restart the service.'; exit 1; fi\n",
-                o = sq(&s.owner),
-                u = sq(&unit),
-                f = sq(&sudoers),
-            );
+        if sudoers_needed {
+            let f = sq(&sudoers);
+            t += &format!("cat \"$work/sudoers\" > {f}.new\nchmod 440 {f}.new\nmv -f {f}.new {f}\n");
         }
     } else {
         t += &format!("rm -f {}\n", sq(&sudoers));
@@ -787,19 +1201,43 @@ trap 'rm -f "$work/new"; rmdir "$work"' EXIT
     } else {
         t += &format!("rm -f {}\n", sq(&cron));
     }
+    // last: the settings other tools read to tell that this setup is complete
     t += &spec_write;
+    t += "DONE=1\n";
     t += &format!("echo 'Deploys are set up for {}.'\n", s.id);
     t
 }
 
 /// Remove everything EdgePane added for one site. The code, the web server config and an adopted service stay.
 pub fn remove_script(id: &str) -> Res<String> {
+    remove_script_with(id, false)
+}
+
+/// `remove_account` also deletes the site's owner when EdgePane made it (`ep-*`) and no other site uses it. Its home
+/// folder goes with it; the code folder is left alone.
+pub fn remove_script_with(id: &str, remove_account: bool) -> Res<String> {
     if !valid_site_id(id) {
         return Err("Invalid site name".into());
     }
     let unit = format!("edgepane-{id}.service");
+    let account = if remove_account {
+        r#"case "$OWN" in
+  ep-*)
+    others=""
+    for d in /var/lib/edgepane/deploy/*/; do if [ -d "$d" ] && [ "$(stat -c %U "$d" 2>/dev/null)" = "$OWN" ]; then others=1; fi; done
+    if [ -n "$others" ]; then echo "The account $OWN also owns another site, so it was kept."
+    elif pgrep -u "$OWN" >/dev/null 2>&1; then echo "The account $OWN still has running programs, so it was kept."
+    elif userdel -r "$OWN" >/dev/null 2>&1; then echo "The account $OWN was removed. The code folder keeps its files."
+    else echo "The account $OWN could not be removed."; fi ;;
+  "") ;;
+  *) echo "The account $OWN was not made by EdgePane, so it was kept." ;;
+esac
+"#
+    } else {
+        ""
+    };
     Ok(format!(
-        "set -e\nrm -f {cron} {sudoers}\nif [ -f {uf} ]; then systemctl disable --now {u} >/dev/null 2>&1 || true; rm -f {uf}; systemctl daemon-reload; fi\nrm -rf {st}\necho 'The deploy setup for {id} was removed. The site itself was not changed.'\n",
+        "set -e\nOWN=$(stat -c %U {st} 2>/dev/null || true)\nrm -f {cron} {sudoers}\nif [ -f {uf} ]; then systemctl disable --now {u} >/dev/null 2>&1 || true; rm -f {uf}; systemctl daemon-reload; fi\nrm -rf {st}\n{account}echo 'The deploy setup for {id} was removed. The site itself was not changed.'\n",
         cron = sq(&format!("/etc/cron.d/edgepane-deploy-{id}")),
         sudoers = sq(&format!("/etc/sudoers.d/edgepane-{id}")),
         uf = sq(&format!("/etc/systemd/system/{unit}")),
@@ -860,9 +1298,29 @@ pub struct DeployInfo {
     pub auto: bool,
     /// the service's state: active, inactive, failed, or empty
     pub service: String,
+    /// a deploy is running on the server right now (it can be cancelled)
+    pub running: bool,
+    /// the first deploy was confirmed by a person, or the site deployed before that was required
+    pub trusted: bool,
+    /// why the site's owner account is more powerful than a website account should be; empty when it is fine
+    pub owner_warning: String,
+    /// the last time the automatic check failed before changing anything (fetch, branch, local changes), and why
+    pub poll_at: i64,
+    pub poll_message: String,
 }
 
-const READ_GIT: &str = r##"repo_git() {
+const READ_GIT: &str = r##"repo_sig() {
+  S='cd "$1" && { git -c core.fsmonitor=false -c core.hooksPath=/dev/null status --porcelain --untracked-files=no 2>/dev/null; git -c core.fsmonitor=false -c core.hooksPath=/dev/null ls-files -m -z 2>/dev/null | xargs -0 sha256sum 2>/dev/null; } | sha256sum | cut -d" " -f1'
+  if [ "$(id -u)" = 0 ]; then
+    account=$(stat -c %U -- "$1") || return 1
+    case "$account" in ""|-*|*[!a-zA-Z0-9_-]*) return 1 ;; esac
+    [ "$(id -u "$account")" -gt 0 ] || return 1
+    runuser -u "$account" -- sh -c "$S" sh "$1"
+  else
+    sh -c "$S" sh "$1"
+  fi
+}
+repo_git() {
   if [ "$(id -u)" = 0 ]; then
     account=$(stat -c %U -- "$2") || return 1
     case "$account" in ""|-*|*[!a-zA-Z0-9_-]*) return 1 ;; esac
@@ -885,6 +1343,12 @@ for d in "$B"/*/; do
   D=$(cat "${d}dir" 2>/dev/null)
   echo "@@L|$(cat "${d}last.status" 2>/dev/null)"
   tail -n 100 "${d}history.log" 2>/dev/null | while IFS= read -r l; do echo "@@H|$l"; done
+  { [ -f "${d}trusted" ] || [ -e "${d}last.status" ]; } && echo "@@X|1"
+  rp=$(cat "${d}runner.pid" 2>/dev/null)
+  if [ -n "$rp" ] && tr '\0' ' ' < "/proc/$rp/cmdline" 2>/dev/null | grep -q 'run.sh'; then echo "@@N|1"; fi
+  [ -f "${d}poll.status" ] && echo "@@W|$(cat "${d}poll.status")"
+  ow=$(stat -c %U "$d" 2>/dev/null)
+  if [ -n "$ow" ]; then wp=$(owner_problem "$ow"); [ -n "$wp" ] && echo "@@O|$wp"; fi
   [ -f "${d}pinned" ] && echo "@@P|$(cat "${d}pinned")"
   [ -f "${d}bad.sha" ] && echo "@@B|$(cat "${d}bad.sha")"
   grep -q 'last.log-id' "${d}run.sh" 2>/dev/null && echo "@@R|1"
@@ -893,7 +1357,11 @@ for d in "$B"/*/; do
   [ -f "${d}checked" ] && echo "@@K|$(cat "${d}checked")"
   [ -f "/etc/cron.d/edgepane-deploy-$id" ] && echo "@@A|1"
   if [ -n "$D" ] && [ -d "$D" ]; then
-    echo "@@G|$(repo_git -C "$D" rev-parse HEAD 2>/dev/null)|$(repo_git -C "$D" rev-parse --abbrev-ref HEAD 2>/dev/null)|$(repo_git -C "$D" status --porcelain --untracked-files=no 2>/dev/null | wc -l | tr -d ' ')|$(repo_git -C "$D" log -1 --format=%s 2>/dev/null | tr '|' ' ')"
+    hd=$(repo_git -C "$D" rev-parse HEAD 2>/dev/null)
+    dc=$(repo_git -C "$D" status --porcelain --untracked-files=no 2>/dev/null | wc -l | tr -d ' ')
+    # files a deploy's own build rewrote (a lock file, committed output) are not local changes
+    if [ "${dc:-0}" -gt 0 ] && [ -s "${d}wt.sig" ] && [ "$(cat "${d}wt.head" 2>/dev/null)" = "$hd" ] && [ "$(repo_sig "$D")" = "$(cat "${d}wt.sig")" ]; then dc=0; fi
+    echo "@@G|$hd|$(repo_git -C "$D" rev-parse --abbrev-ref HEAD 2>/dev/null)|$dc|$(repo_git -C "$D" log -1 --format=%s 2>/dev/null | tr '|' ' ')"
   fi
   u=$(cat "${d}unit" 2>/dev/null)
   [ -n "$u" ] && echo "@@U|$(systemctl is-active "$u" 2>/dev/null)"
@@ -936,6 +1404,16 @@ pub fn parse_status(out: &str) -> Vec<DeployInfo> {
             "B" => cur.bad = val.trim().into(),
             "R" => cur.runner_current = true,
             "V" => cur.verified = true,
+            "X" => cur.trusted = true,
+            "N" => cur.running = true,
+            "O" => cur.owner_warning = val.trim().into(),
+            "W" => {
+                let f = pipe_fields(val, 2);
+                if f.len() == 2 {
+                    cur.poll_at = f[0].trim().parse().unwrap_or(0);
+                    cur.poll_message = f[1].trim().into();
+                }
+            }
             "T" => cur.pause_until = val.trim().parse().unwrap_or(0),
             "K" => cur.checked = val.trim().parse().unwrap_or(0),
             "A" => cur.auto = true,
@@ -1128,7 +1606,7 @@ pub struct DeployInput {
 #[tauri::command]
 pub async fn deploy_status(state: State<'_, AppState>, id: String) -> Res<Vec<DeployInfo>> {
     let c = conn(&state, &id)?;
-    let out = c.run_ok(&format!("{READ_GIT}{STATUS_SCRIPT}"), false).await?;
+    let out = c.run_ok(&format!("{READ_GIT}{OWNER_PROBLEM_SH}{STATUS_SCRIPT}"), false).await?;
     Ok(parse_status(&out))
 }
 
@@ -1147,10 +1625,19 @@ pub async fn site_inspect(state: State<'_, AppState>, id: String, root: String, 
 
 // Send scripts over stdin and record the actual outcome.
 pub(crate) fn launch(app: AppHandle, id: String, job: String, c: std::sync::Arc<crate::ssh::Conn>, action: &str, target: &str, script: String, sudo: bool) {
+    launch_with_cleanup(app, id, job, c, action, target, script, sudo, None);
+}
+
+/// `launch`, and `cleanup` (a root script) runs after it however it ended, even when the script never started.
+#[allow(clippy::too_many_arguments)]
+fn launch_with_cleanup(app: AppHandle, id: String, job: String, c: std::sync::Arc<crate::ssh::Conn>, action: &str, target: &str, script: String, sudo: bool, cleanup: Option<String>) {
     let action = action.to_owned();
     let target = target.to_owned();
     tokio::spawn(async move {
         let (code, error) = c.stream_input(&app, &job, "sh -s", sudo, Some(script.into_bytes())).await;
+        if let Some(cleanup) = cleanup {
+            let _ = c.run(&cleanup, true, None).await;
+        }
         audit(&app.state::<AppState>(), &id, &action, &target, code == 0, &format!("exit {code}"));
         let _ = app.emit("job-done", serde_json::json!({ "job": job, "code": code, "error": error }));
     });
@@ -1162,7 +1649,7 @@ pub async fn deploy_save(app: AppHandle, state: State<'_, AppState>, id: String,
     let spec = check_spec(input.spec)?;
     let env = input.env.map(|e| check_env(e, spec.port)).transpose()?;
     let c = conn(&state, &id)?;
-    if spec.repo.starts_with("https://") && spec.repo != strip_credentials(&spec.repo) {
+    if has_embedded_credentials(&spec.repo) {
         return Err("Use a connected account instead of embedding credentials in the repository address.".into());
     }
     let guard = match input.revision {
@@ -1187,7 +1674,18 @@ pub(crate) async fn verify_owner(c: &crate::ssh::Conn, site: &str, owner: &str) 
     Ok(())
 }
 
-async fn run_mode(app: AppHandle, state: &State<'_, AppState>, id: String, job: String, site: String, owner: String, args: &str, action: &str) -> Res<()> {
+/// The error text of a first deploy that nobody has confirmed (see `deploy_trust`).
+pub const NOT_TRUSTED: &str = "NOT_TRUSTED";
+
+/// Shell: succeeds when the site may run code from its repository by hand: a person confirmed it (`trusted`), or it
+/// has deployed before (`last.status`), so existing installs keep working. Exit 4 otherwise.
+fn trust_gate_script(site: &str) -> String {
+    let st = state_dir(site);
+    format!("[ -f {} ] || [ -e {} ] || exit 4", sq(&format!("{st}/trusted")), sq(&format!("{st}/last.status")))
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_mode(app: AppHandle, state: &State<'_, AppState>, id: String, job: String, site: String, owner: String, args: &str, action: &str, needs_trust: bool) -> Res<()> {
     if !valid_site_id(&site) {
         return Err("Invalid site name".into());
     }
@@ -1197,6 +1695,15 @@ async fn run_mode(app: AppHandle, state: &State<'_, AppState>, id: String, job: 
     let c = conn(state, &id)?;
     verify_owner(&c, &site, &owner).await?;
     let m = me(&id, &c).await?;
+    if needs_trust {
+        let (gate, sudo) = as_user(&m.user, &owner, &trust_gate_script(&site));
+        let o = c.run(&gate, sudo, None).await?;
+        match o.code {
+            Some(0) => {}
+            Some(4) => return Err(NOT_TRUSTED.into()),
+            _ => return Err(if o.stderr.trim().is_empty() { "Could not check the deployment.".into() } else { o.stderr.trim().to_string() }),
+        }
+    }
     let script = format!("{}/run.sh {args}", sq(&state_dir(&site)));
     let (full, sudo) = as_user(&m.user, &owner, &script);
     launch(app, id, job, c, action, &site, full, sudo);
@@ -1220,7 +1727,46 @@ pub async fn deploy_pause(state: State<'_, AppState>, id: String, site: String, 
 /// Deploy now: fetch, fast-forward, build, restart, check, and go back if it fails.
 #[tauri::command]
 pub async fn deploy_run(app: AppHandle, state: State<'_, AppState>, id: String, job: String, site: String, owner: String) -> Res<()> {
-    run_mode(app, &state, id, job, site, owner, "run", "Started a deploy").await
+    run_mode(app, &state, id, job, site, owner, "run", "Started a deploy", true).await
+}
+
+/// Confirm that this site's repository may run code on the server. The first deploy of a site is refused with
+/// `NOT_TRUSTED` until this has been called (sites that deployed before are not affected).
+#[tauri::command]
+pub async fn deploy_trust(state: State<'_, AppState>, id: String, site: String, owner: String) -> Res<()> {
+    if !valid_site_id(&site) || !valid_user(&owner) || owner == "root" {
+        return Err("Invalid site name".into());
+    }
+    let c = conn(&state, &id)?;
+    verify_owner(&c, &site, &owner).await?;
+    let m = me(&id, &c).await?;
+    let (full, sudo) = as_user(&m.user, &owner, &format!("touch {}", sq(&format!("{}/trusted", state_dir(&site)))));
+    c.run_ok(&full, sudo).await?;
+    audit(&state, &id, "Allowed a site to deploy code from its repository", &site, true, "");
+    Ok(())
+}
+
+/// The runner on the server stops a running deploy as a failed build (it goes back to the version that was running).
+#[tauri::command]
+pub async fn deploy_cancel(state: State<'_, AppState>, id: String, site: String, owner: String) -> Res<String> {
+    if !valid_site_id(&site) || !valid_user(&owner) || owner == "root" {
+        return Err("Invalid site name".into());
+    }
+    let c = conn(&state, &id)?;
+    verify_owner(&c, &site, &owner).await?;
+    let m = me(&id, &c).await?;
+    let st = state_dir(&site);
+    let script = format!("grep -q EDGEPANE_RUNNER=2 {run} 2>/dev/null || {{ echo 'Update the deployment runner in Settings to stop a deploy.' >&2; exit 1; }}\n{run} cancel", run = sq(&format!("{st}/run.sh")));
+    let (full, sudo) = as_user(&m.user, &owner, &script);
+    let out = c.run_ok(&full, sudo).await?;
+    audit(&state, &id, "Stopped a deploy", &site, true, "");
+    Ok(out)
+}
+
+/// Show the output of the deploy that is running now (after the window that started it was closed).
+#[tauri::command]
+pub async fn deploy_follow(app: AppHandle, state: State<'_, AppState>, id: String, job: String, site: String, owner: String) -> Res<()> {
+    run_mode(app, &state, id, job, site, owner, "follow", "Followed a deploy", false).await
 }
 
 /// Put an earlier commit back, and pause auto-deploy until the next deploy by hand.
@@ -1229,13 +1775,13 @@ pub async fn deploy_rollback(app: AppHandle, state: State<'_, AppState>, id: Str
     if !valid_sha(&sha) {
         return Err("Choose a commit to roll back to".into());
     }
-    run_mode(app, &state, id, job, site, owner, &format!("rollback {}", sq(&sha)), "Rolled a deploy back").await
+    run_mode(app, &state, id, job, site, owner, &format!("rollback {}", sq(&sha)), "Rolled a deploy back", false).await
 }
 
 /// Restart the app without deploying.
 #[tauri::command]
 pub async fn deploy_restart(app: AppHandle, state: State<'_, AppState>, id: String, job: String, site: String, owner: String) -> Res<()> {
-    run_mode(app, &state, id, job, site, owner, "restart", "Restarted a deployed app").await
+    run_mode(app, &state, id, job, site, owner, "restart", "Restarted a deployed app", false).await
 }
 
 /// Run one stage now, on the current checkout.
@@ -1244,7 +1790,7 @@ pub async fn deploy_stage(app: AppHandle, state: State<'_, AppState>, id: String
     if !STAGES.contains(&stage.as_str()) {
         return Err("Unknown stage".into());
     }
-    run_mode(app, &state, id, job, site, owner, &format!("stage {}", sq(&stage)), "Ran a deploy stage").await
+    run_mode(app, &state, id, job, site, owner, &format!("stage {}", sq(&stage)), "Ran a deploy stage", true).await
 }
 
 /// Run a one-off command in the site's folder, with its environment.
@@ -1254,7 +1800,7 @@ pub async fn deploy_command(app: AppHandle, state: State<'_, AppState>, id: Stri
     if text.trim().is_empty() {
         return Err("Enter a command".into());
     }
-    run_mode(app, &state, id, job, site, owner, &format!("cmd {}", sq(&b64(&text))), "Ran a command on a site").await
+    run_mode(app, &state, id, job, site, owner, &format!("cmd {}", sq(&b64(&text))), "Ran a command on a site", false).await
 }
 
 /// The environment the app runs with.
@@ -1298,6 +1844,8 @@ pub async fn deploy_env_set(app: AppHandle, state: State<'_, AppState>, id: Stri
     let c = conn(&state, &id)?;
     verify_owner(&c, &site, &owner).await?;
     let st = state_dir(&site);
+    // The old variables are kept next to the new ones with a marker. If this script is killed before it finishes, the
+    // runner puts them back at its next start (a trap alone cannot run when the process is killed outright).
     let script = format!(r#"set -eu
 umask 077
 cd {}
@@ -1310,24 +1858,26 @@ grep -q 'last.log-id' run.sh || {{ echo 'Update the deployment runner in Setting
 printf '%s' {} | base64 -d | cmp -s - env || {{ echo 'Environment changed since loading. Reload and compare your changes.'; exit 1; }}
 export EDGEPANE_ENV_CHANGE=1
 tmp=$(mktemp -d ./change.XXXXXXXX)
-cp env "$tmp/env" && cp env.sh "$tmp/env.sh" || exit 1
-cleanup() {{ rm -f "$tmp/env" "$tmp/env.sh" "$tmp/new" "$tmp/new.sh"; rmdir "$tmp"; }}
+printf '%s' {} | base64 -d > "$tmp/new"
+printf '%s' {} | base64 -d > "$tmp/new.sh"
+cp env env.prev && cp env.sh env.sh.prev && : > env.pending
+cleanup() {{ rm -f "$tmp/new" "$tmp/new.sh"; rmdir "$tmp" 2>/dev/null || true; }}
 restore() {{
   trap - EXIT INT TERM HUP
-  mv -f "$tmp/env" env
-  mv -f "$tmp/env.sh" env.sh
+  mv -f env.prev env
+  mv -f env.sh.prev env.sh
+  rm -f env.pending
   echo 'Activation failed. Previous variables restored.'
   ./run.sh restart || echo 'Recovery restart failed. Check Runtime immediately.'
   cleanup
   exit 1
 }}
-printf '%s' {} | base64 -d > "$tmp/new"
-printf '%s' {} | base64 -d > "$tmp/new.sh"
 trap restore EXIT INT TERM HUP
 mv -f "$tmp/new" env
 mv -f "$tmp/new.sh" env.sh
 ./run.sh restart
 trap - EXIT INT TERM HUP
+rm -f env.prev env.sh.prev env.pending
 cleanup
 echo 'Environment saved.' "#, sq(&st), sq(&b64(&env_file(&expected))), sq(&b64(&env_file(&env))), sq(&b64(&env_sh(&env))));
     let m = me(&id, &c).await?;
