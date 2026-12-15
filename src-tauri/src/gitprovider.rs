@@ -68,6 +68,9 @@ pub struct Account {
     /// when it stops working, in seconds since 1970, if GitHub said (the sign-in's `expires_in`, or a pasted
     /// token's expiration header)
     pub expires_at: Option<i64>,
+    /// when the saved renewal token stops working, if the sign-in has one: after that the person has to sign in
+    /// again. An account GitHub never expires (the EdgePane app's user tokens do not, today) has neither date.
+    pub refresh_expires_at: Option<i64>,
     /// a classic token: it can read and write everything the person owns
     pub broad: bool,
     pub added_at: i64,
@@ -206,7 +209,7 @@ pub struct DeviceStart {
 pub enum Poll {
     Pending,
     SlowDown(u64),
-    Done { token: String, expiring: bool, refresh: Option<String>, expires_in: Option<u64> },
+    Done { token: String, expiring: bool, refresh: Option<String>, expires_in: Option<u64>, refresh_expires_in: Option<u64> },
     Denied,
     Expired,
     Failed(String),
@@ -234,7 +237,7 @@ fn parse_poll(v: &Value) -> Poll {
     if let Some(t) = v["access_token"].as_str() {
         // the token that renews this one is kept too: without it an eight-hour sign-in could only be repeated by hand
         let refresh = v["refresh_token"].as_str().filter(|r| valid_token(r)).map(str::to_string);
-        return Poll::Done { token: t.to_string(), expiring: v["expires_in"].is_number() || v["refresh_token"].is_string(), refresh, expires_in: v["expires_in"].as_u64() };
+        return Poll::Done { token: t.to_string(), expiring: v["expires_in"].is_number() || v["refresh_token"].is_string(), refresh, expires_in: v["expires_in"].as_u64(), refresh_expires_in: v["refresh_token_expires_in"].as_u64() };
     }
     match v["error"].as_str() {
         Some("authorization_pending") => Poll::Pending,
@@ -390,8 +393,9 @@ impl Gh {
         Ok(parse_poll(&v))
     }
 
-    /// Trade the saved renewal token for a new access token. GitHub documents a client secret for this call, which
-    /// a desktop app cannot keep; the call is made without one and a refusal is reported as "sign in again".
+    /// Trade the saved renewal token for a new access token. GitHub's documentation makes `client_secret` required
+    /// "unless the user access token was generated using the device flow", which is the only way this app signs in,
+    /// so no secret is needed (or kept). A refusal, including a missing secret, is reported as "sign in again".
     pub async fn refresh(&self, client_id: &str, refresh_token: &str) -> Res<Poll> {
         let r = self
             .http
@@ -403,6 +407,9 @@ impl Gh {
             .await
             .map_err(|_| "Could not reach GitHub. Check your connection.".to_string())?;
         let v: Value = r.json().await.map_err(|_| "GitHub sent an answer this app does not understand.".to_string())?;
+        if v["error"].as_str() == Some("incorrect_client_credentials") {
+            return Ok(Poll::Failed("GitHub will not renew this sign-in without the app's secret. Connect the account again.".into()));
+        }
         Ok(parse_poll(&v))
     }
 
@@ -631,6 +638,16 @@ struct Grant {
     refresh: Option<String>,
     /// seconds from now until it stops working
     expires_in: Option<u64>,
+    /// seconds from now until the renewal token stops working
+    refresh_expires_in: Option<u64>,
+}
+
+/// GitHub's renewal tokens last six months, whatever the response says.
+const REFRESH_LIFE: u64 = 15_897_600;
+
+/// When the renewal token stops working: nothing when there is none.
+fn refresh_expiry(has_refresh: bool, refresh_expires_in: Option<u64>, now: i64) -> Option<i64> {
+    has_refresh.then(|| now.saturating_add(refresh_expires_in.unwrap_or(REFRESH_LIFE).min(i64::MAX as u64 / 2) as i64))
 }
 
 /// When a token stops working: what GitHub says about the token itself wins over the length of the sign-in.
@@ -645,7 +662,8 @@ async fn save_token(state: &AppState, gh: &Gh, token: &str, grant: Grant) -> Res
     state.vault.put(&id, Secret { token: Some(token.to_string()), refresh: grant.refresh.clone(), ..Default::default() })?;
     let expires_at = expiry_of(who.expires_at, grant.expires_in, store::now());
     let (login, name) = (who.login, who.name);
-    let acc = Account { id, login, name, kind: kind.into(), expiring: grant.expiring || expires_at.is_some(), expires_at, broad, added_at: store::now(), holders: Vec::new(), disconnected: false };
+    let refresh_expires_at = refresh_expiry(grant.refresh.is_some(), grant.refresh_expires_in, store::now());
+    let acc = Account { id, login, name, kind: kind.into(), expiring: grant.expiring || expires_at.is_some(), expires_at, refresh_expires_at, broad, added_at: store::now(), holders: Vec::new(), disconnected: false };
     let root = state.store.root();
     let out = acc.clone();
     with_accounts(&root, |l| upsert(l, acc))?;
@@ -710,11 +728,11 @@ pub async fn git_device_poll(state: State<'_, AppState>, device_code: String) ->
             out.status = "failed".into();
             out.message = m;
         }
-        Poll::Done { token, expiring, refresh, expires_in } => {
+        Poll::Done { token, expiring, refresh, expires_in, refresh_expires_in } => {
             if !valid_token(&token) {
                 return Err("GitHub sent a token this app cannot use.".into());
             }
-            let acc = save_token(&state, &gh, &token, Grant { expiring, refresh, expires_in }).await?;
+            let acc = save_token(&state, &gh, &token, Grant { expiring, refresh, expires_in, refresh_expires_in }).await?;
             audit(&state, "vault", "Connected a GitHub account", &acc.login, true, if expiring { "the token expires" } else { "" });
             out.status = "done".into();
             out.account = Some(acc);
@@ -864,15 +882,26 @@ async fn working_token(state: &AppState, gh: &Gh, account: &str) -> Res<String> 
 async fn renew(state: &AppState, gh: &Gh, account: &str, old: &Secret) -> Res<String> {
     const AGAIN: &str = "GitHub did not renew this sign-in. Connect the account again.";
     let refresh = old.refresh.as_deref().ok_or(AGAIN)?;
+    // a renewal token that has run out is not worth a request: the person has to sign in again
+    let lapsed = load_accounts(&state.store.root()).into_iter().find(|a| a.id == account).and_then(|a| a.refresh_expires_at).is_some_and(|t| t <= store::now());
+    if lapsed {
+        return Err(AGAIN.into());
+    }
     match gh.refresh(CLIENT_ID, refresh).await? {
-        Poll::Done { token, refresh: next, expires_in, .. } if valid_token(&token) => {
+        Poll::Done { token, refresh: next, expires_in, refresh_expires_in, .. } if valid_token(&token) => {
             // GitHub hands out a new renewal token each time; if it did not, the old one is still the one to keep
+            let next_given = next.is_some();
             let secret = Secret { token: Some(token.clone()), refresh: next.or_else(|| old.refresh.clone()), ..Default::default() };
             state.vault.put(account, secret)?;
             let expires_at = expiry_of(None, expires_in, store::now());
+            let refresh_expires_at = refresh_expiry(true, refresh_expires_in, store::now());
             with_accounts(&state.store.root(), |l| {
                 if let Some(a) = l.iter_mut().find(|a| a.id == account) {
                     a.expires_at = expires_at;
+                    // a response without a new renewal token keeps the old one, and the old deadline with it
+                    if next_given {
+                        a.refresh_expires_at = refresh_expires_at;
+                    }
                     a.expiring = true;
                 }
             })?;
@@ -1074,16 +1103,16 @@ mod tests {
         assert_eq!(parse_poll(&json!({"error":"access_denied"})), Poll::Denied);
         assert_eq!(parse_poll(&json!({"error":"expired_token"})), Poll::Expired);
         assert!(matches!(parse_poll(&json!({"error":"device_flow_disabled"})), Poll::Failed(_)));
-        assert_eq!(parse_poll(&json!({"access_token":"ghu_x","token_type":"bearer","scope":""})), Poll::Done { token: "ghu_x".into(), expiring: false, refresh: None, expires_in: None });
+        assert_eq!(parse_poll(&json!({"access_token":"ghu_x","token_type":"bearer","scope":""})), Poll::Done { token: "ghu_x".into(), expiring: false, refresh: None, expires_in: None, refresh_expires_in: None });
         // a token that expires is flagged, because a server's copy would stop working with it; the token that renews
         // it is kept, not thrown away
         let renewing = "ghr_abcdefghijklmnopqrstuvwxyz0123";
         assert_eq!(
             parse_poll(&json!({"access_token":"ghu_x","expires_in":28800,"refresh_token":renewing,"refresh_token_expires_in":15897600})),
-            Poll::Done { token: "ghu_x".into(), expiring: true, refresh: Some(renewing.into()), expires_in: Some(28800) }
+            Poll::Done { token: "ghu_x".into(), expiring: true, refresh: Some(renewing.into()), expires_in: Some(28800), refresh_expires_in: Some(15897600) }
         );
         // a renewal token that is not shaped like a token is not stored
-        assert_eq!(parse_poll(&json!({"access_token":"ghu_x","expires_in":28800,"refresh_token":"ghr_y\nz"})), Poll::Done { token: "ghu_x".into(), expiring: true, refresh: None, expires_in: Some(28800) });
+        assert_eq!(parse_poll(&json!({"access_token":"ghu_x","expires_in":28800,"refresh_token":"ghr_y\nz"})), Poll::Done { token: "ghu_x".into(), expiring: true, refresh: None, expires_in: Some(28800), refresh_expires_in: None });
         assert!(matches!(parse_poll(&json!({"error":"bad_refresh_token"})), Poll::Failed(m) if m.contains("Connect the account again")));
     }
 
@@ -1312,7 +1341,7 @@ mod tests {
         let gh = Gh::with_base(&base, &base).unwrap();
         let s = gh.device_start("Iv1.test").await.unwrap();
         assert_eq!((s.user_code.as_str(), s.device_code.as_str()), ("ABCD-1234", "dc1"));
-        assert_eq!(gh.device_poll("Iv1.test", "dc1").await.unwrap(), Poll::Done { token: "ghu_testtoken0123456789abcdef".into(), expiring: false, refresh: None, expires_in: None });
+        assert_eq!(gh.device_poll("Iv1.test", "dc1").await.unwrap(), Poll::Done { token: "ghu_testtoken0123456789abcdef".into(), expiring: false, refresh: None, expires_in: None, refresh_expires_in: None });
     }
 
     #[tokio::test]
@@ -1489,6 +1518,71 @@ mod tests {
         with_accounts(&state.store.root(), |l| l[0].broad = true).unwrap();
         assert!(refresh_holders(&state, &gh, acct, false).await.unwrap_err().contains("classic"));
         let _ = fs::remove_dir_all(base);
+    }
+
+    fn saved(state: &AppState) -> Account {
+        load_accounts(&state.store.root()).into_iter().find(|a| a.id == "git:github:acme-dev").unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_sign_in_that_never_expires_has_no_dates_and_no_renewal() {
+        let (state, base) = app_state("never");
+        let url = serve(vec![("/user", json!({"login":"acme-dev","name":"Acme Dev"}))]).await;
+        let gh = Gh::with_base(&url, &url).unwrap();
+        // what the device flow answers for an app with expiring tokens switched off: no expires_in, no refresh_token
+        let Poll::Done { token, expiring, refresh, expires_in, refresh_expires_in } = parse_poll(&json!({"access_token":"ghu_testtoken0123456789abcdef","token_type":"bearer","scope":""})) else { panic!() };
+        let a = save_token(&state, &gh, &token, Grant { expiring, refresh, expires_in, refresh_expires_in }).await.unwrap();
+        assert_eq!((a.expiring, a.expires_at, a.refresh_expires_at), (false, None, None));
+        assert!(state.vault.get(&a.id).unwrap().unwrap().refresh.is_none());
+        // it is used as it is, with no renewal attempt
+        assert_eq!(working_token(&state, &gh, &a.id).await.unwrap(), token);
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[tokio::test]
+    async fn an_expiring_sign_in_records_when_the_person_must_sign_in_again() {
+        let (state, base) = app_state("expiring");
+        let url = serve(vec![("/user", json!({"login":"acme-dev","name":"Acme Dev"}))]).await;
+        let gh = Gh::with_base(&url, &url).unwrap();
+        let Poll::Done { token, expiring, refresh, expires_in, refresh_expires_in } = parse_poll(&json!({"access_token":"ghu_testtoken0123456789abcdef","expires_in":28800,"refresh_token":"ghr_nextrefresh0123456789abc","refresh_token_expires_in":15897600})) else { panic!() };
+        let before = store::now();
+        let a = save_token(&state, &gh, &token, Grant { expiring, refresh, expires_in, refresh_expires_in }).await.unwrap();
+        assert!(a.expiring);
+        let r = a.refresh_expires_at.unwrap();
+        assert!(r >= before + 15_897_600 && r <= store::now() + 15_897_600, "{r}");
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[tokio::test]
+    async fn a_lapsed_renewal_token_asks_to_sign_in_again_without_calling_github() {
+        let (state, base) = app_state("lapsed");
+        let t = "ghu_testtoken0123456789abcdef";
+        // GitHub would happily renew: the answer must still be "sign in again", because the renewal token ran out
+        let url = serve(vec![
+            ("/login/oauth/access_token", json!({"access_token":t,"expires_in":28800,"refresh_token":"ghr_nextrefresh0123456789abc"})),
+            ("/user", json!({"login":"acme-dev"})),
+        ]).await;
+        let gh = Gh::with_base(&url, &url).unwrap();
+        let acct = "git:github:acme-dev";
+        connect(&state, "ghu_expiredtoken0123456789abc", Some("ghr_oldrefresh0123456789abcd"), Some(store::now() - 5));
+        with_accounts(&state.store.root(), |l| l[0].refresh_expires_at = Some(store::now() - 5)).unwrap();
+        let e = working_token(&state, &gh, acct).await.unwrap_err();
+        assert!(e.contains("Connect the account again"), "{e}");
+        assert_eq!(state.vault.get(acct).unwrap().unwrap().token.as_deref(), Some("ghu_expiredtoken0123456789abc"));
+
+        // still inside its life: renewed, and the new deadline is saved
+        connect(&state, "ghu_expiredtoken0123456789abc", Some("ghr_oldrefresh0123456789abcd"), Some(store::now() - 5));
+        with_accounts(&state.store.root(), |l| l[0].refresh_expires_at = Some(store::now() + 86_400)).unwrap();
+        assert_eq!(working_token(&state, &gh, acct).await.unwrap(), t);
+        assert!(saved(&state).refresh_expires_at.is_some_and(|e| e > store::now() + 15_000_000));
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[tokio::test]
+    async fn a_renewal_that_needs_the_app_secret_reads_as_sign_in_again() {
+        let url = serve(vec![("/login/oauth/access_token", json!({"error":"incorrect_client_credentials"}))]).await;
+        let gh = Gh::with_base(&url, &url).unwrap();
+        assert!(matches!(gh.refresh("Iv1.test", "ghr_oldrefresh0123456789abcd").await.unwrap(), Poll::Failed(m) if m.contains("Connect the account again")));
     }
 
     #[tokio::test]

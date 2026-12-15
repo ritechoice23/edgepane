@@ -5,6 +5,7 @@ import Modal from "../components/Modal.tsx";
 import { useToast } from "../components/Toast.tsx";
 import { useVault } from "../components/Vault.tsx";
 import { ago } from "../lib/format.ts";
+import { renewal, renewalLabel } from "../lib/gitExpiry.ts";
 import { BROAD_WARNING } from "../lib/gitPush.ts";
 import type { GitAccount, RepoItem, SignInInfo } from "../types/git.ts";
 import GitHubConnect from "./sites/GitHubConnect.tsx";
@@ -14,7 +15,7 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 /** What EdgePane can read with one account: not asked yet, locked, or the repositories it found. */
 type Access = { s: "busy" } | { s: "locked" } | { s: "error"; text: string } | { s: "ok"; repos: RepoItem[] };
 
-type Dialog = { kind: "connect" } | { kind: "repos"; a: GitAccount } | { kind: "disconnect"; a: GitAccount } | null;
+type Dialog = { kind: "connect" } | { kind: "renew"; a: GitAccount } | { kind: "repos"; a: GitAccount } | { kind: "disconnect"; a: GitAccount } | null;
 
 /** Every outside account EdgePane is signed in to, as a list: what each can read, which websites hold a copy, and how to remove it. */
 export default function Connections() {
@@ -171,6 +172,8 @@ export default function Connections() {
                   const x = access[a.id];
                   const servers = new Set(a.holders.map((h) => h.server)).size;
                   const none = x?.s === "ok" && x.repos.length === 0;
+                  const due = renewal(a);
+                  const warning = renewalLabel(due);
                   return (
                     <tr key={a.id}>
                       <td>
@@ -186,7 +189,8 @@ export default function Connections() {
                         </div>
                         {(a.expiring || a.broad) && (
                           <div className="cn-flags">
-                            {a.expiring && <span className="pill warn" title="The copies on servers stop working with it, and automatic deploys stop.">Sign-in expires</span>}
+                            {a.expiring && !warning && <span className="pill warn" title="The copies on servers stop working with it, and automatic deploys stop.">Sign-in expires</span>}
+                            {warning && <span className="pill warn" title="After that date this account stops working, and so do the copies on servers and automatic deploys. Sign in again before then.">{warning}</span>}
                             {a.broad && <span className="pill warn" title="A classic token can change every repository you own, not only read them. A fine-grained read-only token is safer.">Classic token</span>}
                           </div>
                         )}
@@ -214,6 +218,11 @@ export default function Connections() {
                         <button className="btn sm" onClick={() => setDialog({ kind: "repos", a })}>
                           Repositories…
                         </button>
+                        {(due.state === "soon" || due.state === "past") && (
+                          <button className="btn sm primary" disabled={busy === a.id} onClick={() => setDialog({ kind: "renew", a })}>
+                            Sign in again
+                          </button>
+                        )}
                         {a.holders.length > 0 && (
                           <button className="btn sm" disabled={busy === a.id} onClick={() => void updateOnServers(a)} title="Send the current token to every server that has a copy">
                             Update on servers
@@ -248,6 +257,20 @@ export default function Connections() {
               void check(a, false);
               setDialog({ kind: "repos", a });
               void load();
+            }}
+          />
+        </Modal>
+      )}
+
+      {dialog?.kind === "renew" && (
+        <Modal title={`Sign in again · ${dialog.a.login}`} onClose={() => setDialog(null)} footer={<button className="btn" onClick={() => setDialog(null)}>Cancel</button>}>
+          <GitHubConnect
+            renew={dialog.a}
+            onConnected={(a, t) => {
+              toast(t ? `Signed in again. ${t.offline ? `Updated ${plural(t.done, "website")}; ${plural(t.offline, "website")} could not be reached, so use Update on servers once you are connected to them.` : `Updated ${plural(t.done, "website")}.`}` : `Signed in again as ${a.login}.`);
+              checked.current.delete(a.id);
+              setDialog(null);
+              refreshAll();
             }}
           />
         </Modal>

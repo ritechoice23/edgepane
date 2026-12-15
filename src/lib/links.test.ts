@@ -3,7 +3,7 @@ import test from "node:test";
 import type { DeployInfo, DeploySpec } from "../types/deploy.ts";
 import type { Site } from "../types/manage.ts";
 import { blankSpec } from "./deploy.ts";
-import { buildRows, busyReason, keepDraft, launchTarget, linkSites, needsSudoFor, orphans, pickPm2Group, pickSel, selKey, sharedLinkIds, siteOfDeploy, staleLink, viewOf } from "./links.ts";
+import { buildRows, busyReason, keepDraft, launchTarget, linkSites, listFocusTarget, sectionOf, needsSudoFor, orphans, pickPm2Group, pickSel, selKey, sharedLinkIds, siteOfDeploy, staleLink, viewOf } from "./links.ts";
 import type { RowOptions } from "./links.ts";
 
 const spec = (o: Partial<DeploySpec> = {}): DeploySpec => blankSpec({ id: "shop", dir: "/var/www/shop", owner: "deploy", serve: "process", supervisor: "systemd", port: 3000, ...o });
@@ -219,4 +219,24 @@ test("deploying as another account needs Sudo unless the session is that account
   assert.equal(needsSudoFor("deploy", "me", false, false), true);
   assert.equal(needsSudoFor("deploy", "me", true, false), false);
   assert.equal(needsSudoFor("deploy", "root", false, true), false);
+});
+
+test("the list keys step, stop at the ends and jump", () => {
+  assert.equal(listFocusTarget("ArrowDown", 0, 3), 1);
+  assert.equal(listFocusTarget("ArrowDown", 2, 3), 2);
+  assert.equal(listFocusTarget("ArrowUp", 0, 3), 0);
+  assert.equal(listFocusTarget("ArrowUp", 2, 3), 1);
+  assert.equal(listFocusTarget("Home", 2, 3), 0);
+  assert.equal(listFocusTarget("End", 0, 3), 2);
+  assert.equal(listFocusTarget("ArrowDown", -1, 3), 0);
+  assert.equal(listFocusTarget("Enter", 1, 3), null);
+  assert.equal(listFocusTarget("End", 0, 0), null);
+});
+
+test("section headings sit above the first website and the first project without one", () => {
+  const r = (key: string) => ({ key } as never);
+  const rows = [r("w:a"), r("w:b"), r("d:x"), r("d:y")];
+  assert.deepEqual(rows.map((_, i) => sectionOf(rows, i)), ["websites", "", "projects", ""]);
+  const only = [r("d:x")];
+  assert.equal(sectionOf(only, 0), "projects");
 });

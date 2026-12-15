@@ -246,3 +246,23 @@ export function pickPm2Group<G extends { name: string; ports: number[]; cwd: str
   const byCwd = cwd ? groups.filter((g) => g.cwd === cwd) : [];
   return byCwd.length === 1 ? byCwd[0] : null;
 }
+
+/** Where list focus goes for a key press: arrows step (and stop at the ends), Home and End jump. Null when the key is not for the list. */
+export function listFocusTarget(key: string, index: number, count: number): number | null {
+  if (count <= 0) return null;
+  const last = count - 1;
+  const from = index < 0 ? 0 : index;
+  if (key === "ArrowDown") return Math.min(last, index < 0 ? 0 : from + 1);
+  if (key === "ArrowUp") return Math.max(0, from - 1);
+  if (key === "Home") return 0;
+  if (key === "End") return last;
+  return null;
+}
+
+/** The section heading above each row of the sidebar: websites first, then the projects that have none. */
+export function sectionOf(rows: Row[], i: number): "" | "websites" | "projects" {
+  const r = rows[i];
+  if (i === 0 && r.key.startsWith("w:")) return "websites";
+  if (r.key.startsWith("d:") && (i === 0 || rows[i - 1].key.startsWith("w:"))) return "projects";
+  return "";
+}

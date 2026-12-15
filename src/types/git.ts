@@ -19,6 +19,8 @@ export interface GitAccount {
   expiring: boolean;
   /** when it stops working, in seconds since 1970, if GitHub said */
   expiresAt: number | null;
+  /** when the saved renewal token stops working, if there is one: after that the person must sign in again. Null for a sign-in that never expires. */
+  refreshExpiresAt: number | null;
   /** a classic token: it can read and write everything the person owns */
   broad: boolean;
   addedAt: number;

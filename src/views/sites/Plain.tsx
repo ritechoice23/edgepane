@@ -46,8 +46,13 @@ export default function Plain({ ctx, web, tab, setTab, onSetUp, matches = [], re
 
           {matches.length ? <Group title="Multiple deployments match this route" note="Review these projects separately before changing the web server.">
             {matches.map(id => <Row key={id} name={id}><button className="btn sm" onClick={() => review?.(id)}>Review project</button></Row>)}
-          </Group> : s.deploymentId ? <Group title="Deployment unavailable" note="The web server still references this deployment. Restore it or review the configuration in Runtime.">
-            <Row name={s.deploymentId}><button className="btn sm" onClick={() => setTab("runtime")}>Review routing</button></Row>
+          </Group> : s.deploymentId ? <Group title="Deployment unavailable" note="The web server still references this deployment. Restore it, review the configuration in Runtime, or set deploys up again to link them.">
+            <Row name={s.deploymentId}>
+              <span className="dp-actions">
+                <button className="btn sm" onClick={() => setTab("runtime")}>Review routing</button>
+                <button className="btn sm" disabled={ctx.busy} onClick={onSetUp}>Set up deploys…</button>
+              </span>
+            </Row>
           </Group> : <Group title="Deployments" note="Nothing on the server changes until you review what was found and confirm.">
             <Row name="Deploy from Git" help="Fetch the latest code, build it, restart it and check it works. Go back to an earlier version when something breaks, and deploy by itself when you push.">
               <button className="btn sm primary" disabled={ctx.busy} onClick={onSetUp}>

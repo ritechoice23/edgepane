@@ -12,7 +12,7 @@ import { explainFailure, failedStage, isLocalUpstream, previewName, shortSha, sl
 import { pushToken } from "../lib/gitPush.ts";
 import { copyText } from "../lib/clipboard.ts";
 import { ago } from "../lib/format.ts";
-import { buildRows, busyReason, keepDraft, launchTarget, linkSites, needsSudoFor, pickSel, selKey, staleLink, viewOf } from "../lib/links.ts";
+import { buildRows, busyReason, keepDraft, launchTarget, linkSites, listFocusTarget, needsSudoFor, pickSel, sectionOf, selKey, staleLink, viewOf } from "../lib/links.ts";
 import type { Held, Row, Sel } from "../lib/links.ts";
 import { upstreamPort } from "../lib/pm2.ts";
 import { openWebsiteWorkspace } from "../lib/related.ts";
@@ -36,6 +36,9 @@ import { KIND_LABEL, siteName } from "./sites/Web.tsx";
 import type { Web } from "./sites/Web.tsx";
 
 const AMBIGUOUS = "More than one website or project could be this one, so EdgePane will not make another website for it. Review the web server configuration first.";
+
+/** A window shorter than this has no room for the output beside the page: the drawer starts collapsed. */
+const SHORT_MAIN = 480;
 
 const base = (p: string) => p.replace(/\/+$/, "").split("/").pop() || "";
 
@@ -66,8 +69,13 @@ export default function Sites({ session, active, elevated, openApp, openSettings
   const [dirty, setDirty] = useState(false);
   const [tab, setTab] = useState<Tab>("overview");
   const [mode, setMode] = useState<"normal" | "compact" | "expanded">("normal");
+  const mainRef = useRef<HTMLElement>(null);
+  /** the window (not the screen) is too short to show the output beside the page */
+  const shortWindow = () => (mainRef.current?.clientHeight ?? Infinity) < SHORT_MAIN;
   const [jobSite, setJobSite] = useState("");
   const [stream, setStream] = useState(0);
+  /** the list row that last had focus: the one Tab lands on */
+  const [roving, setRoving] = useState<string | null>(null);
   const [out, setOut] = useState<{ title: string; text: string } | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; items: ContextMenuItem[] } | null>(null);
   const [rollback, setRollback] = useState<{ d: DeployInfo; row: HistoryRow } | null>(null);
@@ -154,6 +162,23 @@ export default function Sites({ session, active, elevated, openApp, openSettings
     return () => clearInterval(t);
   }, [active, load]);
 
+  // shrinking the window below what the output and the page can share collapses the output; the person can open it again
+  const shown = !!(job || out);
+  useEffect(() => {
+    const el = mainRef.current;
+    if (!el || !shown || typeof ResizeObserver === "undefined") return;
+    let was = shortWindow();
+    const watch = new ResizeObserver(() => {
+      const now = shortWindow();
+      if (now && !was) setMode("compact");
+      was = now;
+    });
+    watch.observe(el);
+    return () => watch.disconnect();
+    // shortWindow only reads the element
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shown]);
+
   // closing the window, the workspace or the connection must not drop a draft without asking
   useEffect(() => {
     guard(() => !dirtyRef.current || confirm("Discard unsaved website changes?"));
@@ -200,6 +225,16 @@ export default function Sites({ session, active, elevated, openApp, openSettings
 
   // ---- what the detail pane shows
   const view = useMemo(() => viewOf(sel, sites, list), [sel, sites, list]);
+  const groups = useMemo(() => {
+    const out: { id: string; title: string; rows: Row[] }[] = [];
+    rows.forEach((r, i) => {
+      const sec = sectionOf(rows, i);
+      if (sec || !out.length) out.push({ id: sec || "websites", title: sec === "projects" ? "Projects without a website" : "Websites", rows: [] });
+      out[out.length - 1].rows.push(r);
+    });
+    return out;
+  }, [rows]);
+  const tabStop = [roving, view?.key].find((k) => k && rows.some((r) => r.key === k)) ?? rows[0]?.key;
 
   // with nothing chosen, show the first one
   useEffect(() => {
@@ -235,7 +270,7 @@ export default function Sites({ session, active, elevated, openApp, openSettings
     jobLock.current = true;
     setJobSite(at?.key ?? view?.key ?? "");
     thenRef.current = then ?? null;
-    setMode("normal");
+    setMode(shortWindow() ? "compact" : "normal");
     setStream((x) => x + 1);
     setOut(null);
     start((at?.subject ?? (view?.site ? siteName(view.site) : current?.id || session.label)) + " · " + title, begin, undefined, retryable).catch(() => { jobLock.current = false; });
@@ -252,7 +287,7 @@ export default function Sites({ session, active, elevated, openApp, openSettings
     job: (title, begin, then, retryable = false) => void startJob(title, begin, then, retryable),
     showLog: (title, text) => {
       if (running) return toast("Wait for the current task to finish before opening a saved log.");
-      setMode("normal");
+      setMode(shortWindow() ? "compact" : "normal");
       setStream(n => n + 1);
       dismiss();
       setOut({ title, text: redactOutput(text) });
@@ -525,13 +560,14 @@ export default function Sites({ session, active, elevated, openApp, openSettings
 
   // ---- keyboard: the list moves with the arrows, Ctrl+Enter deploys and Ctrl+N brings in a project
   const onListKey = (e: ReactKeyboardEvent) => {
-    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    // focus moves; Enter (or a click) on the focused row is what opens it, so a key press never throws away a draft
+    const at = rows.findIndex((r) => r.key === (roving ?? view?.key));
+    const to = listFocusTarget(e.key, at, rows.length);
+    if (to === null) return;
     e.preventDefault();
-    const i = rows.findIndex((r) => r.key === view?.key);
-    const next = rows[Math.max(0, Math.min(rows.length - 1, i + (e.key === "ArrowDown" ? 1 : -1)))];
-    if (!next) return;
-    if (!choose(next.sel)) return;
-    requestAnimationFrame(() => document.getElementById(`dp-item-${next.key}`)?.focus());
+    const next = rows[to];
+    setRoving(next.key);
+    document.getElementById(`dp-item-${next.key}`)?.focus();
   };
   const onKey = (e: ReactKeyboardEvent) => {
     if (e.defaultPrevented || e.nativeEvent.isComposing || (e.target as HTMLElement).closest("input, textarea, select, [contenteditable], [role=dialog]")) return;
@@ -709,29 +745,29 @@ export default function Sites({ session, active, elevated, openApp, openSettings
               <option value="attention">Issues first</option>
             </select>
           </div>
-          <div role="listbox" aria-label="Websites" onKeyDown={onListKey} className="dp-list">
-            {rows.map((r, i) => {
-              const on = r.key === view?.key;
-              const first = r.key.startsWith("d:") && (i === 0 || rows[i - 1].key.startsWith("w:"));
-              const section = i === 0 && r.key.startsWith("w:") ? "Websites" : first ? "Projects without a website" : "";
-              return (
-                <div key={r.key} className="dp-row">
-                  {section && <div className="dp-section">{section}</div>}
-                  <button id={`dp-item-${r.key}`} role="option" aria-selected={on} tabIndex={on || (i === 0 && !rows.some(row => row.key === view?.key)) ? 0 : -1} className={`dp-item ${on ? "on" : ""} ${r.off ? "off" : ""}`} onClick={() => choose(r.sel)} onContextMenu={(e) => rowMenu(e, r)}>
-                    <span className={`dot ${r.tone}`} />
-                    <span className="dp-item-main">
-                      <span className="dp-item-name">{r.name}{pins.includes(r.key) && <small> (pinned)</small>}</span>
-                      <span className="dp-item-sub">{r.sub}</span>
-                    </span>
-                  </button>
-                </div>
-              );
-            })}
+          <div onKeyDown={onListKey} className="dp-list">
+            {groups.map((g) => (
+              <div key={g.id} className="dp-group" role="group" aria-labelledby={`dp-section-${g.id}`}>
+                <div className="dp-section" id={`dp-section-${g.id}`}>{g.title}</div>
+                {g.rows.map((r) => {
+                  const on = r.key === view?.key;
+                  return (
+                    <button key={r.key} id={`dp-item-${r.key}`} aria-current={on ? "true" : undefined} tabIndex={r.key === tabStop ? 0 : -1} className={`dp-item ${on ? "on" : ""} ${r.off ? "off" : ""}`} onFocus={() => setRoving(r.key)} onClick={() => choose(r.sel)} onContextMenu={(e) => rowMenu(e, r)}>
+                      <span className={`dot ${r.tone}`} />
+                      <span className="dp-item-main">
+                        <span className="dp-item-name">{r.name}{pins.includes(r.key) && <small> (pinned)</small>}</span>
+                        <span className="dp-item-sub">{r.sub}</span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            ))}
             {ready && rows.length === 0 && <div className="dp-side-empty">{q || statusFilter !== "all" ? "No matching websites." : "No websites yet. Use New website to deploy a project or make a blank one."}</div>}
           </div>
         </nav>
 
-        <main className="dp-main">
+        <main className="dp-main" ref={mainRef}>
           {error && ready && <div className="dp-notice warn" role="alert">Refresh failed. Showing the last known state. {error}</div>}
           {notices}
           <div className="dp-pane">{detail}</div>
