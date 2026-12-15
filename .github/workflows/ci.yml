@@ -1,18 +1,34 @@
 name: CI
 
 on:
+  workflow_dispatch:
   push:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
+# A newer push to the same pull request supersedes the older run. Runs on main are never cancelled.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # package.json requires node >=22.13.0. Pinned so a new Node release cannot change what CI builds.
+  NODE_VERSION: 22.13.0
+  # Keep in step with src-tauri/rust-toolchain.toml. Bump both together, deliberately.
+  RUST_TOOLCHAIN: 1.100.1
+
 jobs:
   frontend:
     runs-on: windows-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: ${{ env.NODE_VERSION }}
           cache: npm
       - run: npm ci
       - run: npm run typecheck
@@ -21,9 +37,16 @@ jobs:
 
   rust:
     runs-on: windows-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
@@ -34,19 +57,37 @@ jobs:
         run: |
           $gitRoot = Split-Path (Split-Path (Get-Command git.exe).Source)
           Join-Path $gitRoot 'usr/bin' | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-      - run: cargo test
+      - run: cargo test --locked
         working-directory: src-tauri
+      - name: Say what a green Windows run does not cover
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo "### Windows run: no server deployment coverage"
+            echo
+            echo "A green result here says nothing about the generated deployment runner. It targets Linux servers, and the"
+            echo "deployment tests skip themselves when \`flock\` is missing. Linux behaviour is covered only by the"
+            echo "\`rust-unix\`, \`rust-macos\` and \`deploy-tests\` jobs; read those, not this one."
+            echo
+            for tool in sh git flock; do
+              if command -v "$tool" >/dev/null 2>&1; then echo "- \`$tool\`: found"; else echo "- \`$tool\`: **missing** (deployment tests did not run here)"; fi
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
 
   rust-macos:
     # macOS has its own keychain, SSH agent and WebKit paths; compile and test them before a release finds out.
     runs-on: macos-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: ${{ env.NODE_VERSION }}
           cache: npm
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
@@ -56,20 +97,28 @@ jobs:
         run: |
           brew install coreutils flock
           echo "$(brew --prefix coreutils)/libexec/gnubin" >> "$GITHUB_PATH"
-      - run: cargo test
+      - name: Verify deployment test prerequisites
+        # The deployment tests skip on a host without these. Fail here instead of passing without testing anything.
+        run: |
+          for tool in sh git flock awk sha256sum cmp; do command -v "$tool" || { echo "::error::$tool is missing, so the deployment tests would be skipped"; exit 1; }; done
+          sh -c 'exec 7<. && flock -n 7'
+      - run: cargo test --locked
         working-directory: src-tauri
 
   rust-unix:
     # The generated remote shell scripts target POSIX; run their tests on a POSIX host too.
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: ${{ env.NODE_VERSION }}
           cache: npm
-      - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev pkg-config
-      - uses: dtolnay/rust-toolchain@stable
+      - run: sudo apt-get update && sudo apt-get install -y nginx apache2 libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev pkg-config
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
@@ -77,7 +126,146 @@ jobs:
       - run: npm run build
       - name: Verify Linux deployment test prerequisites
         run: |
-          for tool in sh git flock awk sha256sum cmp; do command -v "$tool" || exit 1; done
+          for tool in sh git flock awk sha256sum cmp; do command -v "$tool" || { echo "::error::$tool is missing, so the deployment tests would be skipped"; exit 1; }; done
           sh -c 'exec 7<. && flock -n 7'
-      - run: cargo test
+      - name: Validate generated routes and deployment recovery
         working-directory: src-tauri
+        shell: bash
+        run: |
+          set -euo pipefail
+          logs="$GITHUB_WORKSPACE/test-logs"
+          mkdir -p "$logs"
+          cargo test --locked --bin edgepane generated_website_routes_pass_server_validation -- --ignored --nocapture | tee "$logs/routes.log"
+          grep -F '1 passed; 0 failed' "$logs/routes.log"
+          cargo test --locked --bin edgepane sitedeploy::tests::a_deploy_runs_ -- --nocapture | tee "$logs/deployments.log"
+          grep -F 'a_deploy_runs_end_to_end_and_goes_back_when_the_build_fails ... ok' "$logs/deployments.log"
+          grep -F 'a_deploy_runs_its_stages_in_the_site_folder ... ok' "$logs/deployments.log"
+      - run: cargo test --locked
+        working-directory: src-tauri
+      - name: Upload deployment test logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: deploy-test-logs-rust-unix
+          path: test-logs
+          if-no-files-found: ignore
+
+  deploy-tests:
+    # A clean server image per distribution family. Ubuntu is Debian-family (dash as sh); Rocky is RHEL-family
+    # (bash as sh, httpd instead of apache2, different paths). The register's first acceptance row needs both.
+    name: deploy-tests (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    # Rocky is not enforced until it has had one green run: its WebKit/GTK package names could not be verified
+    # off-line. Set experimental to false for rockylinux-9 as soon as the job is green, so it gates merges.
+    continue-on-error: ${{ matrix.experimental }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: ubuntu-24.04
+            image: ubuntu:24.04
+            family: debian
+            experimental: false
+          - name: rockylinux-9
+            image: rockylinux:9
+            family: rhel
+            experimental: true
+    container:
+      image: ${{ matrix.image }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install system packages (Debian family)
+        if: matrix.family == 'debian'
+        run: |
+          export DEBIAN_FRONTEND=noninteractive
+          # Installing nginx and apache2 must not start them: only their config checkers are used.
+          printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d
+          chmod +x /usr/sbin/policy-rc.d
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl git util-linux nginx apache2 \
+            build-essential pkg-config libssl-dev xz-utils tar gzip zstd \
+            libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev
+      - name: Install system packages (RHEL family)
+        if: matrix.family == 'rhel'
+        run: |
+          dnf -y install dnf-plugins-core
+          dnf config-manager --set-enabled crb
+          dnf -y install git util-linux nginx httpd gcc gcc-c++ make pkgconf-pkg-config openssl-devel \
+            diffutils gawk findutils which tar gzip xz zstd \
+            gtk3-devel webkit2gtk3-devel librsvg2-devel dbus-devel
+          # Tray support is not enabled in the app's Tauri features, so this is best effort (it lives in EPEL).
+          dnf -y install epel-release && dnf -y install libappindicator-gtk3-devel || echo "appindicator not installed"
+          # The app links against WebKitGTK 4.1. Say so plainly if this release does not offer it.
+          pkg-config --exists webkit2gtk-4.1 || { echo "::error::webkit2gtk-4.1 is not provided by this image's packages"; exit 1; }
+      - name: Point the Debian-path route test at httpd (RHEL family)
+        # generated_website_routes_pass_server_validation hardcodes /usr/sbin/apache2 and /usr/lib/apache2/modules.
+        if: matrix.family == 'rhel'
+        run: |
+          ln -sf /usr/sbin/httpd /usr/sbin/apache2
+          mkdir -p /usr/lib/apache2
+          ln -sfn /usr/lib64/httpd/modules /usr/lib/apache2/modules
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          # Separate caches per image: the same lockfile compiled against two glibcs must not share one.
+          key: ${{ matrix.name }}
+      - run: npm ci
+      - run: npm run build
+      - name: Verify deployment test prerequisites
+        run: |
+          missing=0
+          for tool in sh git flock awk sha256sum cmp nginx; do
+            command -v "$tool" >/dev/null || { echo "::error::$tool is missing, so the deployment tests would be skipped"; missing=1; }
+          done
+          command -v apache2 >/dev/null || command -v httpd >/dev/null || { echo "::error::neither apache2 nor httpd is installed"; missing=1; }
+          [ "$missing" = 0 ] || exit 1
+          sh -c 'exec 7<. && flock -n 7'
+          mkdir -p test-logs
+          {
+            echo "### deploy-tests: ${{ matrix.name }}"
+            echo
+            echo '```'
+            . /etc/os-release && echo "$PRETTY_NAME"
+            ls -l "$(command -v sh)"
+            git --version
+            flock --version | head -n 1
+            nginx -v 2>&1
+            { apache2 -v 2>/dev/null || httpd -v; } | head -n 1
+            echo '```'
+          } | tee test-logs/environment.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Deployment runner tests
+        working-directory: src-tauri
+        run: |
+          set -euo pipefail
+          logs="$GITHUB_WORKSPACE/test-logs"
+          # One test thread keeps each "... ok" on the line the check below looks for.
+          cargo test --locked --bin edgepane sitedeploy -- --test-threads=1 --nocapture 2>&1 | tee "$logs/sitedeploy.log"
+          grep -E 'test result: ok\. [0-9]+ passed; 0 failed' "$logs/sitedeploy.log"
+          grep -F 'a_deploy_runs_end_to_end_and_goes_back_when_the_build_fails ... ok' "$logs/sitedeploy.log"
+          grep -F 'a_deploy_runs_its_stages_in_the_site_folder ... ok' "$logs/sitedeploy.log"
+          # A test that skipped itself for a missing tool passes. Treat that as a failure here.
+          if grep -F 'skipped:' "$logs/sitedeploy.log"; then echo "::error::a deployment test skipped itself"; exit 1; fi
+      - name: Generated routes pass nginx and Apache validation
+        working-directory: src-tauri
+        run: |
+          set -euo pipefail
+          logs="$GITHUB_WORKSPACE/test-logs"
+          cargo test --locked --bin edgepane generated_website_routes_pass_server_validation -- --ignored --nocapture 2>&1 | tee "$logs/routes.log"
+          grep -F '1 passed; 0 failed' "$logs/routes.log"
+      - name: Upload deployment test logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: deploy-test-logs-${{ matrix.name }}
+          path: test-logs
+          if-no-files-found: ignore

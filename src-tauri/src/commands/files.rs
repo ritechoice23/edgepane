@@ -145,26 +145,61 @@ mod list_tests {
         (o.status.success(), String::from_utf8_lossy(&o.stdout).into_owned(), String::from_utf8_lossy(&o.stderr).into_owned())
     }
 
+    // The listing itself needs GNU find (-printf), which macOS does not ship; the error paths exit before find runs.
+    fn has_gnu_find(cwd: &std::path::Path) -> bool {
+        run("find . -maxdepth 0 -printf x", cwd).0
+    }
+
+    #[cfg_attr(windows, ignore = "needs a POSIX sh")]
     #[test]
     fn a_folder_that_cannot_be_opened_says_why() {
-        let dir = std::env::temp_dir().join(format!("edgepane-list-{}", std::process::id()));
+        // Removed on drop, so a failed assertion below does not leave the folder behind.
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
         std::fs::create_dir_all(dir.join("sub")).unwrap();
         std::fs::write(dir.join("f.txt"), "x").unwrap();
 
-        let (ok, out, _) = run(&list_script("sub", false), &dir);
-        assert!(ok && out.contains("sub"), "{out}");
+        if has_gnu_find(dir) {
+            let (ok, out, _) = run(&list_script("sub", false), dir);
+            assert!(ok && out.contains("sub"), "{out}");
+        } else {
+            eprintln!("skipped the listing case: find has no -printf");
+        }
 
-        let (ok, _, err) = run(&list_script("nope", false), &dir);
+        let (ok, _, err) = run(&list_script("nope", false), dir);
         assert!(!ok && err.contains("nope was not found") && err.contains("Turn Sudo on"), "{err}");
 
-        let (ok, _, err) = run(&list_script("nope", true), &dir);
+        let (ok, _, err) = run(&list_script("nope", true), dir);
         assert!(!ok && err.contains("was not found") && !err.contains("Sudo"), "{err}");
 
-        let (ok, _, err) = run(&list_script("f.txt", false), &dir);
+        let (ok, _, err) = run(&list_script("f.txt", false), dir);
         assert!(!ok && err.contains("is a file, not a folder"), "{err}");
 
-        let (ok, _, err) = run(&list_script("it's odd; $(x)", false), &dir);
+        // A path is data: quotes, separators and command substitution must neither run nor change the message.
+        let (ok, _, err) = run(&list_script("it's odd; $(touch pwned); `touch pwned2`", false), dir);
         assert!(!ok && err.contains("was not found"), "{err}");
-        std::fs::remove_dir_all(&dir).ok();
+        assert!(!dir.join("pwned").exists() && !dir.join("pwned2").exists(), "the path was run as a command");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_this_account_may_not_open_is_told_apart_from_a_missing_one() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let locked = dir.join("locked");
+        std::fs::create_dir(&locked).unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+        // root opens anything, so the refusal cannot be provoked there (as in the Docker acceptance run).
+        let can_open = std::fs::read_dir(&locked).is_ok();
+        if can_open {
+            eprintln!("skipped: this account can open a mode 000 folder (running as root)");
+        } else {
+            let (ok, _, err) = run(&list_script("locked", false), dir);
+            assert!(!ok && err.contains("not allowed to open") && err.contains("Turn Sudo on"), "{err}");
+            let (ok, _, err) = run(&list_script("locked", true), dir);
+            assert!(!ok && err.contains("not allowed to open") && !err.contains("Sudo"), "{err}");
+        }
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
 }
