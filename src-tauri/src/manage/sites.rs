@@ -2996,7 +2996,9 @@ mod staging_order_tests {
     fn a_new_site_is_tested_while_still_a_dotfile_and_only_then_put_in_place() {
         for server in ["nginx", "apache"] {
             let s = create_script(&new_site(server), "shop", "/var/www/edgepane/shop", "/var/www/edgepane/shop", false);
-            super::configs::shell_test::parses(&s);
+            if super::configs::shell_test::have_sh() {
+                super::configs::shell_test::parses(&s);
+            }
             before(&s, "stage_test \"$T\"", "mv -- \"$T\" \"$C\"");
             before(&s, "mv -- \"$T\" \"$C\"", "reloaded=1");
         }

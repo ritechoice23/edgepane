@@ -522,7 +522,7 @@ pub(super) fn checked_script(files: &[FileEdit], check: Option<&str>, apply: Opt
     let apply = apply.unwrap_or("true");
     // a site that is switched off is only read by the server's test if it is linked in; when the server's own test can be
     // pointed at the staged copy instead, the file is proved good before it is swapped in and no link is ever made
-    let stage = if !files.is_empty() && files.iter().all(|f| f.temp_link.is_some()) { stage_for(check) } else { None };
+    let stage = if files.iter().any(|f| f.temp_link.is_some()) { stage_for(check) } else { None };
     let all = |tpl: &str| (1..=files.len()).map(|n| tpl.replace("@N@", &n.to_string())).collect::<Vec<_>>().join(" ");
     let each = |tpl: &str| (1..=files.len()).map(|n| tpl.replace("@N@", &n.to_string())).collect::<Vec<_>>().join("\n");
     let mut s = String::from("umask 077\nfail() { echo \"$1\" >&2; exit 1; }\nwork=$(mktemp -d /tmp/edgepane-config.XXXXXXXX) || exit 1\napplied=0\nswapped=0\n");
@@ -562,7 +562,10 @@ pub(super) fn checked_script(files: &[FileEdit], check: Option<&str>, apply: Opt
     );
     s += "\nstage_rc=2\n";
     if stage.is_some() {
-        let staged = (1..=files.len()).map(|n| format!("\"$tmp{n}\"")).collect::<Vec<_>>().join(" ");
+        let staged = files.iter().enumerate()
+            .filter(|(_, file)| file.temp_link.is_some())
+            .map(|(index, _)| format!("\"$tmp{}\"", index + 1))
+            .collect::<Vec<_>>().join(" ");
         s += &format!("stage_rc=0; stage_test {staged} || stage_rc=$?\n[ \"$stage_rc\" != 2 ] || fail 'Could not stage the web server configuration for validation.'\n[ \"$stage_rc\" = 0 ] || fail 'Configuration validation failed.'\n");
     }
     s += "rollback() {\n    trap - EXIT HUP INT TERM PIPE\n    untemp\n    ok=1\n";
