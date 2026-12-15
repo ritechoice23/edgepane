@@ -98,7 +98,9 @@ function BlankWebsite({ info, onClose, onCreate }: Props) {
   const [port, setPort] = useState("3000");
 
   const nameOk = /^[A-Za-z0-9_-]+$/.test(name);
-  const domainOk = /^[A-Za-z0-9*._-]+$/.test(domain.trim());
+  // the same check as connecting a domain to a project: a real hostname, and not one this server already has
+  const { domain: cleanDomain, duplicate, valid: domainValid } = domainInput(domain, info);
+  const domainOk = domainValid && !duplicate;
   const portOk = kind !== "proxy" || (+port > 0 && +port < 65536);
   const subdirOk = /^[A-Za-z0-9_./-]*$/.test(subdir) && !subdir.includes("..");
   const ok = nameOk && domainOk && portOk && subdirOk && servers.length > 0;
@@ -106,7 +108,7 @@ function BlankWebsite({ info, onClose, onCreate }: Props) {
     onCreate({
       server,
       name: name.trim(),
-      domain: domain.trim(),
+      domain: cleanDomain,
       kind,
       subdir: kind === "proxy" ? null : subdir.trim() || null,
       port: kind === "proxy" ? +port : null,
@@ -137,7 +139,9 @@ function BlankWebsite({ info, onClose, onCreate }: Props) {
         </label>
         <label className="field">
           <span>Domain</span>
-          <input placeholder="example.com" value={domain} onChange={(e) => setDomain(e.target.value)} autoFocus={!!name} />
+          <input placeholder="example.com" value={domain} onChange={(e) => setDomain(e.target.value)} autoFocus={!!name} aria-invalid={!!domain && !domainOk} />
+          {duplicate ? <em role="alert">This domain is already configured on this server.</em>
+            : domain && !domainValid ? <em>Enter the hostname without a protocol, port or path.</em> : null}
         </label>
 
         <div className="field span2">

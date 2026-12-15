@@ -16,9 +16,12 @@ interface Props {
   review?: (id: string) => void;
 }
 
+const TABS: Tab[] = ["overview", "domains", "runtime", "logs", "settings"];
+
 /** A website that has no deploys: what it is, and an offer to deploy it from Git. */
 export default function Plain({ ctx, web, tab, setTab, onSetUp, matches = [], review }: Props) {
-  const current = tab === "logs" || tab === "settings" || tab === "domains" || tab === "runtime" ? tab : "overview";
+  // the window keeps its tab when another website is chosen: a tab only a deploy has opens on Overview
+  const current = TABS.includes(tab) ? tab : "overview";
   const s = web.site!;
   return (
     <div className="dp-detail">
@@ -32,7 +35,7 @@ export default function Plain({ ctx, web, tab, setTab, onSetUp, matches = [], re
         </div>
       </header>
 
-      <SiteTabs current={current} tabs={["overview", "domains", "runtime", "logs", "settings"]} select={setTab}>
+      <SiteTabs current={current} tabs={TABS} select={setTab}>
         {current === "logs" ? <SiteLogs ctx={ctx} site={s} /> : current === "settings" ? (
           <div className="dp-form">
             <Group title="Danger zone"><DeleteWebsite ctx={ctx} web={web} /></Group>

@@ -1,9 +1,10 @@
 import { useId, useRef, useState } from "react";
 import { api } from "../../api.ts";
 import { UiIcon } from "../../components/Icons.tsx";
-import { STAGES, sameSpec, workDir } from "../../lib/deploy.ts";
+import { STAGES, workDir } from "../../lib/deploy.ts";
+import { sameNormalized } from "../../lib/specNormal.ts";
 import type { DeploySpec, Detected, StageKey } from "../../types/deploy.ts";
-import type { Ctx } from "./parts.tsx";
+import { SUDO_HINT, adminRequired, type Ctx } from "./parts.tsx";
 
 /** Stages worth running by hand: the ones that finish. `start` runs the app and `onFailure` only makes sense in a failure. */
 const RUNNABLE: StageKey[] = ["beforeInstall", "install", "build", "release", "afterDeploy"];
@@ -51,7 +52,9 @@ export default function Scripts({ ctx, spec, saved, detected, onChange, envPendi
   const prefix = useId();
   const [cmd, setCmd] = useState("");
   const installed = !!saved;
-  const dirty = installed && (envPending || !sameSpec(spec, saved));
+  const dirty = installed && (envPending || !sameNormalized(spec, saved));
+  // running a script or a command runs as the site's account: that needs Sudo unless that is who is signed in
+  const blocked = adminRequired(ctx, spec.owner);
   const [open, setOpen] = useState<Partial<Record<StageKey, boolean>>>({});
   const set = (k: StageKey, v: string) => onChange({ ...spec, steps: { ...spec.steps, [k]: v } });
   const usable = (k: StageKey) => spec.serve !== "static" || k !== "start";
@@ -62,7 +65,7 @@ export default function Scripts({ ctx, spec, saved, detected, onChange, envPendi
   };
   const runCmd = () => {
     const c = cmd.trim();
-    if (!c || ctx.busy || dirty) return;
+    if (!c || ctx.busy || dirty || blocked) return;
     ctx.job(`Running a command`, (jid) => api.deployCommand(ctx.id, jid, spec.id, spec.owner, c));
   };
 
@@ -108,7 +111,7 @@ export default function Scripts({ ctx, spec, saved, detected, onChange, envPendi
                 </button>
               )}
               {canRun && (
-                <button className="btn sm" disabled={ctx.busy || dirty || disabled || !text.trim()} title={dirty ? "Save your changes first" : "Run this stage now on the current code"} onClick={() => runStage(s.key, s.label)}>
+                <button className="btn sm" disabled={ctx.busy || dirty || disabled || !text.trim() || blocked} title={blocked ? SUDO_HINT : dirty ? "Save your changes first" : "Run this stage now on the current code"} onClick={() => runStage(s.key, s.label)}>
                   <UiIcon name="play" size={12} stroke={2} /> Run
                 </button>
               )}
@@ -139,7 +142,7 @@ export default function Scripts({ ctx, spec, saved, detected, onChange, envPendi
               onChange={(e) => setCmd(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && !e.ctrlKey && !e.metaKey && !e.nativeEvent.isComposing && runCmd()}
             />
-            <button className="btn sm primary" disabled={ctx.busy || dirty || !cmd.trim()} onClick={runCmd}>
+            <button className="btn sm primary" disabled={ctx.busy || dirty || !cmd.trim() || blocked} title={blocked ? SUDO_HINT : undefined} onClick={runCmd}>
               Run
             </button>
           </div>

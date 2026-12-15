@@ -4,7 +4,7 @@ import { ago, dateTime, duration } from "../../lib/format.ts";
 import { SERVE_LABEL, SUPERVISOR_LABEL, intervalLabel, resultLabel, shortSha, summarize, triggerLabel, workDir } from "../../lib/deploy.ts";
 import type { DeployInfo } from "../../types/deploy.ts";
 import { copyText } from "../../lib/clipboard.ts";
-import { Group, Notice, Row, type Ctx } from "./parts.tsx";
+import { Group, Notice, Row, SUDO_HINT, adminRequired, type Ctx } from "./parts.tsx";
 import { SiteSummary, type Web } from "./Web.tsx";
 import { FreeAddressCard } from "./FreeAddress.tsx";
 
@@ -36,6 +36,12 @@ export default function Overview({ ctx, info, web, onTab, onDeploy, onLog, onRel
     finally { setPausing(false); }
   };
   const trigger = info.history[0]?.trigger ?? "";
+  // a deploy runs as the site's account: it needs Sudo unless that is who is signed in
+  const blocked = adminRequired(ctx, spec.owner);
+  const copyCommit = async () => {
+    const ok = await copyText(info.head);
+    ctx.toast(ok ? "Commit copied" : "Could not copy the commit", ok ? undefined : "error");
+  };
 
   return (
     <div className="dp-form">
@@ -54,7 +60,7 @@ export default function Overview({ ctx, info, web, onTab, onDeploy, onLog, onRel
         </Notice>
       )}
       {info.pinned && (
-        <Notice tone="warn" action={<button className="btn sm" disabled={ctx.busy} onClick={onDeploy}>Deploy latest</button>}>
+        <Notice tone="warn" action={<button className="btn sm" disabled={ctx.busy || blocked} title={blocked ? SUDO_HINT : undefined} onClick={onDeploy}>Deploy latest</button>}>
           <b>Automatic deploys are paused.</b> You rolled back to {shortSha(info.pinned)}, so new commits wait until you deploy the latest version.
         </Notice>
       )}
@@ -89,7 +95,7 @@ export default function Overview({ ctx, info, web, onTab, onDeploy, onLog, onRel
             <span className={`pill ${sum.tone}`}>{sum.label === "Live" ? "Deployed" : sum.label}</span>
           </Row>
           <Row name="Current commit" help={info.subject || undefined}>
-            <button className="dp-link mono" title="Copy the commit" onClick={() => void copyText(info.head).then((ok) => ok && ctx.toast("Commit copied"))}>
+            <button className="dp-link mono" title="Copy the commit" onClick={() => void copyCommit()}>
               {shortSha(info.head) || "unknown"}
             </button>
           </Row>

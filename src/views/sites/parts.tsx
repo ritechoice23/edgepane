@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { cloneElement, isValidElement, useId, type ReactElement, type ReactNode } from "react";
 import type { Session } from "../../types/core.ts";
 import type { OpenApp } from "../../os/registry.tsx";
 import type { ToastFn } from "../../components/Toast.tsx";
@@ -28,15 +28,31 @@ export function Switch({ on, onChange, label, disabled }: { on: boolean; onChang
   );
 }
 
-/** A labelled setting in a grouped list. */
+/**
+ * Whether the person is signed in in a way that lets EdgePane change things on the server as another account:
+ * Sudo is on, the connection is root, or it already is `as` (the account that owns the site).
+ */
+export const adminRequired = (ctx: Pick<Ctx, "elevated" | "session">, as?: string) =>
+  !ctx.elevated && !ctx.session.isRoot && !(as && ctx.session.user === as);
+
+/** The reason a button is off while Sudo is not. */
+export const SUDO_HINT = "This changes the server and needs administrator rights. Turn Sudo on in the top bar first.";
+
+type Control = { id?: string; "aria-label"?: string; "aria-labelledby"?: string; "aria-describedby"?: string };
+
+/** A labelled setting in a grouped list. A lone input, select or textarea is named by the label. */
 export function Row({ name, help, children, stack }: { name: ReactNode; help?: ReactNode; children: ReactNode; stack?: boolean }) {
+  const id = useId();
+  const control = isValidElement<Control>(children) && typeof children.type === "string" && ["input", "select", "textarea"].includes(children.type)
+    && !children.props.id && !children.props["aria-label"] && !children.props["aria-labelledby"] ? (children as ReactElement<Control>) : null;
+  const helpId = help ? id + "-help" : undefined;
   return (
     <div className={`set-row ${stack ? "stack" : ""}`}>
       <div>
-        <div className="set-name">{name}</div>
-        {help && <div className="set-help">{help}</div>}
+        {control ? <label className="set-name" htmlFor={id}>{name}</label> : <div className="set-name">{name}</div>}
+        {help && <div className="set-help" id={helpId}>{help}</div>}
       </div>
-      <div className="set-control">{children}</div>
+      <div className="set-control">{control ? cloneElement(control, { id, "aria-describedby": helpId }) : children}</div>
     </div>
   );
 }

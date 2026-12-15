@@ -7,7 +7,7 @@ import { copyText } from "../../lib/clipboard.ts";
 import { isFreeName } from "../../lib/deploy.ts";
 import { AccessRow } from "./FreeAddress.tsx";
 import type { Cert, Site } from "../../types/manage.ts";
-import { Group, Row, Switch, type Ctx } from "./parts.tsx";
+import { Group, Row, SUDO_HINT, Switch, adminRequired, type Ctx } from "./parts.tsx";
 
 export const KIND_LABEL: Record<string, string> = { php: "PHP", proxy: "App on a port", static: "Static files", other: "Custom" };
 
@@ -78,6 +78,9 @@ export function SiteSummary({ ctx, web, select }: WebProps & { select: (tab: "do
 
 export function Domains({ ctx, web }: WebProps) {
   const s = web.site;
+  // changing the web server needs administrator rights
+  const blocked = adminRequired(ctx);
+  const why = blocked ? SUDO_HINT : undefined;
   const [dns, setDns] = useState<Preflight | null>(null);
   const [checking, setChecking] = useState(false);
   const checkDns = async () => {
@@ -92,7 +95,7 @@ export function Domains({ ctx, web }: WebProps) {
   };
   if (!s) return <Group title="Domains">
     <Row name="No domain connected" help={web.canHost ? "Connect an address to this project." : "Install Nginx or Apache to connect a domain."}>
-      {web.canHost ? <button className="btn primary" disabled={ctx.busy} onClick={web.onDomain}>Add domain</button>
+      {web.canHost ? <button className="btn primary" disabled={ctx.busy || blocked} title={why} onClick={web.onDomain}>Add domain</button>
         : <button className="btn" onClick={() => ctx.openApp("software")}>Open Packages</button>}
     </Row>
   </Group>;
@@ -111,14 +114,14 @@ export function Domains({ ctx, web }: WebProps) {
             <span className={`pill ${mismatch ? "bad" : status.tone}`}>{mismatch ? "Certificate mismatch" : status.label}</span>
             <button className="btn sm" onClick={() => copyAddress(ctx, url)}>Copy URL</button>
             {index > 0 && <>
-              <button className="btn sm" disabled={ctx.busy} onClick={() => web.changeDomain(s, domain, "primary")}>Make primary</button>
-              <button className="btn sm ghost" disabled={ctx.busy} onClick={() => web.changeDomain(s, domain, "remove")}>Remove</button>
+              <button className="btn sm" disabled={ctx.busy || blocked} title={why} onClick={() => web.changeDomain(s, domain, "primary")}>Make primary</button>
+              <button className="btn sm ghost" disabled={ctx.busy || blocked} title={why} onClick={() => web.changeDomain(s, domain, "remove")}>Remove</button>
             </>}
           </span>
         </Row>;
       })}
       {!!s.domains.length && <Row name="Additional domain" help="Serve this website at another address.">
-        <button className="btn sm primary" disabled={ctx.busy || web.toggling} onClick={web.onDomain}>Add domain</button>
+        <button className="btn sm primary" disabled={ctx.busy || web.toggling || blocked} title={why} onClick={web.onDomain}>Add domain</button>
       </Row>}
       {s.domains.some(d => !d.includes("*")) && <Row name="DNS records" help="Look up addresses from the connected server. Proxies and CDNs may show different IPs.">
         <button className="btn sm" disabled={checking} onClick={checkDns}>{checking ? "Checking..." : "Check DNS"}</button>
@@ -131,11 +134,11 @@ export function Domains({ ctx, web }: WebProps) {
     </Group>
     <Group title="HTTPS & certificates">
       {s.enabled && s.ssl && <Row name="Update certificate coverage" help="Review all hostnames before replacing this certificate.">
-        <button className="btn sm" disabled={ctx.busy} onClick={() => web.onCertificate(s)}>Update HTTPS</button>
+        <button className="btn sm" disabled={ctx.busy || blocked} title={why} onClick={() => web.onCertificate(s)}>Update HTTPS</button>
       </Row>}
       <Row name={cert?.issuer || (s.ssl ? "HTTPS configured" : "HTTP only")}
         help={free ? "Free addresses are HTTP only. Add your own domain for HTTPS." : !s.enabled ? "Enable the website before setting up HTTPS." : cert ? daysText(cert) : s.ssl ? "Certificate details unavailable." : "Protect traffic with a TLS certificate."}>
-        {(s.enabled || s.ssl) && !free && <button className="btn sm" disabled={ctx.busy} onClick={() => web.onSecure(s)}>
+        {(s.enabled || s.ssl) && !free && <button className="btn sm" disabled={ctx.busy || blocked} title={why} onClick={() => web.onSecure(s)}>
           {s.ssl ? "Manage certificates" : "Add HTTPS"}
         </button>}
       </Row>
@@ -147,7 +150,7 @@ export function DeleteWebsite({ ctx, web }: WebProps) {
   const site = web.site;
   if (!site) return null;
   return <Row name="Delete website" help="Remove this site's web server configuration. Keep files, data and deployment settings.">
-    <button className="btn sm danger" disabled={ctx.busy || web.toggling} onClick={() => web.onDelete(site)}>Delete website</button>
+    <button className="btn sm danger" disabled={ctx.busy || web.toggling || adminRequired(ctx)} title={adminRequired(ctx) ? SUDO_HINT : undefined} onClick={() => web.onDelete(site)}>Delete website</button>
   </Row>;
 }
 
@@ -157,7 +160,7 @@ export function WebServer({ ctx, web }: WebProps) {
   return (
     <Group title="Web server">
       <Row name="Website enabled" help={s.enabled ? "Turning this off stops visitor access." : "Visitor access is disabled."}>
-        {s.canToggle ? <Switch on={s.enabled} onChange={() => web.onToggle(s)} label="Website enabled" disabled={web.toggling || ctx.busy} /> : <span>{s.enabled ? "On" : "Off"}</span>}
+        {s.canToggle ? <Switch on={s.enabled} onChange={() => web.onToggle(s)} label="Website enabled" disabled={web.toggling || ctx.busy || adminRequired(ctx)} /> : <span>{s.enabled ? "On" : "Off"}</span>}
       </Row>
       <Row name="Routing" help={s.upstream || s.root}>
         <span>{KIND_LABEL[s.kind] ?? s.kind}</span>
