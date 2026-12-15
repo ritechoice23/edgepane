@@ -1,5 +1,6 @@
 import { api } from "../../api.ts";
 import { adopt, projectDir, slugify, specFromDetected } from "../../lib/deploy.ts";
+import { pickPm2Group } from "../../lib/links.ts";
 import { groupProcs } from "../../lib/pm2.ts";
 import type { Inspect } from "../../types/deploy.ts";
 import type { Initial } from "./Project.tsx";
@@ -52,8 +53,8 @@ export async function inspectTarget(serverId: string, t: Target, me: string, tak
   if (r.process?.supervisor === "pm2") {
     try {
       const l = await api.pm2List(serverId, owner);
-      const g = groupProcs(l.procs).find((x) => (t.port !== null && x.ports.includes(t.port)) || x.cwd === r.process!.cwd);
-      pm2Name = g?.name ?? "";
+      // the port decides; two apps in one folder (a monorepo) cannot be told apart by it, so then the name is asked for
+      pm2Name = pickPm2Group(groupProcs(l.procs), t.port, r.process.cwd)?.name ?? "";
     } catch {
       /* the name is asked for instead */
     }
