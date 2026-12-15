@@ -2073,14 +2073,14 @@ echo 'Environment saved.' "#, sq(&st), sq(&b64(&env_file(&expected))), sq(&b64(&
     Ok(())
 }
 
-/// Clone a repository into an empty folder, as the account that will own it.
+/// Clone as the deployment account and publish the completed checkout into the empty destination.
 /// `cred` is a credential file on the server (see `cred_file_script`): it is used for this clone and removed after, also
 /// when the script is stopped. `create_account` makes the (isolated) account here and removes it again if the clone
 /// fails, so a retry does not leave one account behind per attempt.
 pub fn clone_script(repo: &str, branch: &str, dir: &str, owner: &str, cred: Option<&str>, create_account: bool) -> String {
     let b = if branch.is_empty() { String::new() } else { format!("-b {} ", sq(branch)) };
     let helper = cred.map(|p| format!("-c credential.helper= -c {} ", sq(&format!("credential.helper=store --file={p}")))).unwrap_or_default();
-    let git = format!("GIT_TERMINAL_PROMPT=0 git {helper}clone {b}-- {} {}", sq(repo), sq(dir));
+    let git = format!("GIT_TERMINAL_PROMPT=0 git {helper}clone {b}-- {} \"$1\"", sq(repo));
     let account = if create_account {
         r#"command -v git >/dev/null || { echo "Install Git before setup." >&2; exit 1; }
 if [ -L "$D" ] || { [ -e "$D" ] && { [ ! -d "$D" ] || [ -n "$(ls -A "$D")" ]; }; }; then echo "Choose an empty project folder." >&2; exit 1; fi
@@ -2097,10 +2097,15 @@ CREATED=1
 O={o}
 CRED={cred}
 CREATED=\"\"
+STAGE=\"\"
+PUBLISHING=0
 cleanup() {{
   rc=$?
   trap - EXIT
-  if [ -n \"$CRED\" ]; then rm -f \"$CRED\"; fi
+  # If the rename finished just before a signal, keep the account that owns the published checkout.
+  if [ \"$PUBLISHING\" = 1 ] && [ ! -d \"$STAGE/checkout\" ]; then CREATED=\"\"; fi
+  if [ -n \"$STAGE\" ]; then rm -rf -- \"$STAGE\"; fi
+  if [ -n \"$CRED\" ]; then rm -f -- \"$CRED\"; fi
   if [ \"$rc\" -ne 0 ] && [ -n \"$CREATED\" ]; then
     if userdel -r \"$O\" >/dev/null 2>&1; then echo \"The new account $O was removed again.\"
     else echo \"The new account $O could not be removed. Check it before retrying.\" >&2; fi
@@ -2112,17 +2117,28 @@ trap 'exit 1' HUP INT TERM PIPE
 set -e
 {account}if [ -n \"$CRED\" ]; then chown \"$O\" \"$CRED\"; fi
 if [ -d \"$D/.git\" ]; then echo 'The folder already holds a repository. Select that folder to adopt it instead.'; exit 1; fi
-if [ -e \"$D\" ] && [ -n \"$(ls -A \"$D\" 2>/dev/null)\" ]; then echo 'The folder is not empty, so nothing was cloned into it.'; exit 1; fi
-mkdir -p \"$D\"
-chown \"$O\" \"$D\"
+if [ -L \"$D\" ] || {{ [ -e \"$D\" ] && {{ [ ! -d \"$D\" ] || [ -n \"$(ls -A \"$D\")\" ]; }}; }}; then
+  echo 'The folder is not empty, so nothing was cloned into it.'; exit 1
+fi
+D=${{D%/}}
+P=$(dirname -- \"$D\")
+mkdir -p -- \"$P\"
+STAGE=$(mktemp -d \"$P/.edgepane-clone.XXXXXXXX\")
+chmod 711 \"$STAGE\"
+mkdir -- \"$STAGE/checkout\"
+if [ -d \"$D\" ]; then chmod --reference=\"$D\" \"$STAGE/checkout\"; fi
+chown -- \"$O\" \"$STAGE/checkout\"
 echo 'Cloning...'
 {su}
+PUBLISHING=1
+# Source and destination share a parent filesystem. A nonempty destination is never replaced.
+mv -T -- \"$STAGE/checkout\" \"$D\"
 echo 'Done.'
 ",
         d = sq(dir),
         o = sq(owner),
         cred = sq(cred.unwrap_or("")),
-        su = deploy::with_script(&format!("cd / && runuser -u {} -- sh -s", sq(owner)), &git),
+        su = deploy::with_script(&format!("cd / && runuser -u {} -- sh -s -- \"$STAGE/checkout\"", sq(owner)), &git),
     )
 }
 
@@ -2453,6 +2469,9 @@ mod tests {
         let t = clone_script("https://github.com/a/b.git", "main", "/var/www/shop", "deploy", None, false);
         assert!(t.contains("git clone -b") && t.contains("github.com/a/b.git") && t.contains("/var/www/shop"), "{t}");
         assert!(t.contains("runuser -u") && t.contains("is not empty") && t.contains("GIT_TERMINAL_PROMPT=0"));
+        let clone = t.find("git clone").unwrap();
+        let publish = t.find("mv -T -- \"$STAGE/checkout\" \"$D\"").unwrap();
+        assert!(clone < publish && t.contains("mktemp -d \"$P/.edgepane-clone.XXXXXXXX\""));
         assert!(!t.contains("--depth"), "the history is needed to roll back");
         sh_ok("clone", &t);
     }
@@ -2460,7 +2479,7 @@ mod tests {
     #[test]
     fn a_private_clone_uses_a_temporary_credential_file_and_removes_it() {
         let t = clone_script("https://github.com/a/b.git", "", "/var/www/shop", "deploy", Some("/tmp/edgepane-cred.aB3dE9"), false);
-        assert!(t.contains("CRED='/tmp/edgepane-cred.aB3dE9'") && t.contains("rm -f \"$CRED\"") && t.contains("trap cleanup EXIT") && t.contains("HUP INT TERM PIPE"), "{t}");
+        assert!(t.contains("CRED='/tmp/edgepane-cred.aB3dE9'") && t.contains("rm -f -- \"$CRED\"") && t.contains("trap cleanup EXIT") && t.contains("HUP INT TERM PIPE"), "{t}");
         assert!(t.contains("credential.helper=store --file=/tmp/edgepane-cred.aB3dE9") && t.contains("-c credential.helper="));
         assert!(!t.contains("x-access-token") && !t.contains("ghu_"), "the token itself is never in the script");
         sh_ok("clone-private", &t);
