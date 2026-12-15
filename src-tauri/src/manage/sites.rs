@@ -2294,7 +2294,7 @@ mod website_tests {
         }
         fn run(&self, exempt: &[String]) -> (bool, String) {
             let r = &self.root;
-            let script = restore_script(&format!("{r}/etc/nginx/.edgepane-site-AAAAAAAA"), &format!("{r}/etc/nginx/conf.d/shop-ssl.conf"), &["shop.test".into()], exempt, &format!("{r}/etc/nginx/conf.d/*.conf"), "true", "true", "");
+            let script = restore_script(&format!("{r}/etc/nginx/.edgepane-site-AAAAAAAA"), &format!("{r}/etc/nginx/conf.d/shop-ssl.conf"), &["shop.test".into()], exempt, &format!("{r}/etc/nginx/conf.d/*.conf"), "true", "true", "stage_test() { return 0; }\n");
             run(self.dir.path(), &script, b"")
         }
         fn archived(&self) -> bool {
