@@ -576,25 +576,46 @@ pub(super) mod shell_test {
     use std::path::Path;
     use std::process::{Command, Stdio};
 
+    /// On Windows, `EDGEPANE_TEST_WSL=1` runs the scripts under the real Linux shell of the default WSL distribution
+    /// instead of whatever `sh` is on the PATH (Git Bash cannot make symbolic links, for one).
+    fn wsl() -> bool {
+        cfg!(windows) && std::env::var_os("EDGEPANE_TEST_WSL").is_some()
+    }
+
+    fn sh(dir: &Path, args: &[&str]) -> Command {
+        let mut c = if wsl() {
+            let mut c = Command::new("wsl.exe");
+            c.arg("--cd").arg(dir).args(["--", "sh"]);
+            c
+        } else {
+            let mut c = Command::new("sh");
+            c.current_dir(dir);
+            c
+        };
+        c.args(args);
+        c
+    }
+
     /// Whether scripts can be run here. A machine without `sh` skips the test, except Linux and macOS, where that is a failure.
     pub fn have_sh() -> bool {
-        let ok = Command::new("sh").args(["-c", "true"]).output().map(|o| o.status.success()).unwrap_or(false);
+        let ok = sh(&std::env::temp_dir(), &["-c", "true"]).output().map(|o| o.status.success()).unwrap_or(false);
         assert!(ok || !cfg!(unix), "sh is required to run the script tests on this platform");
         ok
     }
 
-    /// Run `script` under `sh -c` in `dir`, feeding `stdin`. A machine without `flock` gets a stand-in that always succeeds.
+    /// Run `script` under `sh` in `dir`, feeding `stdin`. A machine without `flock` gets a stand-in that always succeeds.
     pub fn run(dir: &Path, script: &str, stdin: &[u8]) -> (bool, String) {
-        let have_flock = Command::new("sh").args(["-c", "command -v flock"]).output().map(|o| o.status.success()).unwrap_or(false);
+        let have_flock = sh(dir, &["-c", "command -v flock"]).output().map(|o| o.status.success()).unwrap_or(false);
         let script = if have_flock { script.to_string() } else { format!("flock() {{ return 0; }}\n{script}") };
-        let mut child = Command::new("sh")
-            .current_dir(dir)
-            .args(["-c", &script])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
+        let mut cmd = if wsl() {
+            // wsl.exe re-quotes its arguments, so the script goes in as a file
+            let file = dir.join("_script.sh");
+            std::fs::write(&file, script.replace("\r\n", "\n")).unwrap();
+            sh(dir, &["./_script.sh"])
+        } else {
+            sh(dir, &["-c", &script])
+        };
+        let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
         let _ = child.stdin.take().unwrap().write_all(stdin);
         let out = child.wait_with_output().unwrap();
         (out.status.success(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
@@ -602,7 +623,7 @@ pub(super) mod shell_test {
 
     /// `sh -n`: the script must at least parse.
     pub fn parses(script: &str) {
-        let mut child = Command::new("sh").arg("-n").stdin(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        let mut child = sh(&std::env::temp_dir(), &["-n"]).stdin(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
         child.stdin.take().unwrap().write_all(script.as_bytes()).unwrap();
         let out = child.wait_with_output().unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
@@ -712,7 +733,7 @@ mod save_tests {
         let (ok, out) = run(dir.path(), &checked_script(&files, Some(check), None), &stdin(&files));
         assert!(ok, "{out}");
         assert_eq!(std::fs::read(dir.path().join("avail/site")).unwrap(), b"brand new");
-        assert!(std::fs::symlink_metadata(dir.path().join("enabled/site")).unwrap().file_type().is_symlink(), "the link must stay a link");
+        assert!(run(dir.path(), "[ -L enabled/site ]", b"").0, "the link must stay a link");
         assert!(leftovers(&dir.path().join("avail")).is_empty());
     }
 
