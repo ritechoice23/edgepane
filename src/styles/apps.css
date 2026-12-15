@@ -43,7 +43,9 @@
 .svc-name { font-weight: 600; }
 .svc-desc { color: var(--text-2); font-size: var(--fs-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .switch-row { display: flex; align-items: center; gap: 7px; cursor: pointer; }
-.svc-actions { display: flex; gap: 2px; width: 100px; justify-content: flex-end; }
+/* A floor, not a cap: rows with one button still line up, and a row with five
+   (Logs, Details, Shell, Restart, Stop) grows instead of spilling over the stats. */
+.svc-actions { display: flex; gap: 4px; flex: none; min-inline-size: 100px; justify-content: flex-end; }
 .logview { flex: 1; overflow: auto; background: var(--input-bg); border: 1px solid var(--hair); border-radius: var(--r-md); padding: 8px 0; font: 12px/1.6 var(--font-mono); }
 .ll { padding: 0 12px; white-space: pre-wrap; word-break: break-word; color: var(--text-2); }
 .ll:hover { background: var(--fill); }
@@ -293,7 +295,7 @@ textarea.mono { font: 11px var(--font-mono); min-height: 96px; resize: vertical;
 
 /* docker */
 .dk-search { width: 220px; }
-.dk-use { display: flex; flex-direction: column; align-items: flex-end; font-size: var(--fs-sm); color: var(--text-2); white-space: nowrap; }
+.dk-use { display: flex; flex-direction: column; align-items: flex-end; flex: none; font-size: var(--fs-sm); color: var(--text-2); white-space: nowrap; }
 .dk-pull { display: flex; gap: 8px; margin-bottom: 8px; }
 .dk-storage h3 { margin: 12px 0 6px; font-size: var(--fs-md); }
 .dk-log { margin: 0; height: 52vh; overflow: auto; padding: 10px 12px; border-radius: var(--r-sm); background: var(--surface-2); font: 12px/1.45 var(--mono, monospace); white-space: pre-wrap; word-break: break-all; }
@@ -323,7 +325,7 @@ textarea.mono { font: 11px var(--font-mono); min-height: 96px; resize: vertical;
 .kb-actions .btn { margin-left: 4px; }
 
 /* Node apps (PM2) */
-.pm .svc-actions { width: auto; flex-wrap: wrap; }
+.pm .svc-actions { flex: 0 1 auto; flex-wrap: wrap; }
 .pm .svc-name { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .pm-banner { display: flex; align-items: center; gap: 12px; padding: 9px 12px; margin-bottom: 10px; border-radius: var(--r-md); background: var(--warn-bg); border: 1px solid color-mix(in srgb, var(--warn) 30%, transparent); font-size: var(--fs-sm); }
 .pm-user { display: inline-flex; align-items: center; gap: 8px; }
