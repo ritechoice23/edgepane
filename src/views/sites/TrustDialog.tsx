@@ -13,14 +13,9 @@ export function trustedScripts(spec: DeploySpec) {
     .map((stage) => ({ key: stage.key, label: stage.label, script: clean.steps[stage.key] }));
 }
 
-/**
- * Tell the server this repository's scripts may run. The first manual deploy is refused with NOT_TRUSTED until then.
- * TODO(S2): `api.deployTrust` is added with the backend change (deploy_trust). Until it exists the server has no such
- * check either, so there is nothing to record and this does nothing.
- */
+/** Tell the server this repository's scripts may run. The first manual deploy is refused with NOT_TRUSTED until then. */
 export async function recordTrust(serverId: string, spec: Pick<DeploySpec, "id" | "owner">): Promise<void> {
-  const call = (api as unknown as { deployTrust?: (id: string, site: string, owner: string) => Promise<unknown> }).deployTrust;
-  if (call) await call(serverId, spec.id, spec.owner);
+  await api.deployTrust(serverId, spec.id, spec.owner);
 }
 
 interface Props {

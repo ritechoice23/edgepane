@@ -9,6 +9,7 @@ import { JobPanel, useJob } from "../components/Job.tsx";
 import Modal from "../components/Modal.tsx";
 import { useToast } from "../components/Toast.tsx";
 import { explainFailure, failedStage, isLocalUpstream, previewName, shortSha, slugify, workDir } from "../lib/deploy.ts";
+import { pushToken } from "../lib/gitPush.ts";
 import { copyText } from "../lib/clipboard.ts";
 import { ago } from "../lib/format.ts";
 import { buildRows, busyReason, keepDraft, launchTarget, linkSites, needsSudoFor, pickSel, selKey, staleLink, viewOf } from "../lib/links.ts";
@@ -30,6 +31,7 @@ import Plain from "./sites/Plain.tsx";
 import Project from "./sites/Project.tsx";
 import type { Tab } from "./sites/Project.tsx";
 import Setup from "./sites/Setup.tsx";
+import TrustDialog, { recordTrust } from "./sites/TrustDialog.tsx";
 import { KIND_LABEL, siteName } from "./sites/Web.tsx";
 import type { Web } from "./sites/Web.tsx";
 
@@ -76,6 +78,8 @@ export default function Sites({ session, active, elevated, openApp, openSettings
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState("");
   const [removing, setRemoving] = useState<DeployInfo | null>(null);
+  /** a project whose first deploy still needs the user to trust its commands */
+  const [trusting, setTrusting] = useState<DeployInfo | null>(null);
   const [cloning, setCloning] = useState<Partial<CloneReq> | null>(null);
   const [securing, setSecuring] = useState<Site | null>(null);
   const [aliasSite, setAliasSite] = useState<Site | null>(null);
@@ -316,7 +320,7 @@ export default function Sites({ session, active, elevated, openApp, openSettings
     opRef.current = true;
     setDeleting(true);
     try {
-      const backup = await api.siteDelete(id, deleteSite.file, deleteSite.domains);
+      const backup = await api.siteDelete(id, deleteSite.file, deleteSite.domains, deleteSite.siblings);
       setDeleteSite(null);
       toast(`Website deleted. Configuration archived at ${backup}`);
       await load();
@@ -390,7 +394,9 @@ export default function Sites({ session, active, elevated, openApp, openSettings
       create({ name, domain, server, kind: t.kind, deploymentId: t.deploymentId, port: proxy ? t.port ?? null : null, root: proxy ? null : t.root, subdir: proxy ? null : t.subdir || null, allowIp });
     },
     onDomain: () => {
-      if (site) {
+      if (site?.certbot) {
+        toast("This website's certificate is managed by Certbot. Add the address with Certbot (certbot --expand), then it appears here.", "error");
+      } else if (site) {
         setAliasValue("");
         setAliasError("");
         setAliasSite(site);
@@ -400,8 +406,10 @@ export default function Sites({ session, active, elevated, openApp, openSettings
     },
   });
 
-  const deployNow = (d: { id: string; spec: { owner: string } | null }) => {
+  const deployNow = (d: DeployInfo) => {
     if (!d.spec) return toast("This project's settings could not be read, so it cannot be deployed.", "error");
+    // the server refuses a first deploy until the user has seen the commands; ask here too, not only in the project tab
+    if (d.trusted === false) return setTrusting(d);
     ctx.job(`Deploying ${d.id}`, (jid) => api.deployRun(id, jid, d.id, d.spec!.owner));
   };
   const restart = (d: DeployInfo) => {
@@ -415,7 +423,7 @@ export default function Sites({ session, active, elevated, openApp, openSettings
     let accessReady = true;
     if (account) {
       try {
-        await api.gitTokenPush(id, account, newId, owner);
+        await pushToken(id, account, newId, owner);
       } catch (e) {
         accessReady = false;
         toast(`The site is set up, but it could not be given access to the repository: ${errText(e)}`, "error");
@@ -556,6 +564,7 @@ export default function Sites({ session, active, elevated, openApp, openSettings
 
   // ---- what the user should know about the selection that the pane itself does not say
   const notices: ReactNode[] = [];
+  if (info?.unreadable?.length) notices.push(<Notice key="unreadable" tone="warn">{info.unreadable.length} web server configuration {info.unreadable.length === 1 ? "file" : "files"} could not be read, so {info.unreadable.length === 1 ? "a website" : "some websites"} may be missing here. Turn on administrator access, then refresh. Creating, restoring and adding addresses are paused until then.</Notice>);
   if (kept.stale) notices.push(<Notice key="changed" tone="warn">This project changed on the server while you were editing it. Your edits are kept here: save or discard them, then refresh to see the new state.</Notice>);
   if (view?.mode === "view" && current && view.users > 1) notices.push(<Notice key="shared">{view.users} websites use {current.id}. Changes to the project apply to all of them; showing {view.site ? siteName(view.site) : current.id}.</Notice>);
   if (view?.mode === "view" && view.site && !current && staleLink(view.site, list)) notices.push(
@@ -833,7 +842,7 @@ export default function Sites({ session, active, elevated, openApp, openSettings
         footer={<button className="btn" disabled={restoring} onClick={() => setArchives(null)}>Close</button>}>
         {!archives.length && <p>No restorable configurations found.</p>}
         {archives.map(entry => <div className="set-row" key={entry.archive}>
-          <div><b>{entry.domains.join(", ") || entry.original}</b><div className="set-help">{entry.original}</div></div>
+          <div><b>{entry.domains.join(", ") || entry.original}</b><div className="set-help">{entry.original}{entry.members && entry.members.length > 1 ? ` · one of ${entry.members.length} files this website was kept in (restore each)` : ""}</div></div>
           <button className="btn sm" disabled={restoring} onClick={() => restoreSite(entry.archive, entry.original)}>Restore</button>
         </div>)}
       </Modal>}
@@ -846,6 +855,7 @@ export default function Sites({ session, active, elevated, openApp, openSettings
             </button>
           </>}>
           <p>This removes all routes in <strong className="mono">{deleteSite.file}</strong> and archives the configuration on the server.</p>
+          {!!deleteSite.siblings?.length && <p className="dp-notice warn">This website is kept in {deleteSite.siblings.length + 1} files (for example one for HTTP and one for HTTPS). All of them are archived together: <span className="mono">{[deleteSite.file, ...deleteSite.siblings].join(", ")}</span></p>}
           {!!deleteSite.domains.length && <p>Addresses affected<br /><strong>{deleteSite.domains.join(", ")}</strong></p>}
           {links.of(deleteSite).candidates.some((d) => d.spec?.autoDeploy) && <p className="dp-notice warn">Automatic deployment is enabled. Disable it in Settings first if you want to stop code updates.</p>}
           {deleteSite.root && <p>Retained folder <strong className="mono">{deleteSite.root}</strong></p>}
@@ -857,6 +867,16 @@ export default function Sites({ session, active, elevated, openApp, openSettings
         </Modal>
       )}
 
+      {trusting?.spec && (
+        <TrustDialog spec={trusting.spec} action="Trust and deploy" onCancel={() => setTrusting(null)} onConfirm={() => {
+          const d = trusting;
+          setTrusting(null);
+          void recordTrust(id, d.spec!).then(
+            () => ctx.job(`Deploying ${d.id}`, (jid) => api.deployRun(id, jid, d.id, d.spec!.owner)),
+            (e) => toast(errText(e), "error"),
+          );
+        }} />
+      )}
       {removing && (
         <Modal
           title={`Remove the deploy setup of ${removing.id}?`}

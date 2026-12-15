@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { pushToken } from "../../lib/gitPush.ts";
 import { api, errText } from "../../api.ts";
 import type { GitAccount } from "../../types/git.ts";
 import { Row } from "./parts.tsx";
@@ -64,7 +65,7 @@ export default function RepoAccess({ ctx, repo, site, owner, setup, account, onA
     setBusy(true);
     try {
       if (choice) {
-        await api.gitTokenPush(ctx.id, choice, site, owner);
+        await pushToken(ctx.id, choice, site, owner);
         ctx.toast("This site can now read the repository.");
       } else if (current) {
         await api.gitTokenDrop(ctx.id, current, site);

@@ -668,8 +668,24 @@ fn resolve(app: &AppHandle, server: Option<&str>) -> Result<String, String> {
     }
 }
 
+/// Files EdgePane itself keeps secrets and scripts in: a website's saved token, its variables and the scripts that
+/// run as its account, plus the credential files tools leave in a home folder. An agent may neither read nor change them.
+fn protected(path: &str) -> Result<(), String> {
+    let p = path.to_lowercase();
+    let name = p.rsplit('/').next().unwrap_or("");
+    let hidden = p.starts_with("/var/lib/edgepane/") || p == "/var/lib/edgepane"
+        || p.contains("/.pm2/") || p.contains("/.config/gh/")
+        || matches!(name, ".git-credentials" | ".netrc" | ".npmrc" | ".pgpass" | ".my.cnf" | "edgepane-cred");
+    if hidden || name.starts_with("edgepane-cred.") || !p.starts_with('/') || p.contains("..") {
+        Err("That file holds a website's token, variables or deploy scripts, so agents cannot use it.".into())
+    } else {
+        Ok(())
+    }
+}
+
 /// Paths that hold secrets and are never handed to an agent.
 fn readable(path: &str) -> Result<(), String> {
+    protected(path)?;
     let p = path.to_lowercase();
     let name = p.rsplit('/').next().unwrap_or("");
     let secret = p.starts_with("/etc/shadow") || p.starts_with("/etc/gshadow") || p.starts_with("/etc/ssl/private") || p.contains("/.ssh/id_") || p.contains("/proc/")
@@ -773,6 +789,7 @@ async fn call_tool(app: &AppHandle, ctx: &CallContext, name: &str, args: &Value)
             if content.len() > 1_000_000 {
                 return Err("Content is too large.".into());
             }
+            protected(&path)?;
             let action = Action::new(&st, &id, ctx, "files", path.clone());
             let elevation = if sudo { " with sudo" } else { "" };
             gate(app, ctx, &action, name, format!("Write {path}{elevation} ({} bytes)", content.len()), clip(&content, 4000), false).await?;
@@ -1223,6 +1240,17 @@ mod tests {
         }
         for p in ["/etc/nginx/nginx.conf", "/var/log/syslog", "/home/a/.ssh/authorized_keys", "/srv/app/environment.js"] {
             assert!(readable(p).is_ok(), "{p}");
+        }
+    }
+
+    #[test]
+    fn edgepane_state_and_credential_files_are_off_limits() {
+        for p in ["/var/lib/edgepane/deploy/shop/cred", "/var/lib/edgepane/deploy/shop/env", "/var/lib/edgepane/deploy/shop/run.sh", "/home/a/.git-credentials", "/home/a/.netrc", "/home/a/.npmrc", "/home/a/.pm2/dump.pm2", "/tmp/edgepane-cred.x1", "/var/lib/EdgePane/deploy/x/cred"] {
+            assert!(protected(p).is_err(), "{p}");
+            assert!(readable(p).is_err(), "{p}");
+        }
+        for p in ["/var/www/shop/index.html", "/etc/nginx/sites-enabled/shop.conf", "/var/lib/edgepaneish/x"] {
+            assert!(protected(p).is_ok(), "{p}");
         }
     }
 

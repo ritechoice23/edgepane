@@ -164,6 +164,17 @@ fn drop_holder(list: &mut Vec<Account>, id: &str, server: &str, site: &str) {
     list.retain(|a| !(a.disconnected && a.holders.is_empty()));
 }
 
+/// A website's deploy setup was removed, and its state directory (with the saved token) went with it: no account
+/// holds a copy for that website any more.
+pub fn drop_site_holders(root: &Path, server: &str, site: &str) -> Res<()> {
+    with_accounts(root, |l| {
+        for a in l.iter_mut() {
+            a.holders.retain(|x| !(x.server == server && x.site == site));
+        }
+        l.retain(|a| !(a.disconnected && a.holders.is_empty()));
+    })
+}
+
 // --------------------------------------------------------------------------------------------- GitHub calls
 
 pub struct Gh {
@@ -1208,7 +1219,7 @@ mod tests {
             assert!(out.contains("password=ghu_abcdefghijklmnopqrstuvwxyz0123"), "exit {code:?}\nstdout: {out}\nstderr: {err}");
         }
         // and what the clone script hands git has that exact shape
-        let clone = crate::sitedeploy::clone_script("https://github.com/a/b.git", "", "/var/www/x", "web", Some("/tmp/edgepane-cred.aB3dE9"));
+        let clone = crate::sitedeploy::clone_script("https://github.com/a/b.git", "", "/var/www/x", "web", Some("/tmp/edgepane-cred.aB3dE9"), false);
         assert!(clone.contains("credential.helper=store --file=/tmp/edgepane-cred.aB3dE9"), "{clone}");
     }
 

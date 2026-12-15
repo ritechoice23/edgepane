@@ -40,6 +40,9 @@ export default function VaultSettings() {
   const [prefs, setPrefs] = useState<Prefs | null>(null);
   const [reveal, setReveal] = useState<RevealState | null>(null); // { id, name, pw, secret? }
   const [change, setChange] = useState<ChangeState | null>(null); // { old, next }
+  /** shown once after a password change: the data key is replaced, so the recovery key is a new one */
+  const [newKey, setNewKey] = useState<string | null>(null);
+  const [keySaved, setKeySaved] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
@@ -170,6 +173,21 @@ export default function VaultSettings() {
         </Modal>
       )}
 
+      {newKey && (
+        <Modal
+          title="Save your new recovery key"
+          onClose={() => keySaved && setNewKey(null)}
+          footer={<button className="btn primary" disabled={!keySaved} onClick={() => setNewKey(null)}>Done</button>}
+        >
+          <div className="login-fields">
+            <p>Your master password is changed. Your old recovery key no longer works. Keep this one somewhere safe: you will need it if you forget your master password.</p>
+            <code className="vault-key">{newKey}</code>
+            <button type="button" className="btn" onClick={() => navigator.clipboard?.writeText(newKey)}>Copy recovery key</button>
+            <label className="check"><input type="checkbox" checked={keySaved} onChange={(e) => setKeySaved(e.target.checked)} /> I have saved the new recovery key</label>
+          </div>
+        </Modal>
+      )}
+
       {change && (
         <Modal
           title="Change master password"
@@ -180,7 +198,7 @@ export default function VaultSettings() {
               <button
                 className="btn primary"
                 disabled={!change.old || change.next.length < 8 || busy}
-                onClick={() => act(async () => (await api.vaultChangePassword(change.old, change.next), setChange(null)), "Master password changed")}
+                onClick={() => act(async () => { const key = await api.vaultChangePassword(change.old, change.next); setChange(null); setKeySaved(false); setNewKey(key); }, "Master password changed")}
               >
                 Change
               </button>
@@ -190,7 +208,7 @@ export default function VaultSettings() {
           <div className="login-fields">
             <label>Current password<input type="password" autoFocus value={change.old} onChange={(e) => setChange({ ...change, old: e.target.value })} /></label>
             <label>New password (at least 8 characters)<input type="password" value={change.next} onChange={(e) => setChange({ ...change, next: e.target.value })} /></label>
-            <p className="muted small">Your recovery key keeps working after this.</p>
+            <p className="muted small">Changing the password also replaces your recovery key. You will be shown the new one once, and the old one stops working.</p>
           </div>
         </Modal>
       )}

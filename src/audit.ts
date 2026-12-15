@@ -32,6 +32,7 @@ export const AUDITED: Record<string, AuditSpec> = {
   unitsApply: spec("services", (units: string[], mode: string) => [`${cap(mode)} ${list(units)}`, list(units)]),
   siteToggle: spec("sites", (server: string, name: string, enable: boolean) => [`${onOff(enable, "Enabled", "Disabled")} site ${name}`, name, server]),
   siteCreate: spec("sites", (_job: string, site?: { domain?: string; name?: string }) => ["Created site", site?.domain || site?.name || ""]),
+  siteLinkDeployment: spec("sites", (_id: string, file: string, primary: string, deploymentId: string) => [`Linked site ${primary} to deploy ${deploymentId}`, primary, file]),
   confWrite: spec("settings", (path: string) => ["Saved config", path, ""]),
   confApply: spec("settings", (path: string, _style: string, changes?: ConfChange[] | null) => ["Changed settings", path, list((changes || []).map((c) => c.key), 6)]),
   powerAction: spec("power", (action: string) => [action === "reboot" ? "Rebooted the server" : "Shut the server down"]),

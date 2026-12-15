@@ -2000,7 +2000,9 @@ pub async fn deploy_clone(app: AppHandle, state: State<'_, AppState>, id: String
 pub async fn deploy_remove(app: AppHandle, state: State<'_, AppState>, id: String, job: String, site: String, remove_account: Option<bool>) -> Res<()> {
     let script = remove_script_with(&site, remove_account.unwrap_or(false))?;
     let c = conn(&state, &id)?;
-    launch(app, id, job, c, "Remove deployment", &site, script, true);
+    launch(app, id.clone(), job, c, "Remove deployment", &site, script, true);
+    // the saved token lives in the state directory this removes, so the local record of who holds a copy goes too
+    let _ = crate::gitprovider::drop_site_holders(&state.store.root(), &id, &site);
     Ok(())
 }
 

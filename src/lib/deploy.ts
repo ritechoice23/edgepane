@@ -174,7 +174,7 @@ export function specProblem(s: DeploySpec): string | null {
     total += size;
   }
   if (total > 16384) return "Deployment scripts exceed 16 KB in total.";
-  if (s.intervalMin < 1 || s.intervalMin > 1440 || (s.intervalMin >= 60 && s.intervalMin % 60 !== 0)) return "Check every 1 to 59 minutes, or every whole number of hours.";
+  if (s.intervalMin < 1 || s.intervalMin > 1440 || (s.intervalMin < 60 && 60 % s.intervalMin !== 0) || (s.intervalMin >= 60 && (s.intervalMin % 60 !== 0 || 24 % (s.intervalMin / 60) !== 0))) return "Check every 1, 2, 3, 4, 5, 6, 10, 12, 15, 20, 30 minutes, or every 1, 2, 3, 4, 6, 8, 12 or 24 hours.";
   return null;
 }
 

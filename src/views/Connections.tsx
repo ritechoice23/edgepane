@@ -5,6 +5,7 @@ import Modal from "../components/Modal.tsx";
 import { useToast } from "../components/Toast.tsx";
 import { useVault } from "../components/Vault.tsx";
 import { ago } from "../lib/format.ts";
+import { BROAD_WARNING } from "../lib/gitPush.ts";
 import type { GitAccount, RepoItem, SignInInfo } from "../types/git.ts";
 import GitHubConnect from "./sites/GitHubConnect.tsx";
 
@@ -94,10 +95,11 @@ export default function Connections() {
   const updateOnServers = async (a: GitAccount) => {
     setBusy(a.id);
     try {
-      const t = await api.gitTokenRefresh(a.id);
+      if (a.broad && !window.confirm(BROAD_WARNING)) return;
+      const t = await api.gitTokenRefresh(a.id, a.broad);
       toast(t.offline ? `Updated ${plural(t.done, "website")}. ${plural(t.offline, "website")} could not be reached; connect to those servers and try again.` : `Updated ${plural(t.done, "website")}.`);
     } catch (e) {
-      toast(errText(e), "error");
+      toast(`The token does not work, so no website was changed: ${errText(e)}. Connect the account again.`, "error");
     } finally {
       setBusy("");
     }
@@ -109,6 +111,7 @@ export default function Connections() {
     try {
       const t = await api.gitDisconnect(a.id);
       toast(t.offline ? `Disconnected ${a.login}. ${plural(t.offline, "website")} could not be reached, so their copy is removed when you connect to them.` : `Disconnected ${a.login}.`);
+      if (t.note) toast(t.note);
       checked.current.delete(a.id);
     } catch (e) {
       toast(errText(e), "error");
