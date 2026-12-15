@@ -28,7 +28,7 @@ step failed. On Windows use Git Bash or WSL with Docker Desktop.
 | --- | --- | --- |
 | `prereqs` | `command -v` for sh, git, flock, awk, sha256sum, cmp, nginx, apache2/httpd | The tests below cannot skip themselves for a missing tool. |
 | `deploy-runner` | `cargo test --locked --bin edgepane sitedeploy -- --test-threads=1` | Generated clone, status, inspect, install and runner scripts parse as the image's `sh`. The runner really deploys from a local repository and goes back when the build fails (both end-to-end tests must report `ok`; any `skipped:` line fails the step). |
-| `web-configs` | `... generated_website_routes_pass_server_validation -- --ignored` | The 24 generated nginx and Apache routes (static, PHP, proxy; add, promote and remove alias) pass the real `nginx -t` and `apache2 -t` / `httpd -t`. |
+| `web-configs` | `... generated_website_routes_pass_server_validation -- --ignored` | The generated nginx and Apache routes (static, PHP, proxy; add, promote and remove alias) pass the real `nginx -t` and `apache2 -t` / `httpd -t`. |
 | `file-listing` | `... commands::files::list_tests` | A folder that cannot be opened says whether it is missing, a file, or not allowed. The "not allowed" case needs a non-root account, which is why the tests run as one. |
 | `lock-premise` | `check-runner-lock.sh` | See "Runner killed mid-deploy" below. |
 
@@ -51,9 +51,10 @@ only partly covered; the "Not covered" column is the part that is still open.
 
 ### Runner killed mid-deploy
 
-There is currently **no automated test that kills the generated runner in the middle of a deploy**; that would be a
-new test beside the two end-to-end tests in `src-tauri/src/sitedeploy.rs`. What `check-runner-lock.sh` checks is the
-kernel behaviour the runner's single-writer guarantee relies on, with plain `flock` and `setsid`, not EdgePane's script:
+The Rust test `a_runner_killed_with_everything_leaves_the_next_deploy_able_to_lock_and_recover` kills a generated
+runner and checks that the next deploy recovers. On Windows, run it from `src-tauri` with
+`EDGEPANE_TEST_WSL=1` and pass `-- --ignored --test-threads=1` to Cargo. The separate `check-runner-lock.sh`
+checks the underlying Linux behaviour:
 
 - while a holder is alive a second `flock -n` is refused;
 - once the holder is killed with SIGKILL the lock is free again;
@@ -69,7 +70,51 @@ kernel behaviour the runner's single-writer guarantee relies on, with plain `flo
   (the Rocky container does not enforce it) or package versions newer or older than these two images.
 - The WebKitGTK 4.1 package names for Rocky 9 could not be checked off-line. If `packages` fails there, the log says
   whether `webkit2gtk-4.1` is the missing piece. The CI job for Rocky is marked experimental until it has been green once.
-- `generated_website_routes_pass_server_validation` hardcodes the Debian Apache paths. On Rocky the script and CI
-  point `/usr/sbin/apache2` and `/usr/lib/apache2/modules` at `httpd` and its modules. The test itself should look
-  for either layout, so these links can be removed.
 - The frontend is replaced by a one-line stub: the Rust tests do not use it.
+
+## Real-host runs in WSL (rows 1, 2, 4/5 and 7)
+
+The Linux containers above cannot run systemd, cron, a real SSH session or account creation. The `wsl-*.sh` scripts do
+those parts on a WSL2 Ubuntu with systemd as PID 1, as root, against the scripts EdgePane's own code generates. They are
+the "real server" half of the acceptance table; **a pass is evidence for one Ubuntu-family host only** (no RHEL family,
+no SELinux, public DNS or certificate issuance). The ignored Rust web-server tests run separately against nginx and Apache.
+
+```sh
+scripts/acceptance/wsl-all.sh                  # builds the scripts, runs all four rows (Git Bash on Windows)
+scripts/acceptance/wsl-all.sh row1 row7        # some rows
+scripts/acceptance/wsl-all.sh --gen DIR row2   # use scripts emitted earlier (no cargo build)
+scripts/acceptance/wsl-all.sh --stage          # only copy to /tmp/ep-test-wsl-run, to run a row by hand
+```
+
+Needs `wsl.exe` with a distribution that has systemd as PID 1, `git`, `flock`, `curl`, `cron` (running), `sudo`, `node`,
+`npm`, `pm2` (`npm i -g pm2`), `openssh-server` (installed, not necessarily running), `python3` and `openssl`, plus
+`cargo` on the machine that runs `wsl-all.sh`. Everything the rows create is called `ep-test*` (accounts, folders
+under `/srv/ep-test-wsl-wsl`, units, sudoers and cron files, state folders `/var/lib/edgepane/deploy/ep-test-*`) and is removed
+when the row ends, also when it fails. Ports 18000 and up only (a local HTTPS Git server on 18443, sshd on 18222, apps
+on 181xx); nothing uses 80 or 443. Per-row output is written to `acceptance-logs/wsl/<row>.log`.
+
+The HTTPS fixture uses existing TLS files. On Ubuntu it defaults to the snakeoil certificate and key. Use EP_TLS_CERT and
+EP_TLS_KEY when running a row directly with a different pair. The Git client resolves the certificate's DNS name to
+loopback and verifies the certificate. Row 7 uses existing SSH key files and checks the test server's host key. It
+defaults to the Ubuntu installation's Ed25519 host key on both ends of the isolated loopback connection. Set
+EP_SSH_HOST_KEY and EP_SSH_CLIENT_KEY when running the row directly to use a different pair.
+
+The emitter runs an ignored Rust test that calls the real functions (`guarded_install`,
+`clone_script`, `run_script` inside the install script, `as_user`, the trust gate, the credential scripts, the status
+script, `remove_script_with`) for the jobs in `wsl-jobs.json`, and reads the inline script of `deploy_env_set` from
+the source text itself (and fails if the source moved).
+
+| Script | Row | What it does |
+| --- | --- | --- |
+| `wsl-row1.sh` | 1 | Public and private project from a root session: separate `ep-*` accounts made by the clone script, the trust gate (exit 4 until `trusted`), a private repository served by `ep-git-https.py` (HTTPS, test certificate, Basic auth) cloned and fetched with a git credential file, wrong or missing credential removes the new account, owner in the `sudo` group refused, masking, file modes, status output, removal. |
+| `wsl-row2.sh` | 2 | An existing systemd service and an existing PM2 app adopted; a systemd service and a PM2 app made by EdgePane; variables updated; activation failure forced (a commit that does not start; a variable that stops the app); previous variables restored; restore failing too. |
+| `wsl-row45.sh` | 4, 5 | Scheduler against manual deploy (both orders), unhealthy release and automatic rollback, previous version checked with `curl` and `git`, manual rollback and pin, pause and resume, sudoers file with `visudo -c`, the real cron daemon running `/bin/sh run.sh auto`, edit with a stale revision. |
+| `wsl-row7.sh` | 7 | A real `sshd` on port 18222 with a test key. The script goes in on stdin as `sh -c 'sh -s'`, as the app does it; the client or the server side of the session is killed during clone, credential upload, deploy, output, activation and a variable change; checks for a false success, status after reconnecting, and that a new deploy can lock. |
+| `ep-git-https.py` | | The local Git server used by rows 1, 2, 4/5 and 7. |
+| `wsl-lib.sh` | | Helpers (`check`, `eq`, `ep_remote`, repositories, cleanup). |
+
+Limits of the local credential flow: `gitprovider::cred_line` always writes `github.com`, so the test writes the same
+line for the loopback fixture on port 18443; `check_repo`/`check_spec` are applied to the specs (the emitter runs `check_spec`), but the
+Tauri commands themselves (`deploy_save`, `run_mode`, ...) are not: their guards and the `su` wrappers are built by the
+same functions, and the few inline lines of those commands (the `deploy_save` revision guard, the `deploy_pause` write)
+are repeated in the scripts or checked against the source by the emitter. The Ubuntu WSL results are recorded in `docs/websites-readiness.md`.

@@ -1,0 +1,1034 @@
+[
+ {
+  "kind": "cred_file",
+  "name": "r1-cred-priv"
+ },
+ {
+  "kind": "clone",
+  "name": "r1-clone-pub",
+  "repo": "https://localhost:18443/pub.git",
+  "branch": "main",
+  "dir": "/srv/ep-test-wsl-wsl/pub",
+  "owner": "ep-test-pub",
+  "cred": null,
+  "isolated": true
+ },
+ {
+  "kind": "clone",
+  "name": "r1-clone-priv",
+  "repo": "https://localhost:18443/priv.git",
+  "branch": "main",
+  "dir": "/srv/ep-test-wsl-wsl/priv",
+  "owner": "ep-test-priv",
+  "cred": "/tmp/edgepane-cred.XXXXXX",
+  "isolated": true
+ },
+ {
+  "kind": "clone",
+  "name": "r1-clone-neg",
+  "repo": "https://localhost:18443/priv.git",
+  "branch": "main",
+  "dir": "/srv/ep-test-wsl-wsl/neg",
+  "owner": "ep-test-neg",
+  "cred": "/tmp/edgepane-cred.XXXXXX",
+  "isolated": true
+ },
+ {
+  "kind": "clone",
+  "name": "r1-clone-neg-nocred",
+  "repo": "https://localhost:18443/priv.git",
+  "branch": "main",
+  "dir": "/srv/ep-test-wsl-wsl/neg-nocred",
+  "owner": "ep-test-neg2",
+  "cred": null,
+  "isolated": true
+ },
+ {
+  "kind": "install",
+  "name": "r1-install-pub",
+  "spec": {
+   "id": "ep-test-pub",
+   "dir": "/srv/ep-test-wsl-wsl/pub",
+   "owner": "ep-test-pub",
+   "repo": "https://localhost:18443/pub.git",
+   "branch": "main",
+   "serve": "static",
+   "supervisor": "none",
+   "logRetention": 30,
+   "autoRollback": true,
+   "autoDeploy": false,
+   "intervalMin": 5,
+   "healthUrl": "",
+   "steps": {
+    "build": "echo built-pub > built.txt\necho build-ok"
+   }
+  },
+  "env": [
+   {
+    "name": "SITE_NAME",
+    "value": "public"
+   }
+  ],
+  "revision": null
+ },
+ {
+  "kind": "install",
+  "name": "r1-install-priv",
+  "spec": {
+   "id": "ep-test-priv",
+   "dir": "/srv/ep-test-wsl-wsl/priv",
+   "owner": "ep-test-priv",
+   "repo": "https://localhost:18443/priv.git",
+   "branch": "main",
+   "serve": "static",
+   "supervisor": "none",
+   "logRetention": 30,
+   "autoRollback": true,
+   "autoDeploy": false,
+   "intervalMin": 5,
+   "steps": {
+    "build": "echo built-priv > built.txt\necho \"db is $DB_PASS\"\necho build-ok"
+   }
+  },
+  "env": [
+   {
+    "name": "DB_PASS",
+    "value": "EpTestSyntheticDbPass99"
+   }
+  ],
+  "revision": null
+ },
+ {
+  "kind": "push_cred",
+  "name": "r1-push-priv",
+  "site": "ep-test-priv",
+  "owner": "ep-test-priv"
+ },
+ {
+  "kind": "trust_gate",
+  "name": "r1-gate-pub",
+  "site": "ep-test-pub",
+  "owner": "ep-test-pub"
+ },
+ {
+  "kind": "trust",
+  "name": "r1-trust-pub",
+  "site": "ep-test-pub",
+  "owner": "ep-test-pub"
+ },
+ {
+  "kind": "run",
+  "name": "r1-run-pub",
+  "site": "ep-test-pub",
+  "owner": "ep-test-pub",
+  "args": "run"
+ },
+ {
+  "kind": "trust_gate",
+  "name": "r1-gate-priv",
+  "site": "ep-test-priv",
+  "owner": "ep-test-priv"
+ },
+ {
+  "kind": "trust",
+  "name": "r1-trust-priv",
+  "site": "ep-test-priv",
+  "owner": "ep-test-priv"
+ },
+ {
+  "kind": "run",
+  "name": "r1-run-priv",
+  "site": "ep-test-priv",
+  "owner": "ep-test-priv",
+  "args": "run"
+ },
+ {
+  "kind": "status",
+  "name": "status"
+ },
+ {
+  "kind": "remove",
+  "name": "r1-remove-pub",
+  "site": "ep-test-pub",
+  "remove_account": true
+ },
+ {
+  "kind": "remove",
+  "name": "r1-remove-priv",
+  "site": "ep-test-priv",
+  "remove_account": true
+ },
+ {
+  "kind": "install",
+  "name": "r2-install-legacy",
+  "spec": {
+   "id": "ep-test-legacy",
+   "dir": "/srv/ep-test-wsl-wsl/legacy",
+   "owner": "ep-test-legacy",
+   "repo": "https://localhost:18443/app.git",
+   "branch": "main",
+   "serve": "process",
+   "supervisor": "systemd",
+   "logRetention": 30,
+   "autoRollback": true,
+   "autoDeploy": false,
+   "intervalMin": 5,
+   "port": 18101,
+   "runtime": "",
+   "unit": "ep-test-legacy.service",
+   "steps": {
+    "build": "[ ! -f /tmp/ep-test-wsl-block-ep-test-legacy ]\necho built",
+    "start": "exec node app.js"
+   }
+  },
+  "env": [
+   {
+    "name": "APP_MODE",
+    "value": "legacy"
+   }
+  ],
+  "revision": null
+ },
+ {
+  "kind": "install",
+  "name": "r2-install-pm2a",
+  "spec": {
+   "id": "ep-test-pm2a",
+   "dir": "/srv/ep-test-wsl-wsl/pm2a",
+   "owner": "ep-test-pm2a",
+   "repo": "https://localhost:18443/app.git",
+   "branch": "main",
+   "serve": "process",
+   "supervisor": "pm2",
+   "logRetention": 30,
+   "autoRollback": true,
+   "autoDeploy": false,
+   "intervalMin": 5,
+   "port": 18102,
+   "runtime": "",
+   "pm2Name": "ep-test-pm2a",
+   "steps": {
+    "build": "[ ! -f /tmp/ep-test-wsl-block-ep-test-pm2a ]\necho built",
+    "start": "exec node app.js"
+   }
+  },
+  "env": [
+   {
+    "name": "APP_MODE",
+    "value": "pm2a"
+   }
+  ],
+  "revision": null
+ },
+ {
+  "kind": "install",
+  "name": "r2-install-sysd",
+  "spec": {
+   "id": "ep-test-sysd",
+   "dir": "/srv/ep-test-wsl-wsl/sysd",
+   "owner": "ep-test-sysd",
+   "repo": "https://localhost:18443/app.git",
+   "branch": "main",
+   "serve": "process",
+   "supervisor": "systemd",
+   "logRetention": 30,
+   "autoRollback": true,
+   "autoDeploy": false,
+   "intervalMin": 5,
+   "port": 18103,
+   "runtime": "",
+   "steps": {
+    "build": "[ ! -f /tmp/ep-test-wsl-block-ep-test-sysd ]\necho built",
+    "start": "exec node app.js"
+   }
+  },
+  "env": [
+   {
+    "name": "APP_MODE",
+    "value": "one"
+   }
+  ],
+  "revision": null
+ },
+ {
+  "kind": "install",
+  "name": "r2-install-pm2m",
+  "spec": {
+   "id": "ep-test-pm2m",
+   "dir": "/srv/ep-test-wsl-wsl/pm2m",
+   "owner": "ep-test-pm2m",
+   "repo": "https://localhost:18443/app.git",
+   "branch": "main",
+   "serve": "process",
+   "supervisor": "pm2",
+   "logRetention": 30,
+   "autoRollback": true,
+   "autoDeploy": false,
+   "intervalMin": 5,
+   "port": 18104,
+   "runtime": "",
+   "pm2Name": "ep-test-pm2m",
+   "steps": {
+    "build": "[ ! -f /tmp/ep-test-wsl-block-ep-test-pm2m ]\necho built",
+    "start": "exec node app.js"
+   }
+  },
+  "env": [
+   {
+    "name": "APP_MODE",
+    "value": "one"
+   }
+  ],
+  "revision": null
+ },
+ {
+  "kind": "trust",
+  "name": "r2-trust-legacy",
+  "site": "ep-test-legacy",
+  "owner": "ep-test-legacy"
+ },
+ {
+  "kind": "run",
+  "name": "r2-run-legacy",
+  "site": "ep-test-legacy",
+  "owner": "ep-test-legacy",
+  "args": "run"
+ },
+ {
+  "kind": "run",
+  "name": "r2-restart-legacy",
+  "site": "ep-test-legacy",
+  "owner": "ep-test-legacy",
+  "args": "restart"
+ },
+ {
+  "kind": "env_set",
+  "name": "r2-envset-legacy-ok",
+  "site": "ep-test-legacy",
+  "owner": "ep-test-legacy",
+  "env": [
+   {
+    "name": "APP_MODE",
+    "value": "two"
+   },
+   {
+    "name": "PORT",
+    "value": "18101"
+   }
+  ],
+  "expected": [
+   {
+    "name": "APP_MODE",
+    "value": "legacy"
+   },
+   {
+    "name": "PORT",
+    "value": "18101"
+   }
+  ]
+ },
+ {
+  "kind": "env_set",
+  "name": "r2-envset-legacy-break",
+  "site": "ep-test-legacy",
+  "owner": "ep-test-legacy",
+  "env": [
+   {
+    "name": "APP_MODE",
+    "value": "three"
+   },
+   {
+    "name": "PORT",
+    "value": "18101"
+   },
+   {
+    "name": "BREAK",
+    "value": "1"
+   }
+  ],
+  "expected": [
+   {
+    "name": "APP_MODE",
+    "value": "two"
+   },
+   {
+    "name": "PORT",
+    "value": "18101"
+   }
+  ]
+ },
+ {
+  "kind": "remove",
+  "name": "r2-remove-legacy",
+  "site": "ep-test-legacy",
+  "remove_account": false
+ },
+ {
+  "kind": "trust",
+  "name": "r2-trust-pm2a",
+  "site": "ep-test-pm2a",
+  "owner": "ep-test-pm2a"
+ },
+ {
+  "kind": "run",
+  "name": "r2-run-pm2a",
+  "site": "ep-test-pm2a",
+  "owner": "ep-test-pm2a",
+  "args": "run"
+ },
+ {
+  "kind": "run",
+  "name": "r2-restart-pm2a",
+  "site": "ep-test-pm2a",
+  "owner": "ep-test-pm2a",
+  "args": "restart"
+ },
+ {
+  "kind": "env_set",
+  "name": "r2-envset-pm2a-ok",
+  "site": "ep-test-pm2a",
+  "owner": "ep-test-pm2a",
+  "env": [
+   {
+    "name": "APP_MODE",
+    "value": "two"
+   },
+   {
+    "name": "PORT",
+    "value": "18102"
+   }
+  ],
+  "expected": [
+   {
+    "name": "APP_MODE",
+    "value": "pm2a"
+   },
+   {
+    "name": "PORT",
+    "value": "18102"
+   }
+  ]
+ },
+ {
+  "kind": "env_set",
+  "name": "r2-envset-pm2a-break",
+  "site": "ep-test-pm2a",
+  "owner": "ep-test-pm2a",
+  "env": [
+   {
+    "name": "APP_MODE",
+    "value": "three"
+   },
+   {
+    "name": "PORT",
+    "value": "18102"
+   },
+   {
+    "name": "BREAK",
+    "value": "1"
+   }
+  ],
+  "expected": [
+   {
+    "name": "APP_MODE",
+    "value": "two"
+   },
+   {
+    "name": "PORT",
+    "value": "18102"
+   }
+  ]
+ },
+ {
+  "kind": "remove",
+  "name": "r2-remove-pm2a",
+  "site": "ep-test-pm2a",
+  "remove_account": false
+ },
+ {
+  "kind": "trust",
+  "name": "r2-trust-sysd",
+  "site": "ep-test-sysd",
+  "owner": "ep-test-sysd"
+ },
+ {
+  "kind": "run",
+  "name": "r2-run-sysd",
+  "site": "ep-test-sysd",
+  "owner": "ep-test-sysd",
+  "args": "run"
+ },
+ {
+  "kind": "run",
+  "name": "r2-restart-sysd",
+  "site": "ep-test-sysd",
+  "owner": "ep-test-sysd",
+  "args": "restart"
+ },
+ {
+  "kind": "env_set",
+  "name": "r2-envset-sysd-ok",
+  "site": "ep-test-sysd",
+  "owner": "ep-test-sysd",
+  "env": [
+   {
+    "name": "APP_MODE",
+    "value": "two"
+   },
+   {
+    "name": "PORT",
+    "value": "18103"
+   }
+  ],
+  "expected": [
+   {
+    "name": "APP_MODE",
+    "value": "one"
+   },
+   {
+    "name": "PORT",
+    "value": "18103"
+   }
+  ]
+ },
+ {
+  "kind": "env_set",
+  "name": "r2-envset-sysd-break",
+  "site": "ep-test-sysd",
+  "owner": "ep-test-sysd",
+  "env": [
+   {
+    "name": "APP_MODE",
+    "value": "three"
+   },
+   {
+    "name": "PORT",
+    "value": "18103"
+   },
+   {
+    "name": "BREAK",
+    "value": "1"
+   }
+  ],
+  "expected": [
+   {
+    "name": "APP_MODE",
+    "value": "two"
+   },
+   {
+    "name": "PORT",
+    "value": "18103"
+   }
+  ]
+ },
+ {
+  "kind": "remove",
+  "name": "r2-remove-sysd",
+  "site": "ep-test-sysd",
+  "remove_account": false
+ },
+ {
+  "kind": "trust",
+  "name": "r2-trust-pm2m",
+  "site": "ep-test-pm2m",
+  "owner": "ep-test-pm2m"
+ },
+ {
+  "kind": "run",
+  "name": "r2-run-pm2m",
+  "site": "ep-test-pm2m",
+  "owner": "ep-test-pm2m",
+  "args": "run"
+ },
+ {
+  "kind": "run",
+  "name": "r2-restart-pm2m",
+  "site": "ep-test-pm2m",
+  "owner": "ep-test-pm2m",
+  "args": "restart"
+ },
+ {
+  "kind": "env_set",
+  "name": "r2-envset-pm2m-ok",
+  "site": "ep-test-pm2m",
+  "owner": "ep-test-pm2m",
+  "env": [
+   {
+    "name": "APP_MODE",
+    "value": "two"
+   },
+   {
+    "name": "PORT",
+    "value": "18104"
+   }
+  ],
+  "expected": [
+   {
+    "name": "APP_MODE",
+    "value": "one"
+   },
+   {
+    "name": "PORT",
+    "value": "18104"
+   }
+  ]
+ },
+ {
+  "kind": "env_set",
+  "name": "r2-envset-pm2m-break",
+  "site": "ep-test-pm2m",
+  "owner": "ep-test-pm2m",
+  "env": [
+   {
+    "name": "APP_MODE",
+    "value": "three"
+   },
+   {
+    "name": "PORT",
+    "value": "18104"
+   },
+   {
+    "name": "BREAK",
+    "value": "1"
+   }
+  ],
+  "expected": [
+   {
+    "name": "APP_MODE",
+    "value": "two"
+   },
+   {
+    "name": "PORT",
+    "value": "18104"
+   }
+  ]
+ },
+ {
+  "kind": "remove",
+  "name": "r2-remove-pm2m",
+  "site": "ep-test-pm2m",
+  "remove_account": false
+ },
+ {
+  "kind": "install",
+  "name": "r5-install",
+  "spec": {
+   "id": "ep-test-r5",
+   "dir": "/srv/ep-test-wsl-wsl/r5",
+   "owner": "ep-test-r5",
+   "repo": "https://localhost:18443/app.git",
+   "branch": "main",
+   "serve": "process",
+   "supervisor": "systemd",
+   "logRetention": 30,
+   "autoRollback": true,
+   "autoDeploy": true,
+   "intervalMin": 1,
+   "port": 18110,
+   "runtime": "",
+   "healthUrl": "http://127.0.0.1:18110/health",
+   "steps": {
+    "build": "[ ! -f /tmp/ep-test-wsl-block-ep-test-r5 ]\nn=$(cat /tmp/ep-test-wsl-slow-ep-test-r5 2>/dev/null || echo 0)\nsleep $n\necho built",
+    "start": "exec node app.js"
+   }
+  },
+  "env": [
+   {
+    "name": "APP_MODE",
+    "value": "one"
+   }
+  ],
+  "revision": null
+ },
+ {
+  "kind": "install",
+  "name": "r5-install-edit",
+  "spec": {
+   "id": "ep-test-r5",
+   "dir": "/srv/ep-test-wsl-wsl/r5",
+   "owner": "ep-test-r5",
+   "repo": "https://localhost:18443/app.git",
+   "branch": "main",
+   "serve": "process",
+   "supervisor": "systemd",
+   "logRetention": 50,
+   "autoRollback": true,
+   "autoDeploy": true,
+   "intervalMin": 1,
+   "port": 18110,
+   "runtime": "",
+   "healthUrl": "http://127.0.0.1:18110/health",
+   "steps": {
+    "build": "[ ! -f /tmp/ep-test-wsl-block-ep-test-r5 ]\nn=$(cat /tmp/ep-test-wsl-slow-ep-test-r5 2>/dev/null || echo 0)\nsleep $n\necho built",
+    "start": "exec node app.js"
+   }
+  },
+  "env": null,
+  "revision": "0000000000000000000000000000000000000000000000000000000000000000"
+ },
+ {
+  "kind": "trust",
+  "name": "r5-trust",
+  "site": "ep-test-r5",
+  "owner": "ep-test-r5"
+ },
+ {
+  "kind": "trust_gate",
+  "name": "r5-gate",
+  "site": "ep-test-r5",
+  "owner": "ep-test-r5"
+ },
+ {
+  "kind": "run",
+  "name": "r5-run",
+  "site": "ep-test-r5",
+  "owner": "ep-test-r5",
+  "args": "run"
+ },
+ {
+  "kind": "run",
+  "name": "r5-auto",
+  "site": "ep-test-r5",
+  "owner": "ep-test-r5",
+  "args": "auto"
+ },
+ {
+  "kind": "run",
+  "name": "r5-follow",
+  "site": "ep-test-r5",
+  "owner": "ep-test-r5",
+  "args": "follow"
+ },
+ {
+  "kind": "run",
+  "name": "r5-restart",
+  "site": "ep-test-r5",
+  "owner": "ep-test-r5",
+  "args": "restart"
+ },
+ {
+  "kind": "run",
+  "name": "r5-cancel",
+  "site": "ep-test-r5",
+  "owner": "ep-test-r5",
+  "args": "cancel"
+ },
+ {
+  "kind": "run",
+  "name": "r5-rollback",
+  "site": "ep-test-r5",
+  "owner": "ep-test-r5",
+  "args": "rollback '{{SHA}}'"
+ },
+ {
+  "kind": "run",
+  "name": "r5-rollback2",
+  "site": "ep-test-r5",
+  "owner": "ep-test-r5",
+  "args": "rollback '{{SHA2}}'"
+ },
+ {
+  "kind": "env_set",
+  "name": "r5-envset-slow",
+  "site": "ep-test-r5",
+  "owner": "ep-test-r5",
+  "env": [
+   {
+    "name": "APP_MODE",
+    "value": "one"
+   },
+   {
+    "name": "PORT",
+    "value": "18110"
+   },
+   {
+    "name": "START_DELAY",
+    "value": "14"
+   }
+  ],
+  "expected": [
+   {
+    "name": "APP_MODE",
+    "value": "one"
+   },
+   {
+    "name": "PORT",
+    "value": "18110"
+   }
+  ]
+ },
+ {
+  "kind": "remove",
+  "name": "r5-remove",
+  "site": "ep-test-r5",
+  "remove_account": false
+ },
+ {
+  "kind": "install",
+  "name": "r7-install",
+  "spec": {
+   "id": "ep-test-r7",
+   "dir": "/srv/ep-test-wsl-wsl/r7",
+   "owner": "ep-test-r7",
+   "repo": "https://localhost:18443/app.git",
+   "branch": "main",
+   "serve": "process",
+   "supervisor": "systemd",
+   "logRetention": 30,
+   "autoRollback": true,
+   "autoDeploy": true,
+   "intervalMin": 1,
+   "port": 18120,
+   "runtime": "",
+   "healthUrl": "http://127.0.0.1:18120/health",
+   "steps": {
+    "build": "[ ! -f /tmp/ep-test-wsl-block-ep-test-r7 ]\nn=$(cat /tmp/ep-test-wsl-slow-ep-test-r7 2>/dev/null || echo 0)\nsleep $n\necho built",
+    "start": "exec node app.js"
+   }
+  },
+  "env": [
+   {
+    "name": "APP_MODE",
+    "value": "one"
+   }
+  ],
+  "revision": null
+ },
+ {
+  "kind": "install",
+  "name": "r7-install-edit",
+  "spec": {
+   "id": "ep-test-r7",
+   "dir": "/srv/ep-test-wsl-wsl/r7",
+   "owner": "ep-test-r7",
+   "repo": "https://localhost:18443/app.git",
+   "branch": "main",
+   "serve": "process",
+   "supervisor": "systemd",
+   "logRetention": 50,
+   "autoRollback": true,
+   "autoDeploy": true,
+   "intervalMin": 1,
+   "port": 18120,
+   "runtime": "",
+   "healthUrl": "http://127.0.0.1:18120/health",
+   "steps": {
+    "build": "[ ! -f /tmp/ep-test-wsl-block-ep-test-r7 ]\nn=$(cat /tmp/ep-test-wsl-slow-ep-test-r7 2>/dev/null || echo 0)\nsleep $n\necho built",
+    "start": "exec node app.js"
+   }
+  },
+  "env": null,
+  "revision": "0000000000000000000000000000000000000000000000000000000000000000"
+ },
+ {
+  "kind": "trust",
+  "name": "r7-trust",
+  "site": "ep-test-r7",
+  "owner": "ep-test-r7"
+ },
+ {
+  "kind": "trust_gate",
+  "name": "r7-gate",
+  "site": "ep-test-r7",
+  "owner": "ep-test-r7"
+ },
+ {
+  "kind": "run",
+  "name": "r7-run",
+  "site": "ep-test-r7",
+  "owner": "ep-test-r7",
+  "args": "run"
+ },
+ {
+  "kind": "run",
+  "name": "r7-auto",
+  "site": "ep-test-r7",
+  "owner": "ep-test-r7",
+  "args": "auto"
+ },
+ {
+  "kind": "run",
+  "name": "r7-follow",
+  "site": "ep-test-r7",
+  "owner": "ep-test-r7",
+  "args": "follow"
+ },
+ {
+  "kind": "run",
+  "name": "r7-restart",
+  "site": "ep-test-r7",
+  "owner": "ep-test-r7",
+  "args": "restart"
+ },
+ {
+  "kind": "run",
+  "name": "r7-cancel",
+  "site": "ep-test-r7",
+  "owner": "ep-test-r7",
+  "args": "cancel"
+ },
+ {
+  "kind": "run",
+  "name": "r7-rollback",
+  "site": "ep-test-r7",
+  "owner": "ep-test-r7",
+  "args": "rollback '{{SHA}}'"
+ },
+ {
+  "kind": "run",
+  "name": "r7-rollback2",
+  "site": "ep-test-r7",
+  "owner": "ep-test-r7",
+  "args": "rollback '{{SHA2}}'"
+ },
+ {
+  "kind": "env_set",
+  "name": "r7-envset-slow",
+  "site": "ep-test-r7",
+  "owner": "ep-test-r7",
+  "env": [
+   {
+    "name": "APP_MODE",
+    "value": "one"
+   },
+   {
+    "name": "PORT",
+    "value": "18120"
+   },
+   {
+    "name": "START_DELAY",
+    "value": "14"
+   }
+  ],
+  "expected": [
+   {
+    "name": "APP_MODE",
+    "value": "one"
+   },
+   {
+    "name": "PORT",
+    "value": "18120"
+   }
+  ]
+ },
+ {
+  "kind": "remove",
+  "name": "r7-remove",
+  "site": "ep-test-r7",
+  "remove_account": false
+ },
+ {
+  "kind": "clone",
+  "name": "r7-clone",
+  "repo": "https://localhost:18443/app.git",
+  "branch": "main",
+  "dir": "/srv/ep-test-wsl-wsl/r7clone",
+  "owner": "ep-test-r7c",
+  "cred": null,
+  "isolated": true
+ },
+ {
+  "kind": "cred_file",
+  "name": "r7-cred"
+ },
+ {
+  "kind": "clone",
+  "name": "r7-clone-cred",
+  "repo": "https://localhost:18443/priv.git",
+  "branch": "main",
+  "dir": "/srv/ep-test-wsl-wsl/r7clonec",
+  "owner": "ep-test-r7d",
+  "cred": "/tmp/edgepane-cred.XXXXXX",
+  "isolated": true
+ },
+ {
+  "kind": "install",
+  "name": "r1-install-pub-again",
+  "spec": {
+   "id": "ep-test-pub",
+   "dir": "/srv/ep-test-wsl-wsl/pub",
+   "owner": "ep-test-pub",
+   "repo": "https://localhost:18443/pub.git",
+   "branch": "main",
+   "serve": "static",
+   "supervisor": "none",
+   "logRetention": 30,
+   "autoRollback": true,
+   "autoDeploy": false,
+   "intervalMin": 5,
+   "healthUrl": "",
+   "steps": {
+    "build": "echo built-pub > built.txt\necho build-ok"
+   }
+  },
+  "env": [
+   {
+    "name": "SITE_NAME",
+    "value": "public"
+   }
+  ],
+  "revision": null
+ },
+ {
+  "kind": "install",
+  "name": "r1-install-adm",
+  "spec": {
+   "id": "ep-test-adm",
+   "dir": "/srv/ep-test-wsl-wsl/adm",
+   "owner": "ep-test-adm",
+   "repo": "https://localhost:18443/pub.git",
+   "branch": "main",
+   "serve": "static",
+   "supervisor": "none",
+   "logRetention": 30,
+   "autoRollback": true,
+   "autoDeploy": false,
+   "intervalMin": 5,
+   "healthUrl": "",
+   "steps": {
+    "build": "echo built-pub > built.txt\necho build-ok"
+   }
+  },
+  "env": [
+   {
+    "name": "SITE_NAME",
+    "value": "public"
+   }
+  ],
+  "revision": null
+ },
+ {
+  "kind": "env_set",
+  "name": "r2-envset-sysd-recoverfail",
+  "site": "ep-test-sysd",
+  "owner": "ep-test-sysd",
+  "env": [
+   {
+    "name": "APP_MODE",
+    "value": "four"
+   },
+   {
+    "name": "PORT",
+    "value": "18103"
+   },
+   {
+    "name": "BREAK",
+    "value": "1"
+   }
+  ],
+  "expected": [
+   {
+    "name": "APP_MODE",
+    "value": "two"
+   },
+   {
+    "name": "PORT",
+    "value": "18103"
+   },
+   {
+    "name": "BREAK",
+    "value": "1"
+   }
+  ]
+ }
+]

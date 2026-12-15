@@ -1,0 +1,70 @@
+#!/bin/sh
+# Runs the WSL acceptance rows against the CURRENT generated scripts. Run it from Git Bash on Windows (it uses wsl.exe),
+# or on a Linux machine with systemd and cargo (it then runs the rows locally, as root, through sudo).
+#
+#   wsl-all.sh [--gen DIR] [--stage] [row1] [row2] [row45] [row7] ...   (no row names: all four, one after the other)
+#
+# --stage only copies the scripts to /tmp/ep-test-wsl-run and stops, for running a row by hand (or debugging one):
+#   wsl.exe -u root -e env EP_GEN=/tmp/ep-test-wsl-run/gen bash /tmp/ep-test-wsl-run/wsl-row1.sh
+#
+# 1. emit-scripts.sh asks EdgePane's Rust code for the scripts named in wsl-jobs.json (skipped with --gen DIR, which
+#    uses scripts that were made earlier);
+# 2. the scripts and the wsl-*.sh files are copied to /tmp/ep-test-wsl-run in the distribution;
+# 3. each row runs as root there and removes everything it made (names ep-test*), also when it fails.
+# Output files of each row are left in /tmp/ep-test-wsl-results/<row> inside the distribution, and the output of each row is
+# in acceptance-logs/wsl/<row>.log here. The exit status is non-zero when a row failed.
+set -eu
+# Git Bash would rewrite /tmp/... in arguments to wsl.exe
+MSYS_NO_PATHCONV=1; export MSYS_NO_PATHCONV
+here=$(cd "$(dirname "$0")" && pwd)
+repo=$(cd "$here/../.." && pwd)
+gen=""
+tmp_gen=""
+rows=""
+stage=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --gen) gen=$2; shift 2 ;;
+    --stage) stage=1; shift ;;
+    row1|row2|row45|row7) rows="$rows $1"; shift ;;
+    *) echo "unknown argument $1" >&2; exit 2 ;;
+  esac
+done
+[ -n "$rows" ] || rows="row1 row2 row45 row7"
+logs="$repo/acceptance-logs/wsl"
+mkdir -p "$logs"
+
+if command -v wsl.exe >/dev/null 2>&1; then
+  RUN() { wsl.exe -u root -e "$@"; }
+else
+  RUN() { sudo "$@"; }
+fi
+
+if [ -z "$gen" ]; then
+  tmp_gen=$(mktemp -d)
+  gen=$tmp_gen
+  trap 'rm -rf -- "$tmp_gen"' EXIT
+  "$here/emit-scripts.sh" "$here/wsl-jobs.json" "$gen" || { echo "could not generate the scripts" >&2; exit 2; }
+fi
+
+RUN sh -c 'rm -rf /tmp/ep-test-wsl-run && mkdir -p /tmp/ep-test-wsl-run/gen'
+( cd "$here" && tar -c wsl-lib.sh wsl-row1.sh wsl-row2.sh wsl-row45.sh wsl-row7.sh ep-git-https.py ) | RUN tar -x -C /tmp/ep-test-wsl-run
+( cd "$gen" && tar -c . ) | RUN tar -x -C /tmp/ep-test-wsl-run/gen
+RUN sh -c 'sed -i "s/\r$//" /tmp/ep-test-wsl-run/*.sh /tmp/ep-test-wsl-run/*.py /tmp/ep-test-wsl-run/gen/*.sh'
+
+[ -z "$stage" ] || { echo "staged in /tmp/ep-test-wsl-run"; exit 0; }
+status=0
+for r in $rows; do
+  echo "=== $r"
+  RUN env EP_GEN=/tmp/ep-test-wsl-run/gen bash /tmp/ep-test-wsl-run/wsl-$r.sh 2>&1 | tr -d '\r' | tee "$logs/$r.log"
+  # the exit status of the pipeline is tee's; the verdict is the line the row prints before it cleans up
+  if grep -q "^$r: [0-9]* passed, 0 failed" "$logs/$r.log" &&
+    grep -qx 'accounts and state folders left over: 0' "$logs/$r.log"; then
+    echo "$r: PASS"
+  else
+    echo "$r: FAIL"
+    status=1
+  fi
+done
+RUN sh -c 'rm -rf /tmp/ep-test-wsl-run'
+exit $status
