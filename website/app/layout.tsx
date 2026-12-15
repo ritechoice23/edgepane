@@ -30,14 +30,14 @@ export const metadata: Metadata = {
     type: "website",
     siteName: SITE_NAME,
     title: TITLE,
-    description: "Manage your Linux servers from a desktop app. No terminal needed, and no agent or control panel to install on the server.",
+    description: DESCRIPTION,
     url: "/",
     locale: "en_US",
   },
   twitter: {
     card: "summary_large_image",
     title: TITLE,
-    description: "Manage your Linux servers from a desktop app. No terminal needed, and no agent or control panel to install on the server.",
+    description: DESCRIPTION,
     creator: "@riteChoice23",
   },
   robots: {

@@ -1,7 +1,7 @@
 import { Nav } from "@/components/Nav";
 import { Footer } from "@/components/Footer";
 import { Shot } from "@/components/Shot";
-import { APPS, DOWNLOADS, FAQS, RELEASE_URL, REPO, VERSION } from "@/lib/site";
+import { APPS, APP_GROUPS, DOWNLOADS, FAQS, OWNERSHIP, PAINS, RELEASE_URL, REPO, TASK, VERSION } from "@/lib/site";
 
 const faqJsonLd = {
   "@context": "https://schema.org",
@@ -19,7 +19,6 @@ const SECURITY: [string, string][] = [
   ["No secrets on command lines", "Passwords go over stdin, and every value placed in a remote shell command is quoted."],
   ["Lockout protection", "Firewall changes that could cut off your SSH port ask first. The signed-in account cannot be disabled, deleted or stripped of admin."],
   ["Change history", "Each config edit keeps the previous version, and every action taken through EdgePane is logged."],
-  ["Data stays on your PC", "Saved servers, the vault, host keys, the audit log and metric history live in a folder on your computer, ~/EdgePane by default."],
 ];
 
 function List({ items }: { items: string[] }) {
@@ -43,8 +42,8 @@ export default function Home() {
         <section className="hero container" aria-labelledby="hero-title">
           <div className="hero-grid">
             <div>
-              <h1 id="hero-title">A desktop for your Linux servers.</h1>
-              <p className="lead">Manage your Linux servers from a desktop app. No terminal needed, whether the server is brand new or has been running for years. No agent or control panel to install on the server.</p>
+              <h1 id="hero-title">Remote computing, simplified.</h1>
+              <p className="lead">EdgePane is a desktop for your Linux servers. Open files, logs, websites and databases the way you would on your own computer. No terminal needed, whether the server is brand new or has been running for years.</p>
               <div className="actions">
                 <a className="btn btn-primary" href="#download">Download EdgePane</a>
                 <a className="btn btn-secondary" href={REPO} target="_blank" rel="noopener">View source</a>
@@ -53,7 +52,7 @@ export default function Home() {
             </div>
             <ul className="facts">
               <li>Connects over SSH</li>
-              <li>Nothing to install on the server</li>
+              <li>No control panel or agent for everyday management</li>
               <li>Shows what will change before it changes</li>
             </ul>
           </div>
@@ -65,19 +64,64 @@ export default function Home() {
           />
         </section>
 
+        <section className="section container" id="pain" aria-labelledby="pain-title">
+          <div className="section-head">
+            <h2 id="pain-title">Running a server shouldn&apos;t feel like this.</h2>
+            <p>Remote machines are powerful and easy to get wrong. EdgePane makes them familiar, and makes mistakes recoverable.</p>
+          </div>
+          <div className="cols">
+            {PAINS.map(({ h, p }) => (
+              <div key={h}>
+                <h3>{h}</h3>
+                <p>{p}</p>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        <section className="section container" id="task" aria-labelledby="task-title">
+          <div className="section-head">
+            <h2 id="task-title">One real task, start to finish.</h2>
+            <p>Changing a live site, without a terminal and without crossing your fingers.</p>
+          </div>
+          <ol className="steps">
+            {TASK.map(({ h, p }) => (
+              <li key={h}>
+                <b>{h}</b>
+                <span>{p}</span>
+              </li>
+            ))}
+          </ol>
+        </section>
+
         <section className="section container" id="apps" aria-labelledby="apps-title">
           <div className="section-head">
             <h2 id="apps-title">Use the server like a desktop.</h2>
             <p>Connect over SSH and open an app for the job. Without root or a sudo password, the apps open read-only.</p>
           </div>
-          <ul className="apps">
-            {APPS.map((a) => (
-              <li key={a.name}>
-                <b>{a.name}</b>
-                <span>{a.blurb}</span>
-              </li>
+          <div className="groups">
+            {APP_GROUPS.map(({ h, apps }) => (
+              <div key={h}>
+                <h3>{h}</h3>
+                <ul className="chips">
+                  {apps.map((a) => (
+                    <li key={a}>{a}</li>
+                  ))}
+                </ul>
+              </div>
             ))}
-          </ul>
+          </div>
+          <details className="all-apps">
+            <summary>What each app does</summary>
+            <ul className="apps">
+              {APPS.map((a) => (
+                <li key={a.name}>
+                  <b>{a.name}</b>
+                  <span>{a.blurb}</span>
+                </li>
+              ))}
+            </ul>
+          </details>
         </section>
 
         <section className="section container" id="servers" aria-labelledby="servers-title">
@@ -115,24 +159,16 @@ export default function Home() {
 
           <div className="feature flip">
             <div className="feature-copy">
-              <h3>Docker containers</h3>
-              <p>See which containers are running, stopped or need attention. Open Logs, Details or a shell on a container, and restart or stop it. Compose projects, images, volumes and networks have their own tabs.</p>
+              <h3>Containers and clusters</h3>
+              <p>See which Docker containers are running or need attention, open their logs or a shell, and restart or stop them. Switch Kubernetes contexts and namespaces to browse pods and deployments, read logs or describe a pod.</p>
             </div>
             <Shot src="/img/06-docker.webp" alt="EdgePane's Docker app listing containers with their images, uptime, ports and buttons for logs, details, shell, restart and stop" />
-          </div>
-
-          <div className="feature">
-            <div className="feature-copy">
-              <h3>Kubernetes clusters</h3>
-              <p>Switch between contexts and namespaces, and browse pods, deployments, StatefulSets, DaemonSets, jobs, CronJobs, services, ingresses, nodes and events. Read a pod&apos;s logs, describe it or open a shell.</p>
-            </div>
-            <Shot src="/img/07-kubernetes.webp" alt="EdgePane's Kubernetes app listing pods with their status, node, IP, CPU and memory and buttons for logs, describe, shell and delete" />
           </div>
         </section>
 
         <section className="section container" id="agents" aria-labelledby="agents-title">
           <div className="section-head">
-            <h2 id="agents-title">AI agents, if you want them.</h2>
+            <h2 id="agents-title">AI helps. You stay in control.</h2>
             <p>Optional and off by default. When you turn them on, tools such as Claude Code, Codex, OpenCode, Gemini CLI and Cursor can look at, and with your permission operate, the servers you connected in EdgePane.</p>
           </div>
           <div className="cols">
@@ -164,13 +200,13 @@ export default function Home() {
           <p className="note">Whatever the level, running a shell command asks for approval. Private keys, /etc/shadow and .env files cannot be read. The endpoint listens on 127.0.0.1 only, needs a bearer token and refuses requests from web pages. Everything an agent does is recorded in the activity log.</p>
         </section>
 
-        <section className="section container" id="security" aria-labelledby="security-title">
+        <section className="section container" id="yours" aria-labelledby="yours-title">
           <div className="section-head">
-            <h2 id="security-title">Mistakes stay recoverable.</h2>
-            <p>Saved logins are opt-in, host keys are pinned, and every action taken through EdgePane is logged.</p>
+            <h2 id="yours-title">Yours to keep.</h2>
+            <p>You can always reach your servers and take your data with you. Mistakes stay recoverable.</p>
           </div>
           <div className="cols">
-            {SECURITY.map(([h, p]) => (
+            {[...OWNERSHIP, ...SECURITY].map(([h, p]) => (
               <div key={h}>
                 <h3>{h}</h3>
                 <p>{p}</p>
