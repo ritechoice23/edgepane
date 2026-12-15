@@ -9,7 +9,10 @@ pub async fn pm2_start(app: AppHandle, state: State<'_, AppState>, id: String, j
     let c = conn(&state, &id)?;
     let me = me(&id, &c).await?;
     let script = deploy::app_steps(&spec, &dir, false)?;
-    audit(&state, &id, "Started an app", &format!("{user}: {} in {dir}", spec.name), true, "");
+    // what is run, and which variables are set (their names only, never their values)
+    let names: Vec<&str> = spec.env.iter().map(|e| e.name.as_str()).collect();
+    let detail = deploy::audit_text(&format!("start {}{}{}", spec.mode, spec.build.as_deref().map(|b| format!("; build: {b}")).unwrap_or_default(), if names.is_empty() { String::new() } else { format!("; variables: {}", names.join(" ")) }));
+    audit(&state, &id, "Started an app", &format!("{user}: {} in {dir}", spec.name), true, &detail);
     let (full, sudo) = as_user(&me.user, &user, &script);
     tokio::spawn(async move { c.run_job(&app, &job, &full, sudo).await });
     Ok(())
@@ -29,7 +32,8 @@ pub async fn pm2_redeploy(app: AppHandle, state: State<'_, AppState>, id: String
     let script = deploy::redeploy_steps(&ids, &first.cwd, &first.name, install, build.as_deref())?;
     let c = conn(&state, &id)?;
     let me = me(&id, &c).await?;
-    audit(&state, &id, "Redeployed an app", &format!("{user}: {}", first.name), true, "");
+    let detail = deploy::audit_text(&format!("install: {install}{}", build.as_deref().map(|b| format!("; build: {b}")).unwrap_or_default()));
+    audit(&state, &id, "Redeployed an app", &format!("{user}: {}", first.name), true, &detail);
     let (full, sudo) = as_user(&me.user, &user, &script);
     tokio::spawn(async move { c.run_job(&app, &job, &full, sudo).await });
     Ok(())
@@ -54,7 +58,7 @@ pub async fn pm2_install(app: AppHandle, state: State<'_, AppState>, id: String,
     // npm from the user's own folder (nvm, Volta) installs without administrator rights; the system's needs them
     let own = !npm.is_empty() && !me.home.is_empty() && npm.starts_with(&format!("{}/", me.home.trim_end_matches('/')));
     let (script, sudo) = if own {
-        (format!("{}echo 'Installing PM2...'\nnpm install -g pm2 2>&1\ncommand -v pm2 >/dev/null 2>&1 || {{ echo 'PM2 did not install.'; exit 1; }}\necho \"PM2 $(pm2 -v | tail -n 1) is ready.\"\n", prelude(&me.user)), false)
+        (format!("{}echo 'Installing PM2...'\n{} 2>&1\ncommand -v pm2 >/dev/null 2>&1 || {{ echo 'PM2 did not install.'; exit 1; }}\necho \"PM2 $(pm2 -v | tail -n 1) is ready.\"\n", prelude(&me.user), deploy::pm2_install_cmd()), false)
     } else {
         (format!("set -e\n{}command -v pm2 >/dev/null 2>&1 && echo \"PM2 $(pm2 -v | tail -n 1) is ready.\"\n", deploy::ensure_runtime(&me.user, true)?), true)
     };

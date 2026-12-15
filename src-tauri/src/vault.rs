@@ -5,9 +5,10 @@
 //!                          and the secrets encrypted with that data key (XChaCha20-Poly1305)
 //! ```
 //!
-//! Envelope encryption: a random 32-byte *data key* encrypts the secrets. The master password (Argon2id) only
-//! wraps that data key, so changing the password never re-encrypts the secrets, and a recovery key can wrap the
-//! same data key. "Remember on this device" keeps the data key in the OS keychain, scoped to this vault's folder id.
+//! Envelope encryption: a random 32-byte *data key* encrypts the secrets. The master password (Argon2id) wraps that
+//! data key, and so can a recovery key. Changing the password makes a new data key and seals the secrets again
+//! (with a new recovery key), so a copy of the file from before, and the old password, open nothing that is saved now.
+//! "Remember on this device" keeps the data key in the OS keychain, scoped to this vault's folder id.
 //! Secrets never leave Rust except through `reveal`, which asks for the master password again.
 
 use std::{
@@ -80,22 +81,30 @@ pub struct Secret {
     pub sudo: Option<String>,
     /// a Git host token (a connected account, not a server)
     pub token: Option<String>,
+    /// the token that renews `token` (GitHub App sign-ins expire after eight hours)
+    pub refresh: Option<String>,
 }
 
 impl Secret {
     fn wipe(&mut self) {
-        for s in [&mut self.password, &mut self.key_pem, &mut self.passphrase, &mut self.sudo, &mut self.token].into_iter().flatten() {
+        for s in [&mut self.password, &mut self.key_pem, &mut self.passphrase, &mut self.sudo, &mut self.token, &mut self.refresh].into_iter().flatten() {
             s.zeroize();
         }
     }
     fn is_empty(&self) -> bool {
-        self.password.is_none() && self.key_pem.is_none() && self.passphrase.is_none() && self.sudo.is_none() && self.token.is_none()
+        self.password.is_none() && self.key_pem.is_none() && self.passphrase.is_none() && self.sudo.is_none() && self.token.is_none() && self.refresh.is_none()
     }
 }
 
 #[derive(Serialize, Deserialize, Default)]
 struct Body {
     secrets: HashMap<String, Secret>,
+}
+
+/// `Body` for writing, without copying the secrets.
+#[derive(Serialize)]
+struct BodyRef<'a> {
+    secrets: &'a HashMap<String, Secret>,
 }
 
 fn random<const N: usize>() -> [u8; N] {
@@ -128,6 +137,32 @@ fn open(key: &[u8; 32], aad: &[u8], s: &Sealed) -> Option<Zeroizing<Vec<u8>>> {
     let c = XChaCha20Poly1305::new_from_slice(key).ok()?;
     let n = XNonce::try_from(&nonce[..]).ok()?;
     c.decrypt(&n, Payload { msg: &ct, aad }).ok().map(Zeroizing::new)
+}
+
+/// Create (or replace) a file that only its owner can read or write: mode 600 from the first byte on unix.
+fn write_private(path: &std::path::Path, bytes: &[u8]) -> Res<()> {
+    use std::io::Write;
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+    let mut file = opts.open(path).map_err(|e| e.to_string())?;
+    file.write_all(bytes).map_err(|e| e.to_string())?;
+    file.sync_all().map_err(|e| e.to_string())?;
+    // a file that already existed keeps its old mode when it is opened, so say it again
+    restrict(path);
+    Ok(())
+}
+
+/// Owner-only access (unix); on Windows the data folder's own permissions apply.
+fn restrict(path: &std::path::Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
+    }
+    #[cfg(not(unix))]
+    let _ = path;
 }
 
 fn key_from(bytes: &[u8]) -> Option<Key> {
@@ -223,13 +258,24 @@ impl Vault {
         }
     }
 
-    /// Atomic replace, keeping the previous version as `.bak`.
+    /// Atomic replace, keeping the previous version as `.bak` (same keys, so it holds nothing the file does not).
     fn write_file(&self, f: &VaultFile) -> Res<()> {
+        self.write_with(f, true)
+    }
+
+    /// Atomic replace, readable by the owner only. With `backup` the previous version is kept as `.bak`; without it
+    /// any `.bak` is deleted, because after the keys changed it is the one copy the old password still opens.
+    fn write_with(&self, f: &VaultFile, backup: bool) -> Res<()> {
         let path = self.path();
         let tmp = path.with_extension("edgevault.tmp");
-        fs::write(&tmp, serde_json::to_string_pretty(f).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-        if path.exists() {
-            let _ = fs::copy(&path, path.with_extension("edgevault.bak"));
+        let bak = path.with_extension("edgevault.bak");
+        write_private(&tmp, serde_json::to_string_pretty(f).map_err(|e| e.to_string())?.as_bytes())?;
+        if backup {
+            if path.exists() && fs::copy(&path, &bak).is_ok() {
+                restrict(&bak);
+            }
+        } else {
+            let _ = fs::remove_file(&bak);
         }
         fs::rename(&tmp, &path).map_err(|e| e.to_string())
     }
@@ -366,28 +412,57 @@ impl Vault {
         let rk = parse_recovery(recovery_key).ok_or("That is not a valid recovery key")?;
         let sealed = f.recovery.clone().ok_or("This vault has no recovery key")?;
         let plain = open(&rk, AAD_RECOVERY, &sealed).ok_or("Wrong recovery key")?;
-        let dk = key_from(&plain).ok_or("The vault file is damaged")?;
-        let secrets = Self::load_body(&dk, &f).ok_or("The vault file is damaged")?;
-        self.rewrap(&mut f, &dk, new_password)?;
+        let old_dk = key_from(&plain).ok_or("The vault file is damaged")?;
+        let secrets = Self::load_body(&old_dk, &f).ok_or("The vault file is damaged")?;
+        // the recovery key stays the same, so it keeps working; everything else is sealed under a new data key
+        let dk = self.rotate(&mut f, &secrets, new_password, &rk)?;
+        self.refresh_remembered(&f.id, &dk);
         self.set_unlocked(dk, secrets);
         Ok(())
     }
 
-    fn rewrap(&self, f: &mut VaultFile, dk: &Key, new_password: &str) -> Res<()> {
+    /// Seal the vault under a brand-new data key: the secrets, the master password's wrap and the recovery slot (for
+    /// the recovery key `rk`). Written without a `.bak`, and any earlier one is deleted: a copy made before this
+    /// holds the old data key, and with the old password it would still open what is saved now. Returns the new key.
+    fn rotate(&self, f: &mut VaultFile, secrets: &HashMap<String, Secret>, new_password: &str, rk: &Key) -> Res<Key> {
         let (m, t, p) = *self.cost.lock().unwrap();
         f.kdf = Kdf { alg: "argon2id".into(), m, t, p, salt: B64.encode(random::<16>()) };
-        f.wrapped = seal(&*derive(new_password, &f.kdf)?, AAD_WRAP, &**dk)?;
+        let dk: Key = Zeroizing::new(random::<32>());
+        f.wrapped = seal(&*derive(new_password, &f.kdf)?, AAD_WRAP, &*dk)?;
+        f.recovery = Some(seal(rk, AAD_RECOVERY, &*dk)?);
+        f.body = seal(&dk, AAD_BODY, &serde_json::to_vec(&BodyRef { secrets }).map_err(|e| e.to_string())?)?;
         f.rev += 1;
-        self.write_file(f)
+        self.write_with(f, false)?;
+        Ok(dk)
     }
 
-    pub fn change_password(&self, old: &str, new: &str) -> Res<()> {
+    /// This device remembers the unlock key: replace it, or it would no longer open the vault.
+    fn refresh_remembered(&self, id: &str, dk: &Key) {
+        if Self::remembered_key(id).is_some() {
+            Self::remember(id, dk, true);
+        }
+    }
+
+    /// Change the master password. The data key is replaced too, so the old recovery key stops working: the new
+    /// recovery key is returned (show it once, like at creation). Only this works if the old password is known.
+    pub fn change_password(&self, old: &str, new: &str) -> Res<String> {
         if new.chars().count() < 8 {
             return Err("Use a master password of at least 8 characters".into());
         }
+        // held until the end, so no other change is written in between
+        let mut g = self.lock_state();
         let mut f = self.read_file()?.ok_or("There is no vault yet")?;
-        let dk = self.data_key(&f, old)?;
-        self.rewrap(&mut f, &dk, new)
+        let old_dk = self.data_key(&f, old)?;
+        let secrets = Self::load_body(&old_dk, &f).ok_or("The vault file is damaged")?;
+        let rk: Key = Zeroizing::new(random::<32>());
+        let dk = self.rotate(&mut f, &secrets, new, &rk)?;
+        self.refresh_remembered(&f.id, &dk);
+        if let Some(u) = g.as_mut() {
+            u.dk = dk;
+            u.secrets = secrets;
+            u.last_used = Instant::now();
+        }
+        Ok(recovery_text(&rk))
     }
 
     pub fn forget_device(&self) {
@@ -435,9 +510,12 @@ impl Vault {
         })
     }
 
+    /// Delete what is saved under `id`. A locked vault cannot be changed: that is an error (`VAULT_LOCKED`), not a
+    /// success, so a caller never believes a secret is gone while it is still stored. No vault at all means
+    /// there is nothing to delete.
     pub fn remove(&self, id: &str) -> Res<()> {
         if self.lock_state().is_none() {
-            return Ok(());
+            return if self.read_file()?.is_some() { Err("VAULT_LOCKED".into()) } else { Ok(()) };
         }
         self.mutate(|all| {
             all.remove(id);
@@ -471,7 +549,7 @@ impl Vault {
     }
 
     #[cfg(test)]
-    fn fast(&self) {
+    pub(crate) fn fast(&self) {
         *self.cost.lock().unwrap() = (64, 1, 1);
     }
 }
@@ -552,8 +630,9 @@ pub async fn vault_lock(state: State<'_, AppState>) -> Res<()> {
     Ok(())
 }
 
+/// Returns the new recovery key (the old one stops working): shown once, like when the vault is created.
 #[tauri::command]
-pub async fn vault_change_password(state: State<'_, AppState>, old: String, new: String) -> Res<()> {
+pub async fn vault_change_password(state: State<'_, AppState>, old: String, new: String) -> Res<String> {
     let v = state.vault.clone();
     let r = blocking(move || v.change_password(&old, &new)).await;
     note(&state, "Changed the master password", "", r.is_ok());
@@ -587,7 +666,7 @@ pub async fn vault_put(state: State<'_, AppState>, id: String, secret: SecretIn)
         None => None,
     };
     let v = state.vault.clone();
-    let new = Secret { password: clean(secret.password), key_pem, passphrase: clean(secret.passphrase), sudo: clean(secret.sudo), token: None };
+    let new = Secret { password: clean(secret.password), key_pem, passphrase: clean(secret.passphrase), sudo: clean(secret.sudo), ..Default::default() };
     let r = blocking(move || v.put(&id, new)).await;
     note(&state, "Saved credentials for a server", "", r.is_ok());
     r
@@ -672,15 +751,16 @@ mod tests {
     #[test]
     fn password_change_and_recovery() {
         let (v, base) = make("rec");
-        let rk = v.create("first password", false).unwrap();
+        let first_rk = v.create("first password", false).unwrap();
         v.put("s1", secret("pw")).unwrap();
-        v.change_password("first password", "second password").unwrap();
+        let rk = v.change_password("first password", "second password").unwrap();
         v.lock();
         assert!(v.unlock("first password", false).is_err());
         v.unlock("second password", false).unwrap();
         assert!(v.get("s1").unwrap().is_some());
         v.lock();
         assert!(v.recover("AAAA-BBBB", "third password").is_err());
+        assert_eq!(v.recover(&first_rk, "third password").unwrap_err(), "Wrong recovery key", "the old recovery key belongs to the old data key");
         v.recover(&rk.to_lowercase(), "third password").unwrap();
         v.lock();
         v.unlock("third password", false).unwrap();
@@ -722,6 +802,82 @@ mod tests {
         v.write_file(&f).unwrap();
         v.lock();
         assert!(v.unlock("master-pass", false).is_err());
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn changing_the_password_replaces_the_data_key_and_the_old_copies() {
+        let (v, base) = make("rotate");
+        let old_rk = v.create("first password", false).unwrap();
+        v.put("s1", secret("pw-unique-1")).unwrap();
+        v.put("s2", secret("pw-unique-2")).unwrap();
+        let bak = v.path().with_extension("edgevault.bak");
+        assert!(bak.exists(), "ordinary saves keep the previous version");
+        // a copy of the file as it was before the change (a synced history, a backup of the folder)
+        let before = v.read_file().unwrap().unwrap();
+
+        let new_rk = v.change_password("first password", "second password").unwrap();
+        let now = v.read_file().unwrap().unwrap();
+        assert_ne!(old_rk, new_rk);
+        // the old password and the old copy no longer open anything that is saved now
+        let old_dk = v.data_key(&before, "first password").unwrap();
+        assert!(Vault::load_body(&old_dk, &now).is_none(), "the data key was replaced, not just re-wrapped");
+        assert!(v.data_key(&now, "first password").is_err());
+        assert!(!bak.exists(), "the backup from before the change is deleted");
+        assert!(!fs::read_to_string(v.path()).unwrap().contains("pw-unique"));
+        // the new file works, and so does the vault that was open while it changed
+        v.put("s3", secret("pw-unique-3")).unwrap();
+        v.lock();
+        v.unlock("second password", false).unwrap();
+        let s = v.summary().unwrap();
+        assert!(s.contains_key("s1") && s.contains_key("s2") && s.contains_key("s3"));
+        assert_eq!(v.get("s2").unwrap().unwrap().password.as_deref(), Some("pw-unique-2"));
+        // recovery with the new key keeps everything, and replaces the data key once more
+        v.lock();
+        v.recover(&new_rk, "third password").unwrap();
+        assert!(Vault::load_body(&v.data_key(&now, "second password").unwrap(), &v.read_file().unwrap().unwrap()).is_none());
+        assert_eq!(v.get("s1").unwrap().unwrap().password.as_deref(), Some("pw-unique-1"));
+        // a wrong old password changes nothing
+        assert!(v.change_password("not it", "another password").is_err());
+        assert!(v.change_password("third password", "short").is_err());
+        v.lock();
+        v.unlock("third password", false).unwrap();
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn a_locked_vault_cannot_be_changed_and_says_so() {
+        let (v, base) = make("locked-remove");
+        // no vault yet: nothing to delete
+        assert!(v.remove("git:github:me").is_ok());
+        v.create("correct horse", false).unwrap();
+        v.put("git:github:me", Secret { token: Some("ghu_unique_token_value_1234".into()), refresh: Some("ghr_unique_refresh_1234".into()), ..Default::default() }).unwrap();
+        assert_eq!(v.get("git:github:me").unwrap().unwrap().refresh.as_deref(), Some("ghr_unique_refresh_1234"));
+        assert!(!fs::read_to_string(v.path()).unwrap().contains("ghr_unique"));
+        v.lock();
+        assert_eq!(v.remove("git:github:me").unwrap_err(), "VAULT_LOCKED", "never Ok while the secret is still stored");
+        v.unlock("correct horse", false).unwrap();
+        assert!(v.get("git:github:me").unwrap().is_some(), "still there: nothing was removed");
+        v.remove("git:github:me").unwrap();
+        assert!(v.get("git:github:me").unwrap().is_none());
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_vault_file_is_private_to_its_owner() {
+        use std::os::unix::fs::PermissionsExt;
+        let (v, base) = make("mode");
+        v.create("correct horse", false).unwrap();
+        v.put("s1", secret("pw")).unwrap();
+        v.put("s2", secret("pw")).unwrap();
+        let mode = |p: &std::path::Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&v.path()), 0o600);
+        assert_eq!(mode(&v.path().with_extension("edgevault.bak")), 0o600);
+        // a file made before this was tightened is brought to 600 by the next save
+        fs::set_permissions(v.path(), fs::Permissions::from_mode(0o644)).unwrap();
+        v.put("s3", secret("pw")).unwrap();
+        assert_eq!(mode(&v.path()), 0o600);
         let _ = fs::remove_dir_all(base);
     }
 

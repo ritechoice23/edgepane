@@ -34,13 +34,36 @@ pub fn valid_env_name(s: &str) -> bool {
     s.len() <= 128 && ch.next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_') && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-/// A Git address: https, http, ssh or scp-style.
+/// A Git address: https, ssh or scp-style (`git@host:path`). Plain http is refused (the code that gets built and run
+/// would travel unprotected), and so is a password or token written into the address, for any scheme: it would end
+/// up in the repository's config, in process lists and in logs. `ssh://git@host/...` may name the account `git`.
 pub fn check_repo(repo: &str) -> Res<()> {
-    let ok = ["https://", "http://", "ssh://", "git@"].iter().any(|p| repo.starts_with(p));
-    if !ok || repo.contains(char::is_whitespace) {
-        return Err("Repository must be an https://, ssh:// or git@ URL".into());
+    const SHAPE: &str = "Repository must be an https://, ssh:// or git@ URL";
+    if repo.len() > 500 || repo.chars().any(|c| c.is_whitespace() || c.is_control() || c == '\\') {
+        return Err(SHAPE.into());
     }
-    Ok(())
+    // what sits between `scheme://` and the first `/`, `?` or `#`
+    let authority = |rest: &str| rest.split(['/', '?', '#']).next().unwrap_or("").to_string();
+    if let Some(rest) = repo.strip_prefix("https://") {
+        let a = authority(rest);
+        if a.contains('@') {
+            return Err("Do not put a user name, password or token in the repository address. Connect an account instead.".into());
+        }
+        return if a.is_empty() { Err(SHAPE.into()) } else { Ok(()) };
+    }
+    if let Some(rest) = repo.strip_prefix("ssh://") {
+        let a = authority(rest);
+        return match a.rsplit_once('@') {
+            Some((userinfo, _)) if userinfo.contains(':') => Err("Do not put a password in the repository address. Use an SSH key or a connected account.".into()),
+            Some((userinfo, host)) if !userinfo.is_empty() && !host.is_empty() => Ok(()),
+            None if !a.is_empty() => Ok(()),
+            _ => Err(SHAPE.into()),
+        };
+    }
+    match repo.strip_prefix("git@") {
+        Some(rest) if rest.split_once(':').is_some_and(|(host, path)| !host.is_empty() && !path.is_empty()) => Ok(()),
+        _ => Err(SHAPE.into()),
+    }
 }
 
 /// A branch or tag name; empty means "the default branch".
@@ -115,9 +138,38 @@ pub fn prelude(user: &str) -> String {
     )
 }
 
-/// Run `script` as `user` from a root shell.
+/// A here-document delimiter that is no line of `body`, so nothing in the script can end the document early.
+fn heredoc_tag(body: &str) -> String {
+    let mut tag = "EDGEPANE_EOF".to_string();
+    let mut n = 0;
+    while body.lines().any(|l| l.trim_end_matches('\r') == tag) {
+        n += 1;
+        tag = format!("EDGEPANE_EOF_{n}");
+    }
+    tag
+}
+
+/// `command`, with `script` as its standard input (a quoted here-document: nothing in it is expanded). The command
+/// line stays short and holds none of the script, so what the script contains (environment values, a build
+/// command) is not visible in the process list. Ends without a newline; the caller adds one.
+fn with_script(command: &str, script: &str) -> String {
+    let tag = heredoc_tag(script);
+    let nl = if script.ends_with('\n') { "" } else { "\n" };
+    format!("{command} <<'{tag}'\n{script}{nl}{tag}")
+}
+
+/// Run `script` as `user` from a root shell. The script goes in on standard input, not on the command line.
 pub fn su(user: &str, script: &str) -> String {
-    format!("cd / && su -s /bin/sh -c {} {}", sq(script), sq(user))
+    with_script(&format!("cd / && su -s /bin/sh -c 'sh -s' {}", sq(user)), script)
+}
+
+/// `su`, or a plain shell when the account is root.
+pub fn run_in(user: &str, script: &str) -> String {
+    if user == "root" {
+        with_script("sh -s", script)
+    } else {
+        su(user, script)
+    }
 }
 
 /// What a script for `user` is, and whether it needs administrator rights: `me` runs as themselves, any other
@@ -128,6 +180,86 @@ pub fn as_user(me: &str, user: &str, script: &str) -> (String, bool) {
         (full, false)
     } else {
         (su(user, &full), true)
+    }
+}
+
+// ------------------------------------------------------------------ audit text
+
+/// Characters a token is made of.
+fn token_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_' || c == '-'
+}
+
+/// Hide the credentials in one word of a command: well-known token prefixes, `user:password@` in an address, and
+/// the value of `NAME=value` when the name says it is a secret.
+fn mask_word(w: &str) -> String {
+    let mut w = w.to_string();
+    for prefix in ["github_pat_", "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "glpat-", "xoxb-", "xoxp-", "xoxa-", "xoxs-", "sk-", "AKIA"] {
+        let mut from = 0;
+        while let Some(off) = w[from..].find(prefix) {
+            let i = from + off;
+            // a prefix only counts at the start of a word-like run ("task-x" is not an sk- key)
+            if w[..i].chars().next_back().is_some_and(token_char) {
+                from = i + prefix.len();
+                continue;
+            }
+            let end = w[i..].find(|c: char| !token_char(c)).map_or(w.len(), |n| i + n);
+            w.replace_range(i..end, "***");
+            from = i + 3;
+        }
+    }
+    if let Some(i) = w.find("://") {
+        let rest = &w[i + 3..];
+        let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+        if let Some(at) = authority.rfind('@') {
+            w.replace_range(i + 3..i + 3 + at, "***");
+        }
+    }
+    if let Some((name, _)) = w.split_once('=') {
+        let n = name.to_ascii_uppercase();
+        if ["PASS", "SECRET", "TOKEN", "KEY", "PWD", "CRED", "AUTH"].iter().any(|k| n.contains(k)) {
+            return format!("{name}=***");
+        }
+    }
+    w
+}
+
+/// A command (or a few lines of script) as it may be written to the audit log: one line, with the credentials in it
+/// hidden, cut to its first 200 characters. The log shows what was run without becoming a second place secrets live.
+pub fn audit_text(text: &str) -> String {
+    let mut out: Vec<String> = Vec::new();
+    // set after a word that says the next one is a secret (`Bearer x`, `--password x`) or an open quote around one
+    let (mut hide_next, mut open_quote) = (false, None::<char>);
+    for w in text.split_whitespace() {
+        if let Some(q) = open_quote {
+            if w.ends_with(q) {
+                open_quote = None;
+            }
+            continue;
+        }
+        if hide_next {
+            hide_next = false;
+            out.push("***".into());
+            continue;
+        }
+        let lower = w.to_ascii_lowercase();
+        hide_next = ["bearer", "basic", "--password", "--passwd", "--token", "--secret", "--api-key"].contains(&lower.as_str());
+        let masked = mask_word(w);
+        // a quoted secret with spaces in it: `TOKEN='a b'`
+        if masked.ends_with("=***")
+            && let Some((_, v)) = w.split_once('=')
+            && let Some(q) = v.chars().next().filter(|c| matches!(c, '\'' | '"'))
+            && !(v.len() > 1 && v.ends_with(q))
+        {
+            open_quote = Some(q);
+        }
+        out.push(masked);
+    }
+    let one = out.join(" ");
+    if one.chars().count() > 200 {
+        format!("{}…", one.chars().take(200).collect::<String>())
+    } else {
+        one
     }
 }
 
@@ -384,7 +516,7 @@ pub const INSTALL: &str = r#"echo 'Installing dependencies...'
 if [ -f pnpm-lock.yaml ] && command -v pnpm >/dev/null 2>&1; then pnpm install --frozen-lockfile
 elif [ -f yarn.lock ] && command -v yarn >/dev/null 2>&1; then yarn install --frozen-lockfile
 elif [ -f package-lock.json ]; then npm ci
-elif [ -f package.json ]; then npm install
+elif [ -f package.json ]; then echo 'Note: no lock file (package-lock.json, yarn.lock or pnpm-lock.yaml) was found, so the newest matching version of every package is installed. Commit a lock file to get the same packages on every deploy.'; npm install
 else echo 'No package.json here: nothing to install.'; fi
 "#;
 
@@ -469,28 +601,59 @@ command -v node >/dev/null 2>&1 && command -v npm >/dev/null 2>&1 || { echo 'Nod
 echo "Node.js $(node -v) is ready."
 "#;
 
+/// The PM2 release installed by the one-click setup. Pinned so a new (or hijacked) release is never fetched into a
+/// root or deploy account without this app being updated first.
+pub const PM2_VERSION: &str = "6.0.14";
+
+/// The install command for PM2: the pinned release, and without running any package's install scripts.
+pub fn pm2_install_cmd() -> String {
+    format!("npm install -g --ignore-scripts pm2@{PM2_VERSION}")
+}
+
+/// The start of a script that runs as root and has to know about `user`: who they are and where their home is, read
+/// from the system's account database. Nothing that comes from the account is exported or put on PATH, and HOME stays
+/// root's own, so root never runs a program the account could have replaced and never writes into the account's
+/// home. Whatever has to run with the account's tools goes through `run_in`.
+fn root_view(user: &str) -> String {
+    format!("U={}\nH=$(getent passwd \"$U\" 2>/dev/null | cut -d: -f6)\n[ -n \"$H\" ] || {{ echo 'That account was not found on this server.'; exit 1; }}\nPATH=\"$PATH:/usr/local/bin:/usr/local/sbin:/usr/sbin:/sbin\"\nexport PATH\n", sq(user))
+}
+
+/// Root-script text that defines `look`, which sets NODE_P, NPM_P and PM2_P to what the account itself would run
+/// (empty when it has none), and calls it once. The answers come from the account, so root only compares them with
+/// text and never executes them.
+fn account_facts(user: &str) -> String {
+    let probe = format!("{}echo \"node=$(command -v node)\"\necho \"npm=$(command -v npm)\"\necho \"pm2=$(command -v pm2)\"\n", prelude(user));
+    format!(
+        "acct_facts() {{\n{}\n}}\nfact() {{ printf '%s\\n' \"$TOOLS\" | sed -n \"s/^$1=//p\" | head -n 1; }}\nlook() {{ TOOLS=$(acct_facts 2>/dev/null) || TOOLS=''; NODE_P=$(fact node); NPM_P=$(fact npm); PM2_P=$(fact pm2); }}\nlook\n",
+        run_in(user, &probe)
+    )
+}
+
 /// A root script that makes sure `user` has node, npm and pm2, installing what is missing when `install` is set
 /// (and stopping with a clear message when it is not). Node under the user's own home (nvm, Volta) gets PM2 as that
-/// user; Node from the system gets PM2 system-wide.
+/// user; Node from the system gets PM2 system-wide, installed by root with root's own tools and home.
 pub fn ensure_runtime(user: &str, install: bool) -> Res<String> {
     if !valid_user(user) {
         return Err("Invalid user name".into());
     }
-    let mut t = prelude(user);
-    t += "if ! command -v node >/dev/null 2>&1 || ! command -v npm >/dev/null 2>&1; then\n";
+    let mut t = root_view(user);
+    t += &account_facts(user);
+    t += "if [ -z \"$NODE_P\" ] || [ -z \"$NPM_P\" ]; then\n";
     if install {
         t += INSTALL_NODE;
+        t += "look\n";
     } else {
         t += "  echo 'Node.js is not installed on this server. Tick the option to install it, or install it from Packages.'; exit 1\n";
     }
     t += "fi\n";
-    t += "if ! command -v pm2 >/dev/null 2>&1; then\n";
+    t += "if [ -z \"$PM2_P\" ]; then\n";
     if install {
-        let as_owner = format!("{}npm install -g pm2", prelude(user));
-        t += "  echo 'Installing PM2...'\n  NPM=$(command -v npm)\n  case \"$NPM\" in\n";
-        t += &format!("    \"$H\"/*) {} ;;\n", if user == "root" { format!("sh -c {}", sq(&as_owner)) } else { su(user, &as_owner) });
-        t += "    *) npm install -g pm2 ;;\n  esac\n";
-        t += "  command -v pm2 >/dev/null 2>&1 || { echo 'PM2 did not install for this user.'; exit 1; }\n";
+        let as_owner = format!("{}{}", prelude(user), pm2_install_cmd());
+        t += "  echo 'Installing PM2...'\n  case \"$NPM_P\" in\n";
+        t += &format!("    \"$H\"/*)\n{}\n      ;;\n", run_in(user, &as_owner));
+        t += &format!("    *) {} ;;\n  esac\n", pm2_install_cmd());
+        t += "  look\n";
+        t += "  [ -n \"$PM2_P\" ] || { echo 'PM2 did not install for this user.'; exit 1; }\n";
     } else {
         t += "  echo 'PM2 is not installed for this user. Tick the option to install it, or install it from the Node (PM2) app.'; exit 1\n";
     }
@@ -509,19 +672,28 @@ pub fn node_app_job(user: &str, dir: &str, repo: &str, branch: &str, spec: &AppS
     check_repo(repo)?;
     check_branch(branch)?;
     let inner = format!("{}set -e\ncd {}\necho 'Cloning repository...'\n{}\n{steps}", prelude(user), sq(dir), clone_cmd(repo, branch, "."));
-    let run_inner = if user == "root" { format!("sh -c {}", sq(&inner)) } else { su(user, &inner) };
+    let run_inner = run_in(user, &inner);
     let boot = startup_script(user)?;
     let mut t = String::new();
     t += &format!("mkdir -p \"$D\"\nchown {} \"$D\"\n", sq(user));
     t += "trap 'rc=$?; [ $rc -eq 0 ] || echo \"The folder $D was kept so you can look at it. Remove it (and delete the app from PM2 if it had started) before trying again.\"' EXIT\n";
-    t += &format!("(\n{})\n", ensure_runtime(user, install_runtime)?);
+    t += "trap 'exit 1' HUP INT TERM PIPE\n";
+    t += &format!("(\n{}) || exit 1\n", ensure_runtime(user, install_runtime)?);
     t += &run_inner;
     t += "\n";
-    t += &format!("sh -c {} || echo 'Could not set PM2 up to start at boot. Use the Node (PM2) app to do it.'\n", sq(&boot));
+    t += &format!("(\n{boot}) || echo 'Could not set PM2 up to start at boot. Use the Node (PM2) app to do it.'\n");
     Ok(t)
 }
 
+/// True for a path that is safe to write into a systemd unit and a shell test: absolute, plain characters only.
+const SAFE_PATH: &str = "printf '%s' \"$1\" | grep -Eq '^/[A-Za-z0-9_./+@-]+$' && case \"$1\" in *..*) return 1;; esac";
+
 /// Make PM2 start at boot for `user`, once. Runs as root; does nothing without systemd or when it is already set up.
+///
+/// Root never runs the account's PM2 here. The account's own shell finds its `pm2` and `node`; root checks that what
+/// came back is a plain path inside the account's home or a system folder, and writes the systemd unit by hand with
+/// those absolute paths and `User=`: at boot systemd starts PM2 as the account, never as root, and nothing is
+/// written into the account's home by root.
 pub fn startup_script(user: &str) -> Res<String> {
     if !valid_user(user) {
         return Err("Invalid user name".into());
@@ -529,11 +701,36 @@ pub fn startup_script(user: &str) -> Res<String> {
     let mut t = String::new();
     t += "if ! command -v systemctl >/dev/null 2>&1; then echo 'systemd was not found: PM2 will not start by itself after a reboot.'; exit 0; fi\n";
     t += &format!("if systemctl is-enabled {} >/dev/null 2>&1; then echo 'PM2 already starts at boot.'; exit 0; fi\n", sq(&format!("pm2-{user}")));
-    t += &prelude(user);
-    t += "command -v pm2 >/dev/null 2>&1 || { echo 'PM2 was not found for this user.'; exit 1; }\n";
+    t += &root_view(user);
+    t += &account_facts(user);
+    t += "[ -n \"$PM2_P\" ] && [ -n \"$NODE_P\" ] || { echo 'PM2 was not found for this user.'; exit 1; }\n";
+    t += &format!("safe() {{ {SAFE_PATH}; }}\n");
+    t += "for P in \"$PM2_P\" \"$NODE_P\" \"$H\"; do safe \"$P\" || { echo 'PM2 or Node.js is installed at a path that cannot be used in a start-up service.'; exit 1; }; done\n";
+    t += "for P in \"$PM2_P\" \"$NODE_P\"; do case \"$P\" in \"$H\"/*|/usr/*|/opt/*|/snap/*) ;; *) echo 'PM2 or Node.js is installed outside the account and the system folders, so it is not used at boot.'; exit 1;; esac; [ -f \"$P\" ] || { echo \"$P does not exist.\"; exit 1; }; done\n";
     t += "echo 'Setting PM2 up to start at boot...'\n";
-    t += "pm2 startup systemd -u \"$U\" --hp \"$H\" 2>&1\n";
+    t += "UNIT=\"/etc/systemd/system/pm2-$U.service\"\n";
+    t += "NB=$(dirname \"$NODE_P\")\n";
+    t += "TMP=$(umask 077; mktemp /etc/systemd/system/.pm2-unit.XXXXXX) || exit 1\n";
+    t += "trap 'rm -f \"$TMP\"' EXIT\n";
+    t += "trap 'exit 1' HUP INT TERM PIPE\n";
+    t += "cat > \"$TMP\" <<EOF\n[Unit]\nDescription=PM2 process manager for $U\nDocumentation=https://pm2.keymetrics.io/\nAfter=network.target\n\n[Service]\nType=forking\nUser=$U\nLimitNOFILE=infinity\nLimitNPROC=infinity\nLimitCORE=infinity\nEnvironment=PATH=$NB:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\nEnvironment=PM2_HOME=$H/.pm2\nPIDFile=$H/.pm2/pm2.pid\nRestart=on-failure\n\nExecStart=$PM2_P resurrect\nExecReload=$PM2_P reload all\nExecStop=$PM2_P kill\n\n[Install]\nWantedBy=multi-user.target\nEOF\n";
+    t += "chmod 644 \"$TMP\"\n";
+    t += "mv -f \"$TMP\" \"$UNIT\"\n";
+    t += "systemctl daemon-reload\n";
+    t += "systemctl enable \"pm2-$U\" 2>&1\n";
+    t += "echo \"PM2 will start $U's saved apps at boot.\"\n";
     Ok(t)
+}
+
+/// Turn start-at-boot off for `user`: remove the unit `startup_script` wrote. Nothing of the account's is run, and
+/// the apps that are running now keep running until the next reboot.
+pub fn unstartup_script(user: &str) -> Res<String> {
+    if !valid_user(user) {
+        return Err("Invalid user name".into());
+    }
+    let unit = sq(&format!("pm2-{user}"));
+    let file = sq(&format!("/etc/systemd/system/pm2-{user}.service"));
+    Ok(format!("command -v systemctl >/dev/null 2>&1 || {{ echo 'This server does not use systemd.'; exit 1; }}\nsystemctl disable {unit} 2>&1 || true\nrm -f -- {file}\nsystemctl daemon-reload\nsystemctl reset-failed {unit} >/dev/null 2>&1 || true\necho 'PM2 will no longer start by itself after a reboot.'\n"))
 }
 
 /// Keep a repository up to date and rebuild: refuses before touching anything when the pull does not apply cleanly.
@@ -594,9 +791,31 @@ mod tests {
     #[test]
     fn repos_and_branches_are_checked() {
         assert!(check_repo("https://github.com/a/b.git").is_ok() && check_repo("git@github.com:a/b.git").is_ok());
-        for bad in ["file:///etc", "-oProxy", "https://a b", "ftp://x", ""] {
+        assert!(check_repo("ssh://git@github.com/a/b.git").is_ok() && check_repo("ssh://git@host:2222/a/b").is_ok() && check_repo("ssh://host/a/b").is_ok());
+        for bad in ["file:///etc", "-oProxy", "https://a b", "ftp://x", "", "git@", "git@host", "git@:a", "https://", "ssh://", "git@host:a\nb"] {
             assert!(check_repo(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn repositories_never_use_plain_http_or_carry_credentials() {
+        // http is refused outright: what is fetched would be built and run
+        assert!(check_repo("http://github.com/a/b.git").is_err());
+        assert!(check_repo("HTTP://github.com/a/b.git").is_err());
+        // a token, user name or password in the address is refused for every scheme
+        for bad in [
+            "https://ghp_abcdefghijklmnopqrstuvwxyz0123456789@github.com/a/b.git",
+            "https://user:pw@github.com/a/b.git",
+            "https://x-access-token:ghs_abcdef@github.com/a/b.git",
+            "https://github.com@evil.example/a/b.git",
+            "ssh://git:secret@github.com/a/b.git",
+            "https://github.com\\@evil.example/a/b",
+        ] {
+            let e = check_repo(bad).err();
+            assert!(e.as_deref().is_some_and(|m| !m.contains("ghp_") && !m.contains("secret")), "{bad} -> {e:?}");
+        }
+        // an @ later in the path is not user information
+        assert!(check_repo("https://github.com/a/b@c.git").is_ok());
         assert!(check_branch("").is_ok() && check_branch("release/1.2").is_ok());
         assert!(check_branch("a;b").is_err() && check_branch("--upload-pack=x").is_err());
         assert_eq!(check_subdir(" /public/ ").unwrap(), "public");
@@ -616,7 +835,8 @@ mod tests {
         let (own, sudo) = as_user("deploy", "deploy", "pm2 jlist");
         assert!(!sudo && own.contains("pm2 jlist") && !own.contains("su -s"));
         let (other, sudo) = as_user("deploy", "web", "pm2 jlist");
-        assert!(sudo && other.starts_with("cd / && su -s /bin/sh -c '") && other.ends_with(" 'web'"));
+        assert!(sudo && other.starts_with("cd / && su -s /bin/sh -c 'sh -s' 'web' <<'EDGEPANE_EOF'\n") && other.ends_with("\nEDGEPANE_EOF"));
+        assert!(other.contains("pm2 jlist"));
         let (root_to_user, sudo) = as_user("root", "web", "x");
         assert!(sudo && root_to_user.contains("su -s"));
     }
@@ -757,15 +977,66 @@ mod tests {
         assert!(redeploy_steps(&[1], "/srv/app", "a", false, Some("x\ny")).is_err());
     }
 
+    /// The text of a script outside its here-documents: what the shell running the script itself executes.
+    fn outside_heredocs(script: &str) -> String {
+        let (mut out, mut tag) = (String::new(), None::<String>);
+        for l in script.lines() {
+            match &tag {
+                Some(t) if l == t => tag = None,
+                Some(_) => {}
+                None => {
+                    out += l;
+                    out.push('\n');
+                    if let Some(i) = l.find("<<'") {
+                        tag = l[i + 3..].split('\'').next().map(str::to_string);
+                    }
+                }
+            }
+        }
+        out
+    }
+
     #[test]
     fn runtime_is_only_installed_when_allowed() {
         let ask = ensure_runtime("deploy", false).unwrap();
         assert!(!ask.contains("apt-get") && !ask.contains("npm install -g") && ask.contains("Tick the option"));
         let go = ensure_runtime("deploy", true).unwrap();
-        assert!(go.contains("apt-get install -y nodejs npm") && go.contains("npm install -g pm2"));
+        assert!(go.contains("apt-get install -y nodejs npm") && go.contains(&pm2_install_cmd()));
         // Node under the user's home gets PM2 as that user, never as root
-        assert!(go.contains("\"$H\"/*) cd / && su -s /bin/sh -c "));
+        assert!(go.contains("\"$H\"/*)\ncd / && su -s /bin/sh -c 'sh -s' 'deploy' <<'EDGEPANE_EOF'\n"));
         assert!(ensure_runtime("a b", true).is_err());
+    }
+
+    #[test]
+    fn pm2_is_pinned_and_installed_without_install_scripts() {
+        let cmd = pm2_install_cmd();
+        assert!(cmd.starts_with("npm install -g --ignore-scripts pm2@") && !cmd.ends_with("@") && cmd.contains(PM2_VERSION));
+        assert!(PM2_VERSION.chars().all(|c| c.is_ascii_digit() || c == '.'), "an exact version, not a range or a tag");
+        // every PM2 install the setup scripts make goes through it
+        let go = ensure_runtime("deploy", true).unwrap();
+        assert_eq!(go.matches("pm2@").count(), 2);
+        assert!(!go.replace(&cmd, "").contains("install -g pm2"));
+    }
+
+    #[test]
+    fn root_never_runs_the_accounts_tools_or_uses_its_home() {
+        // everything root itself executes: the setup scripts without the here-documents handed to `su`
+        let scripts = [
+            ("ensure_runtime", ensure_runtime("deploy", true).unwrap()),
+            ("startup", startup_script("deploy").unwrap()),
+            ("node job", node_app_job("deploy", "/var/www/x", "https://x/y.git", "main", &spec(), true).unwrap()),
+            ("node job as root", node_app_job("root", "/var/www/x", "https://x/y.git", "", &spec(), true).unwrap()),
+        ];
+        for (what, s) in &scripts {
+            let root_text = outside_heredocs(s);
+            assert!(!root_text.contains("export HOME"), "{what}: root exports the account's home");
+            assert!(!root_text.contains(".nvm") && !root_text.contains(".volta") && !root_text.contains(".npm-global") && !root_text.contains("TOOL_PATH"), "{what}: the account's folders are on root's PATH");
+            assert!(!root_text.contains("pm2 startup") && !root_text.contains("pm2 save"), "{what}: root runs pm2");
+            assert!(!root_text.contains("\npm2 ") && !root_text.contains("\nnode "), "{what}: root runs the account's pm2 or node");
+        }
+        // the account's own tools are still used, as the account
+        let go = ensure_runtime("deploy", true).unwrap();
+        assert!(go.contains("export HOME=") && go.contains("su -s /bin/sh -c 'sh -s' 'deploy'"));
     }
 
     #[test]
@@ -773,19 +1044,73 @@ mod tests {
         let t = node_app_job("deploy", "/var/www/x", "https://x/y.git", "main", &spec(), true).unwrap();
         let at = |needle: &str| t.find(needle).unwrap_or_else(|| panic!("missing {needle}"));
         assert!(t.contains("chown 'deploy' \"$D\""));
-        assert!(at("chown") < at("npm install -g pm2") && at("npm install -g pm2") < at("Cloning repository") && at("Cloning repository") < at("pm2 start"));
-        assert!(t.contains("su -s /bin/sh -c"), "the clone and the app are run as the owner, not as root");
+        assert!(at("chown") < at("npm install -g --ignore-scripts pm2@") && at("npm install -g --ignore-scripts pm2@") < at("Cloning repository") && at("Cloning repository") < at("pm2 start"));
+        assert!(t.contains("su -s /bin/sh -c 'sh -s' 'deploy'"), "the clone and the app are run as the owner, not as root");
         assert!(t.contains("The folder $D was kept"));
-        assert!(t.contains("pm2 startup systemd"), "set to start at boot");
+        assert!(t.contains("systemctl enable \"pm2-$U\""), "set to start at boot");
+        assert!(t.contains("trap 'exit 1' HUP INT TERM PIPE"));
         // a bad spec stops before any script is built
         assert!(node_app_job("deploy", "/var/www/x", "https://x/y.git", "", &AppSpec { name: "a b".into(), ..spec() }, true).is_err());
+        assert!(node_app_job("deploy", "/var/www/x", "http://x/y.git", "", &spec(), true).is_err());
     }
 
     #[test]
-    fn startup_is_set_up_once() {
+    fn app_variables_are_not_on_any_command_line() {
+        let s = AppSpec { env: vec![EnvVar { name: "DB_PASSWORD".into(), value: "hunter2-unique".into() }], ..spec() };
+        for user in ["deploy", "root"] {
+            let t = node_app_job(user, "/var/www/x", "https://x/y.git", "", &s, false).unwrap();
+            // the value is only ever inside a here-document (standard input), never in text the shell runs as a command line
+            assert!(t.contains("export DB_PASSWORD='hunter2-unique'"));
+            assert!(!outside_heredocs(&t).contains("hunter2-unique"), "{user}");
+        }
+        let (full, _) = as_user("a", "b", &app_steps(&s, "/srv/a", false).unwrap());
+        assert!(!outside_heredocs(&full).contains("hunter2-unique"));
+    }
+
+    #[test]
+    fn startup_is_set_up_once_without_running_the_accounts_pm2() {
         let t = startup_script("deploy").unwrap();
-        assert!(t.contains("systemctl is-enabled 'pm2-deploy'") && t.contains("pm2 startup systemd -u \"$U\" --hp \"$H\""));
+        assert!(t.contains("systemctl is-enabled 'pm2-deploy'"));
+        assert!(t.contains("User=$U") && t.contains("ExecStart=$PM2_P resurrect") && t.contains("systemctl enable \"pm2-$U\""));
+        assert!(!t.contains("pm2 startup"), "the unit is written by hand");
+        assert!(t.contains("grep -Eq '^/[A-Za-z0-9_./+@-]+$'"), "the paths the account reports are checked before they are written down");
         assert!(startup_script("a b").is_err());
+        let off = unstartup_script("deploy").unwrap();
+        assert!(off.contains("systemctl disable 'pm2-deploy'") && off.contains("rm -f -- '/etc/systemd/system/pm2-deploy.service'") && !off.contains("pm2 unstartup"));
+        assert!(unstartup_script("a;b").is_err());
+    }
+
+    #[test]
+    fn a_script_handed_to_su_cannot_end_its_own_here_document() {
+        let nasty = "echo a\nEDGEPANE_EOF\necho INJECTED\nEDGEPANE_EOF_1\n";
+        let c = su("web", nasty);
+        assert!(c.contains("<<'EDGEPANE_EOF_2'\n") && c.ends_with("\nEDGEPANE_EOF_2"), "{c}");
+        let Ok(probe) = std::process::Command::new("sh").arg("-c").arg("true").output() else { return };
+        if !probe.status.success() {
+            return;
+        }
+        // the same wrapper around `cat`: the script comes out exactly as it went in, injected line and all
+        let run = std::process::Command::new("sh").arg("-c").arg(with_script("cat", nasty)).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&run.stdout), nasty);
+    }
+
+    #[test]
+    fn audit_text_is_short_and_masked() {
+        let long = format!("npm run build {}", "x".repeat(500));
+        assert!(audit_text(&long).chars().count() <= 201 + 1);
+        for (raw, secret) in [
+            ("curl -H 'Authorization: Bearer abcdef123456' https://x", "abcdef123456"),
+            ("git clone https://user:pw12345@github.com/a/b", "pw12345"),
+            ("git clone https://ghp_abcdefghijklmnopqrstuvwxyz0123456789@github.com/a/b", "ghp_abcdefghijklmnopqrstuvwxyz0123456789"),
+            ("export API_TOKEN=s3cr3tvalue && run", "s3cr3tvalue"),
+            ("mysql --password=hunter2 -e x", "hunter2"),
+            ("echo github_pat_11ABCDEFG0abcdefghijklmnop_qrstuvwxyz", "github_pat_11ABCDEFG0abcdefghijklmnop_qrstuvwxyz"),
+        ] {
+            let a = audit_text(raw);
+            assert!(!a.contains(secret), "{raw} -> {a}");
+        }
+        assert_eq!(audit_text("  npm run build\n"), "npm run build");
+        assert_eq!(audit_text("line one\nline two"), "line one line two");
     }
 
     /// The generated scripts must at least be valid shell. Skipped where there is no `sh`.
@@ -802,6 +1127,8 @@ mod tests {
             app_steps(&AppSpec { mode: "npm".into(), script: None, ecosystem: false, cluster: false, ..full.clone() }, "/srv/a", false).unwrap(),
             redeploy_steps(&[3], "/srv/a", "a", true, Some("npm run build")).unwrap(),
             startup_script("deploy").unwrap(),
+            startup_script("root").unwrap(),
+            unstartup_script("deploy").unwrap(),
             ensure_runtime("deploy", true).unwrap(),
             ensure_runtime("root", false).unwrap(),
             format!("D=/var/www/x\n{}", node_app_job("deploy", "/var/www/x", "https://x/y.git", "main", &spec(), true).unwrap()),

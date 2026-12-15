@@ -119,20 +119,28 @@ pub async fn pm2_resurrect(state: State<'_, AppState>, id: String, user: String)
 }
 
 /// Turn start-at-boot on or off: a root script that also keeps the running apps saved.
+///
+/// Root never runs the account's PM2 or Node: the service is written by `deploy::startup_script` with absolute paths
+/// and `User=`, and only saving the running apps (which needs the account's own PM2) happens, as the account.
 pub(super) fn startup_toggle(user: &str, enable: bool) -> String {
+    // the account name was checked by the caller; a name that is not valid stops the script instead of running it
+    let fail = |e: String| format!("echo {}; exit 1\n", sq(&e));
     let mut script = String::new();
     script += "command -v systemctl >/dev/null 2>&1 || { echo 'This server does not use systemd, so PM2 cannot be set to start at boot from here.'; exit 1; }\n";
-    script += &prelude(user);
-    script += "command -v pm2 >/dev/null 2>&1 || { echo 'PM2 is not installed for this user.'; exit 1; }\n";
     if enable {
-        script += "pm2 startup systemd -u \"$U\" --hp \"$H\" 2>&1\n";
+        match deploy::startup_script(user) {
+            Ok(s) => script += &format!("(\n{s}) || exit 1\n"),
+            Err(e) => return fail(e),
+        }
         // keep what runs now, but never replace a saved list with an empty one because PM2 was stopped
-        let save = "PH=\"$H/.pm2\"; if [ -f \"$PH/pm2.pid\" ] && kill -0 \"$(cat \"$PH/pm2.pid\")\" 2>/dev/null; then pm2 save --force 2>&1; fi";
-        let run_save = if user == "root" { format!("sh -c {}", sq(&format!("{}{save}", prelude(user)))) } else { deploy::su(user, &format!("{}{save}", prelude(user))) };
-        script += &run_save;
+        let save = "command -v pm2 >/dev/null 2>&1 || exit 0\nPH=\"$H/.pm2\"; if [ -f \"$PH/pm2.pid\" ] && kill -0 \"$(cat \"$PH/pm2.pid\")\" 2>/dev/null; then pm2 save --force 2>&1; fi";
+        script += &deploy::run_in(user, &format!("{}{save}", prelude(user)));
         script += "\n";
     } else {
-        script += "pm2 unstartup systemd -u \"$U\" --hp \"$H\" 2>&1\n";
+        match deploy::unstartup_script(user) {
+            Ok(s) => script += &s,
+            Err(e) => return fail(e),
+        }
     }
     script
 }
@@ -143,7 +151,7 @@ pub async fn pm2_startup(state: State<'_, AppState>, id: String, user: String, e
     check_user(&user)?;
     let c = conn(&state, &id)?;
     let script = startup_toggle(&user, enable);
-    let o = c.run(&script, true, None).await?;
+    let o = c.run_script(&script, true).await?;
     let text = strip_ansi(&format!("{}{}", o.stdout, o.stderr)).trim().to_string();
     let ok = o.code == Some(0);
     audit(&state, &id, if enable { "Turned on PM2 start at boot" } else { "Turned off PM2 start at boot" }, &user, ok, if ok { "" } else { &text });

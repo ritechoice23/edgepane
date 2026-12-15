@@ -252,7 +252,6 @@ pub async fn site_needs(state: State<'_, AppState>, id: String, req: NeedsReq) -
 fn recipe(action: &str) -> Option<(&'static str, &'static str, &'static str)> {
     Some(match action {
         "locking" => ("util-linux", "util-linux", ""),
-        "mise" => ("mise", "mise", "command -v mise >/dev/null"),
         "git" => ("git", "git", ""),
         "node" => ("nodejs npm", "nodejs npm", ""),
         "python" => ("python3 python3-pip python3-venv", "python3 python3-pip", ""),

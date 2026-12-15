@@ -236,6 +236,32 @@ pub fn atomic_write_script(remote: &str) -> String {
     )
 }
 
+/// The command that runs a script which arrives on standard input. The text is written to a private file (mode 600,
+/// removed when the run ends, however it ends) and run from there with nothing left to read on its own standard
+/// input. The script is therefore never part of a command line: not in `ps`, not in `/proc/*/cmdline`, not in the
+/// sudo log. What the script holds (environment values, credentials) stays between the connection and that file.
+const SCRIPT_RUNNER: &str = "umask 077; f=$(mktemp /tmp/edgepane-run.XXXXXXXX) || exit 1; trap 'rm -f \"$f\"' EXIT; trap 'exit 1' HUP INT TERM PIPE; cat > \"$f\" || exit 1; sh \"$f\" </dev/null";
+
+/// The first line of a job's output: the command itself when it is one line, a note when it is a script.
+fn job_header(cmd: &str) -> String {
+    let first = cmd.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
+    if cmd.lines().count() > 1 { "$ (running setup script)\n".to_string() } else { format!("$ {first}\n") }
+}
+
+/// The command line for running `cmd` under `sudo` with a saved password, to be fed `password\n` first.
+///
+/// `sudo -S` reads the password only when it asks for one. With `NOPASSWD`, or a ticket that is still valid, it
+/// never reads, and the password line would stay in the input for the command to find (written into a credential
+/// file by `cat > file`, or run as a command by `sh -s`). So the first line is read here, always; when sudo needs
+/// no password the line is thrown away, and when it does it is handed to `sudo -S` followed by the rest of the input.
+fn sudo_with_saved_password(who: &str, cmd: &str) -> String {
+    let c = sq(cmd);
+    let script = format!(
+        "IFS= read -r EP_PW; if sudo -n {who}true 2>/dev/null; then unset EP_PW; exec sudo -n {who}sh -c {c}; fi; {{ printf '%s\\n' \"$EP_PW\"; unset EP_PW; cat; }} | sudo -S -p '' {who}sh -c {c}"
+    );
+    format!("sh -c {}", sq(&script))
+}
+
 /// Turn a low-level connection failure into something a person can act on.
 fn explain_connect_error(host: &str, port: u16, raw: &str) -> String {
     let l = raw.to_lowercase();
@@ -559,7 +585,7 @@ impl Conn {
         }
         let who = user.map(|u| format!("-u {} ", sq(u))).unwrap_or_default();
         match self.sudo_password.lock().unwrap().clone() {
-            Some(pw) => (format!("sudo -S -p '' {who}sh -c {}", sq(cmd)), format!("{pw}\n").into_bytes()),
+            Some(pw) => (sudo_with_saved_password(&who, cmd), format!("{pw}\n").into_bytes()),
             None => (format!("sudo -n {who}sh -c {}", sq(cmd)), Vec::new()),
         }
     }
@@ -626,6 +652,12 @@ impl Conn {
         self.run_wrapped(self.wrap(cmd, sudo), stdin).await
     }
 
+    /// Run a (possibly long) script with its text on standard input instead of the command line, so it cannot be
+    /// read from the process list. For scripts that hold secrets or that nothing else needs to feed with input.
+    pub async fn run_script(&self, script: &str, sudo: bool) -> Result<ExecOut, String> {
+        self.run_wrapped(self.wrap(SCRIPT_RUNNER, sudo), Some(script.as_bytes().to_vec())).await
+    }
+
     /// `run`, as the user chosen in "Run as" when sudo is on (Files and the Editor).
     pub async fn run_ui(&self, cmd: &str, sudo: bool, stdin: Option<Vec<u8>>) -> Result<ExecOut, String> {
         self.run_wrapped(self.wrap_ui(cmd, sudo), stdin).await
@@ -666,19 +698,25 @@ impl Conn {
 
     /// `run_job` without ending the job: streams the output as `job-output` events and returns (exit code, error),
     /// so a job made of several steps can share one log and send `job-done` itself.
+    ///
+    /// The script is sent on standard input (see `SCRIPT_RUNNER`), never as part of the command line.
     pub async fn stream_job(&self, app: &AppHandle, job: &str, cmd: &str, sudo: bool) -> (i64, Option<String>) {
-        self.stream_input(app, job, cmd, sudo, None).await
+        self.stream_with(app, job, SCRIPT_RUNNER, job_header(cmd), sudo, Some(cmd.as_bytes().to_vec())).await
     }
 
     pub(crate) async fn stream_input(&self, app: &AppHandle, job: &str, cmd: &str, sudo: bool, input: Option<Vec<u8>>) -> (i64, Option<String>) {
+        self.stream_with(app, job, cmd, job_header(cmd), sudo, input).await
+    }
+
+    /// Run `cmd` (the command line) with `input` on its standard input, streaming the output as job events.
+    async fn stream_with(&self, app: &AppHandle, job: &str, cmd: &str, header: String, sudo: bool, input: Option<Vec<u8>>) -> (i64, Option<String>) {
         let (line, mut prefix) = self.wrap(cmd, sudo);
         if let Some(data) = input { prefix.extend(data); }
         let stdin = if prefix.is_empty() { None } else { Some(prefix) };
         let emit = |stream: &str, text: String| {
             let _ = app.emit("job-output", json!({ "job": job, "stream": stream, "data": text }));
         };
-        let first = cmd.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
-        emit("out", if cmd.lines().count() > 1 { "$ (running setup script)\n".to_string() } else { format!("$ {first}\n") });
+        emit("out", header);
         let res = self
             .exec_with(&line, stdin, |s, d| {
                 let name = if s == Stream::Out { "out" } else { "err" };
@@ -1048,6 +1086,97 @@ mod tests {
     fn connect_errors_explain_the_fix() {
         assert!(explain_connect_error("h", 22, "Connection refused").contains("SSH service"));
         assert!(explain_connect_error("h", 22, "failed to lookup address").contains("Could not connect to h:22"));
+    }
+
+    /// Run `line` in a POSIX shell with `input` on its standard input; `None` when this machine has no `sh`.
+    fn sh_run(line: &str, input: &[u8], path: Option<&std::path::Path>, env: &[(&str, &str)]) -> Option<(i32, String, String)> {
+        use std::io::Write;
+        use std::process::{Command, Stdio};
+        let mut cmd = Command::new("sh");
+        cmd.arg("-c").arg(line).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        if let Some(dir) = path {
+            let mut parts = vec![dir.to_path_buf()];
+            parts.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()));
+            cmd.env("PATH", std::env::join_paths(parts).ok()?);
+        }
+        for (k, v) in env {
+            cmd.env(k, v);
+        }
+        let mut child = cmd.spawn().ok()?;
+        let mut stdin = child.stdin.take()?;
+        let data = input.to_vec();
+        let writer = std::thread::spawn(move || {
+            let _ = stdin.write_all(&data);
+        });
+        let out = child.wait_with_output().ok()?;
+        let _ = writer.join();
+        Some((out.status.code().unwrap_or(-1), String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned()))
+    }
+
+    /// A directory holding a stand-in `sudo` that behaves as `FAKE_SUDO` says: `nopasswd` runs the command and never
+    /// reads its input; `password` refuses `-n` and, with `-S`, reads one line and compares it with "right".
+    fn fake_sudo_dir() -> Option<tempfile::TempDir> {
+        let dir = tempfile::tempdir().ok()?;
+        let script = "#!/bin/sh\nn=0; S=0\nwhile [ $# -gt 0 ]; do case \"$1\" in -n) n=1; shift;; -S) S=1; shift;; -p|-u) shift 2;; *) break;; esac; done\ncase \"${FAKE_SUDO:-}\" in\n nopasswd) exec \"$@\";;\n password)\n  if [ \"$n\" = 1 ]; then echo 'sudo: a password is required' >&2; exit 1; fi\n  if [ \"$S\" = 1 ]; then IFS= read -r pw; [ \"$pw\" = right ] || { echo 'sudo: incorrect password' >&2; exit 1; }; exec \"$@\"; fi\n  exit 1;;\nesac\nexit 2\n";
+        let path = dir.path().join("sudo");
+        std::fs::write(&path, script).ok()?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).ok()?;
+        }
+        // make sure this machine can run it at all
+        let (code, out, _) = sh_run("sudo -n sh -c 'echo ready'", b"", Some(dir.path()), &[("FAKE_SUDO", "nopasswd")])?;
+        (code == 0 && out.trim() == "ready").then_some(dir)
+    }
+
+    /// The saved sudo password goes to sudo only when sudo asks for it. Without that, a passwordless sudo leaves the
+    /// password line in the input, where `cat > file` writes it into a credential file and `sh -s` runs it.
+    #[test]
+    fn a_saved_sudo_password_never_reaches_the_command() {
+        let Some(dir) = fake_sudo_dir() else {
+            eprintln!("skipped: no usable sh here");
+            return;
+        };
+        for who in ["", "-u 'bob' "] {
+            let line = sudo_with_saved_password(who, "cat");
+            let feed = b"right\ncredential-line\nmore";
+            let (code, out, err) = sh_run(&line, feed, Some(dir.path()), &[("FAKE_SUDO", "nopasswd")]).unwrap();
+            assert_eq!((code, out.as_str()), (0, "credential-line\nmore"), "passwordless sudo: {err}");
+            let (code, out, err) = sh_run(&line, feed, Some(dir.path()), &[("FAKE_SUDO", "password")]).unwrap();
+            assert_eq!((code, out.as_str()), (0, "credential-line\nmore"), "sudo that asks: {err}");
+            let (code, out, _) = sh_run(&line, b"wrong\ncredential-line", Some(dir.path()), &[("FAKE_SUDO", "password")]).unwrap();
+            assert!(code != 0 && !out.contains("credential-line"), "a wrong password stops the command");
+        }
+        // a script read by `sh -s` does not run the password as a command
+        let line = sudo_with_saved_password("", "sh -s");
+        let (code, out, err) = sh_run(&line, b"right\necho from-script\n", Some(dir.path()), &[("FAKE_SUDO", "nopasswd")]).unwrap();
+        assert_eq!((code, out.trim()), (0, "from-script"), "{err}");
+        assert!(!err.contains("right"), "the password was run as a command: {err}");
+        // the password is never part of the command line
+        assert!(!sudo_with_saved_password("", "cat").contains("right"));
+    }
+
+    /// A script sent on standard input runs from a private file: output and exit status come back, the file is gone
+    /// afterwards, and nothing the script reads from its input is the script itself.
+    #[test]
+    fn a_script_on_standard_input_runs_and_leaves_nothing_behind() {
+        let Some((code, out, _)) = sh_run(SCRIPT_RUNNER, b"echo \"mode: $(stat -c %a \"$0\" 2>/dev/null || echo ?)\"; echo \"file: $0\"; cat; echo \"input ended\"\nexit 7\n", None, &[]) else {
+            eprintln!("skipped: no sh here");
+            return;
+        };
+        assert_eq!(code, 7, "the script's exit status is the job's");
+        assert!(out.contains("input ended"), "{out}");
+        let file = out.lines().find_map(|l| l.strip_prefix("file: ")).expect("the script knows its file");
+        assert!(file.contains("edgepane-run."), "{file}");
+        assert!(!std::path::Path::new(file).exists(), "the script file is removed: {file}");
+        if let Some(mode) = out.lines().find_map(|l| l.strip_prefix("mode: ")).filter(|m| *m != "?") {
+            assert_eq!(mode, "600", "only its owner can read the script");
+        }
+        // what the command line holds is the same short text whatever the script is
+        assert!(!SCRIPT_RUNNER.contains("export") && SCRIPT_RUNNER.len() < 300);
+        assert_eq!(job_header("apt-get update\n"), "$ apt-get update\n");
+        assert_eq!(job_header("a\nb\n"), "$ (running setup script)\n");
     }
 
     /// Runs the generated script in a real POSIX shell: content lands, mode survives, no temp file is left.

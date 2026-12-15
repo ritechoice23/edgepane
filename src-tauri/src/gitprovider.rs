@@ -65,6 +65,9 @@ pub struct Account {
     pub kind: String,
     /// the token stops working by itself (GitHub's default for app sign-ins is eight hours)
     pub expiring: bool,
+    /// when it stops working, in seconds since 1970, if GitHub said (the sign-in's `expires_in`, or a pasted
+    /// token's expiration header)
+    pub expires_at: Option<i64>,
     /// a classic token: it can read and write everything the person owns
     pub broad: bool,
     pub added_at: i64,
@@ -192,7 +195,7 @@ pub struct DeviceStart {
 pub enum Poll {
     Pending,
     SlowDown(u64),
-    Done { token: String, expiring: bool },
+    Done { token: String, expiring: bool, refresh: Option<String>, expires_in: Option<u64> },
     Denied,
     Expired,
     Failed(String),
@@ -218,7 +221,9 @@ fn parse_device_start(v: &Value) -> Res<DeviceStart> {
 
 fn parse_poll(v: &Value) -> Poll {
     if let Some(t) = v["access_token"].as_str() {
-        return Poll::Done { token: t.to_string(), expiring: v["expires_in"].is_number() || v["refresh_token"].is_string() };
+        // the token that renews this one is kept too: without it an eight-hour sign-in could only be repeated by hand
+        let refresh = v["refresh_token"].as_str().filter(|r| valid_token(r)).map(str::to_string);
+        return Poll::Done { token: t.to_string(), expiring: v["expires_in"].is_number() || v["refresh_token"].is_string(), refresh, expires_in: v["expires_in"].as_u64() };
     }
     match v["error"].as_str() {
         Some("authorization_pending") => Poll::Pending,
@@ -226,6 +231,7 @@ fn parse_poll(v: &Value) -> Poll {
         Some("access_denied") => Poll::Denied,
         Some("expired_token") | Some("bad_verification_code") | Some("incorrect_device_code") => Poll::Expired,
         Some("device_flow_disabled") => Poll::Failed("Device sign-in is turned off for the EdgePane app on GitHub.".into()),
+        Some("bad_refresh_token") => Poll::Failed("GitHub no longer accepts the saved renewal. Connect the account again.".into()),
         Some(other) => Poll::Failed(format!("GitHub refused the sign-in ({other}).")),
         None => Poll::Failed("GitHub sent an answer this app does not understand.".into()),
     }
@@ -320,12 +326,16 @@ impl Gh {
         Err(explain_status(code, limited))
     }
 
-    async fn get_json(&self, token: Option<&str>, path: &str, query: &[(&str, &str)]) -> Res<Value> {
+    async fn get_resp(&self, token: Option<&str>, path: &str, query: &[(&str, &str)]) -> Res<reqwest::Response> {
         let mut url = reqwest::Url::parse(&format!("{}{path}", self.api)).map_err(|_| "Invalid address".to_string())?;
         if !query.is_empty() {
             url.query_pairs_mut().extend_pairs(query);
         }
-        self.send(self.http.get(url), token, "application/vnd.github+json").await?.json::<Value>().await.map_err(|_| "GitHub sent an answer this app does not understand.".to_string())
+        self.send(self.http.get(url), token, "application/vnd.github+json").await
+    }
+
+    async fn get_json(&self, token: Option<&str>, path: &str, query: &[(&str, &str)]) -> Res<Value> {
+        self.get_resp(token, path, query).await?.json::<Value>().await.map_err(|_| "GitHub sent an answer this app does not understand.".to_string())
     }
 
     async fn get_raw(&self, token: Option<&str>, path: &str, branch: &str) -> Res<Option<String>> {
@@ -369,11 +379,30 @@ impl Gh {
         Ok(parse_poll(&v))
     }
 
-    /// Who the token belongs to: (login, display name).
-    pub async fn whoami(&self, token: &str) -> Res<(String, String)> {
-        let v = self.get_json(Some(token), "/user", &[]).await?;
+    /// Trade the saved renewal token for a new access token. GitHub documents a client secret for this call, which
+    /// a desktop app cannot keep; the call is made without one and a refusal is reported as "sign in again".
+    pub async fn refresh(&self, client_id: &str, refresh_token: &str) -> Res<Poll> {
+        let r = self
+            .http
+            .post(format!("{}/login/oauth/access_token", self.web))
+            .header("Accept", "application/json")
+            .header("Content-Type", "application/x-www-form-urlencoded")
+            .body(form(&[("client_id", client_id), ("grant_type", "refresh_token"), ("refresh_token", refresh_token)]))
+            .send()
+            .await
+            .map_err(|_| "Could not reach GitHub. Check your connection.".to_string())?;
+        let v: Value = r.json().await.map_err(|_| "GitHub sent an answer this app does not understand.".to_string())?;
+        Ok(parse_poll(&v))
+    }
+
+    /// Who the token belongs to, and when it stops working if GitHub says (it does for fine-grained tokens, in the
+    /// `github-authentication-token-expiration` header). Also the cheapest way to find out the token still works.
+    pub async fn whoami(&self, token: &str) -> Res<Who> {
+        let r = self.get_resp(Some(token), "/user", &[]).await?;
+        let expires_at = r.headers().get("github-authentication-token-expiration").and_then(|v| v.to_str().ok()).and_then(parse_expiry);
+        let v: Value = r.json().await.map_err(|_| "GitHub sent an answer this app does not understand.".to_string())?;
         let login = v["login"].as_str().filter(|l| valid_login(l)).ok_or("GitHub did not say whose token this is.")?;
-        Ok((login.to_string(), v["name"].as_str().unwrap_or("").chars().take(100).collect()))
+        Ok(Who { login: login.to_string(), name: v["name"].as_str().unwrap_or("").chars().take(100).collect(), expires_at })
     }
 
     /// The repositories the account can read, most recently pushed first. An app sign-in lists what was granted to
@@ -466,6 +495,37 @@ impl Gh {
     }
 }
 
+/// Whose token it is.
+#[derive(Debug, PartialEq)]
+pub struct Who {
+    pub login: String,
+    pub name: String,
+    /// seconds since 1970, when GitHub said the token expires
+    pub expires_at: Option<i64>,
+}
+
+/// `2026-03-01 12:00:00 UTC` (how GitHub writes a token's expiry) as seconds since 1970. Anything else is `None`.
+fn parse_expiry(text: &str) -> Option<i64> {
+    let t = text.trim();
+    let t = t.strip_suffix("UTC").or_else(|| t.strip_suffix('Z')).unwrap_or(t).trim();
+    let (date, time) = t.split_once([' ', 'T'])?;
+    let mut d = date.split('-').map(|p| p.parse::<i64>().ok());
+    let (y, m, day) = (d.next()??, d.next()??, d.next()??);
+    let mut c = time.split(':').map(|p| p.parse::<i64>().ok());
+    let (h, mi, s) = (c.next()??, c.next()??, c.next().flatten().unwrap_or(0));
+    if d.next().is_some() || !(1..=12).contains(&m) || !(1..=31).contains(&day) || !(0..24).contains(&h) || !(0..60).contains(&mi) || !(0..61).contains(&s) {
+        return None;
+    }
+    // days since 1970-01-01 (Howard Hinnant's days-from-civil)
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y.rem_euclid(400);
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    Some(days * 86_400 + h * 3600 + mi * 60 + s)
+}
+
 fn detect_branch_ok(b: &str) -> bool {
     b.is_empty() || (b.len() <= 200 && b.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '/')) && !b.contains(".."))
 }
@@ -495,6 +555,7 @@ ST={st}
 umask 077
 work=$(mktemp -d /var/lib/edgepane/.git.XXXXXXXX)
 trap 'rm -f "$work/cred"; rmdir "$work"' EXIT
+trap 'exit 1' HUP INT TERM PIPE
 cat > "$work/cred"
 chmod 600 "$work/cred"
 chown {o} "$work/cred"
@@ -514,11 +575,17 @@ pub fn remove_script(site: &str) -> Res<String> {
 
 /// A temporary credential file for a first clone, before the site has a state folder: made by the server, owned by
 /// the account that clones, removed when the clone ends. The line arrives on stdin and prints the file's path.
+///
+/// If anything here fails, or the connection drops before the path is printed, the file is deleted by this script
+/// itself: the clone script that would remove it later never runs, so nothing else would.
 pub fn temp_cred_script(owner: &str) -> Res<String> {
     if !valid_user(owner) {
         return Err("Invalid account name".into());
     }
-    Ok(format!("set -e\nT=$(mktemp /tmp/edgepane-cred.XXXXXX)\nchmod 600 \"$T\"\ncat > \"$T\"\nchown {o} \"$T\"\necho \"$T\"\n", o = sq(owner)))
+    Ok(format!(
+        "set -e\numask 077\nT=$(mktemp /tmp/edgepane-cred.XXXXXX)\nDONE=0\ntrap '[ \"$DONE\" = 1 ] || rm -f -- \"$T\"' EXIT\ntrap 'exit 1' HUP INT TERM PIPE\nchmod 600 \"$T\"\ncat > \"$T\"\nchown {o} \"$T\"\necho \"$T\"\nDONE=1\n",
+        o = sq(owner)
+    ))
 }
 
 /// The path `temp_cred_script` printed, if it is one the script could have made.
@@ -545,12 +612,29 @@ fn kind_for(state: &AppState, account: &str) -> String {
     load_accounts(&state.store.root()).into_iter().find(|a| a.id == account).map(|a| a.kind).unwrap_or_else(|| "token".into())
 }
 
-async fn save_token(state: &AppState, gh: &Gh, token: &str, expiring: bool) -> Res<Account> {
-    let (login, name) = gh.whoami(token).await?;
+/// What GitHub said about a token's life when it was handed out.
+#[derive(Default, Clone)]
+struct Grant {
+    expiring: bool,
+    /// the token that renews it
+    refresh: Option<String>,
+    /// seconds from now until it stops working
+    expires_in: Option<u64>,
+}
+
+/// When a token stops working: what GitHub says about the token itself wins over the length of the sign-in.
+fn expiry_of(who_says: Option<i64>, expires_in: Option<u64>, now: i64) -> Option<i64> {
+    who_says.or(expires_in.map(|n| now.saturating_add(n.min(i64::MAX as u64 / 2) as i64)))
+}
+
+async fn save_token(state: &AppState, gh: &Gh, token: &str, grant: Grant) -> Res<Account> {
+    let who = gh.whoami(token).await?;
     let (kind, broad) = kind_of(token);
-    let id = format!("{ID_PREFIX}{login}");
-    state.vault.put(&id, Secret { token: Some(token.to_string()), ..Default::default() })?;
-    let acc = Account { id, login, name, kind: kind.into(), expiring, broad, added_at: store::now(), holders: Vec::new(), disconnected: false };
+    let id = format!("{ID_PREFIX}{}", who.login);
+    state.vault.put(&id, Secret { token: Some(token.to_string()), refresh: grant.refresh.clone(), ..Default::default() })?;
+    let expires_at = expiry_of(who.expires_at, grant.expires_in, store::now());
+    let (login, name) = (who.login, who.name);
+    let acc = Account { id, login, name, kind: kind.into(), expiring: grant.expiring || expires_at.is_some(), expires_at, broad, added_at: store::now(), holders: Vec::new(), disconnected: false };
     let root = state.store.root();
     let out = acc.clone();
     with_accounts(&root, |l| upsert(l, acc))?;
@@ -615,11 +699,11 @@ pub async fn git_device_poll(state: State<'_, AppState>, device_code: String) ->
             out.status = "failed".into();
             out.message = m;
         }
-        Poll::Done { token, expiring } => {
+        Poll::Done { token, expiring, refresh, expires_in } => {
             if !valid_token(&token) {
                 return Err("GitHub sent a token this app cannot use.".into());
             }
-            let acc = save_token(&state, &gh, &token, expiring).await?;
+            let acc = save_token(&state, &gh, &token, Grant { expiring, refresh, expires_in }).await?;
             audit(&state, "vault", "Connected a GitHub account", &acc.login, true, if expiring { "the token expires" } else { "" });
             out.status = "done".into();
             out.account = Some(acc);
@@ -635,8 +719,8 @@ pub async fn git_token_connect(state: State<'_, AppState>, token: String) -> Res
     if !valid_token(&token) {
         return Err("That does not look like a GitHub token. It is one line of letters, numbers and underscores.".into());
     }
-    let acc = save_token(&state, &Gh::real()?, &token, false).await?;
-    audit(&state, "vault", "Connected a GitHub account", &acc.login, true, "pasted token");
+    let acc = save_token(&state, &Gh::real()?, &token, Grant::default()).await?;
+    audit(&state, "vault", "Connected a GitHub account", &acc.login, true, if acc.expires_at.is_some() { "pasted token, it expires" } else { "pasted token" });
     Ok(acc)
 }
 
@@ -665,9 +749,28 @@ pub async fn git_repo_from_url(url: String) -> Res<Option<String>> {
     Ok(repo_from_url(&url))
 }
 
-/// Put the account's token on a server for one site, so the server can fetch by itself.
+/// Why a classic token is not copied to a server without being asked twice.
+const BROAD_REFUSAL: &str = "This is a classic GitHub token. It can read and change every repository its owner can reach, and every build script that runs on the server can read it. Connect a fine-grained token with read-only Contents access for this repository (or use a deploy key) instead. To copy this one anyway, confirm that you understand this.";
+
+/// A classic (broad) token only goes onto a server when the person has confirmed it.
+fn broad_check(account: Option<&Account>, confirmed: bool) -> Res<()> {
+    if account.is_some_and(|a| a.broad) && !confirmed {
+        return Err(BROAD_REFUSAL.into());
+    }
+    Ok(())
+}
+
+/// Refuse to put `account`'s token on a server when it is a classic token and `confirmed` is not set. For every
+/// command that copies a token to a server, in this file and in the clone and deploy code.
+pub fn refuse_broad(state: &AppState, account: &str, confirmed: bool) -> Res<()> {
+    broad_check(load_accounts(&state.store.root()).iter().find(|a| a.id == account), confirmed)
+}
+
+/// Put the account's token on a server for one site, so the server can fetch by itself. A classic token is only
+/// copied when `allow_broad` is set (the person confirmed it).
 #[tauri::command]
-pub async fn git_token_push(state: State<'_, AppState>, id: String, account: String, site: String, owner: String) -> Res<()> {
+pub async fn git_token_push(state: State<'_, AppState>, id: String, account: String, site: String, owner: String, allow_broad: Option<bool>) -> Res<()> {
+    refuse_broad(&state, &account, allow_broad.unwrap_or(false))?;
     let token = token_for(&state, &account)?;
     let script = push_script(&site, &owner)?;
     let c = conn(&state, &id)?;
@@ -699,22 +802,101 @@ pub async fn git_token_drop(state: State<'_, AppState>, id: String, account: Str
     Ok(())
 }
 
-#[derive(Serialize, Default)]
+#[derive(Serialize, Default, Debug)]
 pub struct Tally {
     pub done: usize,
     /// servers that could not be reached now; they are tried again later
     pub offline: usize,
+    /// something the person still has to do, such as revoking a token at GitHub
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub note: String,
 }
 
-/// Send the account's current token to every server that holds a copy (after signing in again).
+/// A token that is within this many seconds of expiring is renewed before it is sent anywhere.
+const RENEW_BEFORE: i64 = 600;
+
+/// The account's token, checked with GitHub, renewed first when it has expired (or is about to) and a renewal
+/// token is saved. Fails, with what to do, when the token does not work and cannot be renewed: nothing stale is
+/// ever copied to a server.
+async fn working_token(state: &AppState, gh: &Gh, account: &str) -> Res<String> {
+    let secret = state.vault.get(account)?.ok_or("This account is not saved any more. Connect it again.")?;
+    let mut token = secret.token.clone().ok_or("This account is not saved any more. Connect it again.")?;
+    let root = state.store.root();
+    let known = load_accounts(&root).into_iter().find(|a| a.id == account);
+    let due = known.as_ref().and_then(|a| a.expires_at).is_some_and(|t| t <= store::now() + RENEW_BEFORE);
+    let mut renewed = false;
+    if due && secret.refresh.is_some() {
+        token = renew(state, gh, account, &secret).await?;
+        renewed = true;
+    }
+    match gh.whoami(&token).await {
+        Ok(who) => {
+            let expires_at = who.expires_at.or(known.and_then(|a| a.expires_at));
+            with_accounts(&root, |l| {
+                if let Some(a) = l.iter_mut().find(|a| a.id == account) {
+                    a.expires_at = expires_at;
+                    a.expiring = a.expiring || expires_at.is_some();
+                }
+            })?;
+            Ok(token)
+        }
+        Err(e) if e == explain_status(401, false) && !renewed && secret.refresh.is_some() => {
+            let token = renew(state, gh, account, &secret).await?;
+            gh.whoami(&token).await?;
+            Ok(token)
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// Trade the saved renewal token for a new token and keep both.
+async fn renew(state: &AppState, gh: &Gh, account: &str, old: &Secret) -> Res<String> {
+    const AGAIN: &str = "GitHub did not renew this sign-in. Connect the account again.";
+    let refresh = old.refresh.as_deref().ok_or(AGAIN)?;
+    match gh.refresh(CLIENT_ID, refresh).await? {
+        Poll::Done { token, refresh: next, expires_in, .. } if valid_token(&token) => {
+            // GitHub hands out a new renewal token each time; if it did not, the old one is still the one to keep
+            let secret = Secret { token: Some(token.clone()), refresh: next.or_else(|| old.refresh.clone()), ..Default::default() };
+            state.vault.put(account, secret)?;
+            let expires_at = expiry_of(None, expires_in, store::now());
+            with_accounts(&state.store.root(), |l| {
+                if let Some(a) = l.iter_mut().find(|a| a.id == account) {
+                    a.expires_at = expires_at;
+                    a.expiring = true;
+                }
+            })?;
+            Ok(token)
+        }
+        Poll::Failed(m) => Err(m),
+        _ => Err(AGAIN.into()),
+    }
+}
+
+/// Send the account's current token to every server that holds a copy (after signing in again). The token is
+/// checked with GitHub (and renewed when it can be) first: when it does not work the answer is an error saying so,
+/// and no server is touched. A classic token is only sent when `allow_broad` is set.
 #[tauri::command]
-pub async fn git_token_refresh(state: State<'_, AppState>, account: String) -> Res<Tally> {
-    let token = token_for(&state, &account)?;
+pub async fn git_token_refresh(state: State<'_, AppState>, account: String, allow_broad: Option<bool>) -> Res<Tally> {
+    refresh_holders(&state, &Gh::real()?, &account, allow_broad.unwrap_or(false)).await
+}
+
+async fn refresh_holders(state: &AppState, gh: &Gh, account: &str, allow_broad: bool) -> Res<Tally> {
+    if !valid_account_id(account) {
+        return Err("Unknown account".into());
+    }
+    refuse_broad(state, account, allow_broad)?;
+    let token = match working_token(state, gh, account).await {
+        Ok(t) => t,
+        Err(e) => {
+            audit(state, "vault", "Could not update a GitHub token on servers", account.trim_start_matches(ID_PREFIX), false, &e);
+            return Err(e);
+        }
+    };
     let line = cred_line(&token)?;
     let holders = load_accounts(&state.store.root()).into_iter().find(|a| a.id == account).map(|a| a.holders).unwrap_or_default();
     let mut t = Tally::default();
     for h in holders {
-        let Ok(c) = conn(&state, &h.server) else {
+        let Ok(c) = conn(state, &h.server) else {
             t.offline += 1;
             continue;
         };
@@ -724,7 +906,7 @@ pub async fn git_token_refresh(state: State<'_, AppState>, account: String) -> R
             _ => t.offline += 1,
         }
     }
-    audit(&state, "vault", "Updated a GitHub token on servers", account.trim_start_matches(ID_PREFIX), t.offline == 0, &format!("{} updated, {} not reached", t.done, t.offline));
+    audit(state, "vault", "Updated a GitHub token on servers", account.trim_start_matches(ID_PREFIX), t.offline == 0, &format!("{} updated, {} not reached", t.done, t.offline));
     Ok(t)
 }
 
@@ -732,11 +914,18 @@ pub async fn git_token_refresh(state: State<'_, AppState>, account: String) -> R
 /// remembered and cleaned up later.
 #[tauri::command]
 pub async fn git_disconnect(state: State<'_, AppState>, account: String) -> Res<Tally> {
+    disconnect_account(&state, account).await
+}
+
+async fn disconnect_account(state: &AppState, account: String) -> Res<Tally> {
     if !valid_account_id(&account) {
         return Err("Unknown account".into());
     }
-    state.vault.remove(&account)?;
     let root = state.store.root();
+    let kind = load_accounts(&root).into_iter().find(|a| a.id == account).map(|a| a.kind).unwrap_or_default();
+    // a locked vault is an error (VAULT_LOCKED), and nothing below happens: the account stays connected, and the
+    // token is never left in the vault while the list says it is gone
+    state.vault.remove(&account)?;
     let holders = load_accounts(&root).into_iter().find(|a| a.id == account).map(|a| a.holders).unwrap_or_default();
     with_accounts(&root, |l| {
         if let Some(a) = l.iter_mut().find(|a| a.id == account) {
@@ -744,9 +933,19 @@ pub async fn git_disconnect(state: State<'_, AppState>, account: String) -> Res<
         }
         l.retain(|a| !(a.disconnected && a.holders.is_empty()));
     })?;
-    let t = clean_holders(&state, &account, holders).await;
-    audit(&state, "vault", "Disconnected a GitHub account", account.trim_start_matches(ID_PREFIX), true, &format!("{} copies removed, {} waiting", t.done, t.offline));
+    let mut t = clean_holders(state, &account, holders).await;
+    t.note = revoke_note(&kind);
+    audit(state, "vault", "Disconnected a GitHub account", account.trim_start_matches(ID_PREFIX), true, &format!("{} copies removed, {} waiting", t.done, t.offline));
     Ok(t)
+}
+
+/// Deleting a token here does not end it at GitHub: that is done on github.com.
+fn revoke_note(kind: &str) -> String {
+    if kind == "app" {
+        "The token was deleted from EdgePane only. To end its access at GitHub, remove EdgePane at https://github.com/settings/applications (Authorized GitHub Apps).".into()
+    } else {
+        "The token was deleted from EdgePane only. GitHub still accepts it until you revoke it at https://github.com/settings/tokens.".into()
+    }
 }
 
 async fn clean_holders(state: &AppState, account: &str, holders: Vec<Holder>) -> Tally {
@@ -864,9 +1063,17 @@ mod tests {
         assert_eq!(parse_poll(&json!({"error":"access_denied"})), Poll::Denied);
         assert_eq!(parse_poll(&json!({"error":"expired_token"})), Poll::Expired);
         assert!(matches!(parse_poll(&json!({"error":"device_flow_disabled"})), Poll::Failed(_)));
-        assert_eq!(parse_poll(&json!({"access_token":"ghu_x","token_type":"bearer","scope":""})), Poll::Done { token: "ghu_x".into(), expiring: false });
-        // a token that expires is flagged, because a server's copy would stop working with it
-        assert_eq!(parse_poll(&json!({"access_token":"ghu_x","expires_in":28800,"refresh_token":"ghr_y"})), Poll::Done { token: "ghu_x".into(), expiring: true });
+        assert_eq!(parse_poll(&json!({"access_token":"ghu_x","token_type":"bearer","scope":""})), Poll::Done { token: "ghu_x".into(), expiring: false, refresh: None, expires_in: None });
+        // a token that expires is flagged, because a server's copy would stop working with it; the token that renews
+        // it is kept, not thrown away
+        let renewing = "ghr_abcdefghijklmnopqrstuvwxyz0123";
+        assert_eq!(
+            parse_poll(&json!({"access_token":"ghu_x","expires_in":28800,"refresh_token":renewing,"refresh_token_expires_in":15897600})),
+            Poll::Done { token: "ghu_x".into(), expiring: true, refresh: Some(renewing.into()), expires_in: Some(28800) }
+        );
+        // a renewal token that is not shaped like a token is not stored
+        assert_eq!(parse_poll(&json!({"access_token":"ghu_x","expires_in":28800,"refresh_token":"ghr_y\nz"})), Poll::Done { token: "ghu_x".into(), expiring: true, refresh: None, expires_in: Some(28800) });
+        assert!(matches!(parse_poll(&json!({"error":"bad_refresh_token"})), Poll::Failed(m) if m.contains("Connect the account again")));
     }
 
     #[test]
@@ -946,40 +1153,116 @@ mod tests {
         }
     }
 
+    /// Ask git for the credentials a helper would give for `host`: (exit status, stdout, stderr).
+    fn git_fill(helper: &str, host: &str) -> (Option<i32>, String, String) {
+        use std::io::Write;
+        let mut c = std::process::Command::new("git")
+            .args(["-c", "credential.helper=", "-c"])
+            .arg(format!("credential.helper={helper}"))
+            .args(["credential", "fill"])
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        c.stdin.take().unwrap().write_all(format!("protocol=https\nhost={host}\n\n").as_bytes()).unwrap();
+        let o = c.wait_with_output().unwrap();
+        (o.status.code(), String::from_utf8_lossy(&o.stdout).into_owned(), String::from_utf8_lossy(&o.stderr).into_owned())
+    }
+
+    /// `false` (and a note) where git is missing and this is not CI; in CI a missing git fails the test.
+    fn git_available() -> bool {
+        if std::process::Command::new("git").arg("--version").output().is_ok() {
+            return true;
+        }
+        assert!(std::env::var_os("CI").is_none(), "git is not installed, and CI needs it for this test");
+        eprintln!("skipped: git is not installed");
+        false
+    }
+
     /// git hands the file's line back for github.com, with the user name and token, and for no other host.
     #[test]
     fn git_reads_the_credential_file() {
-        if std::process::Command::new("git").arg("--version").output().is_err() {
-            eprintln!("skipped: git is not installed");
+        if !git_available() {
             return;
         }
-        let dir = tempfile::tempdir().unwrap();
+        // a folder name with a space in it, as a TEMP folder can have: git splits the helper string on whitespace
+        let dir = tempfile::Builder::new().prefix("edge pane ").tempdir().unwrap();
         let f = dir.path().join("cred");
         fs::write(&f, cred_line("ghu_abcdefghijklmnopqrstuvwxyz0123").unwrap()).unwrap();
-        let ask = |host: &str| {
-            use std::io::Write;
-            let mut c = std::process::Command::new("git")
-                .args(["-c", "credential.helper=", "-c"])
-                .arg(format!("credential.helper=store --file={}", f.to_str().unwrap().replace('\\', "/")))
-                .args(["credential", "fill"])
-                .env("GIT_TERMINAL_PROMPT", "0")
-                .stdin(std::process::Stdio::piped())
-                .stdout(std::process::Stdio::piped())
-                .stderr(std::process::Stdio::null())
-                .spawn()
-                .unwrap();
-            c.stdin.take().unwrap().write_all(format!("protocol=https\nhost={host}\n\n").as_bytes()).unwrap();
-            String::from_utf8_lossy(&c.wait_with_output().unwrap().stdout).into_owned()
-        };
-        let ok = ask("github.com");
-        assert!(ok.contains("username=x-access-token") && ok.contains("password=ghu_abcdefghijklmnopqrstuvwxyz0123"), "{ok}");
-        assert!(!ask("evil.example.com").contains("ghu_"), "other hosts never get the token");
+        let path = f.to_str().unwrap().replace('\\', "/");
+        let quoted = format!("store --file={}", sq(&path));
+        let (code, out, err) = git_fill(&quoted, "github.com");
+        assert!(out.contains("username=x-access-token") && out.contains("password=ghu_abcdefghijklmnopqrstuvwxyz0123"), "exit {code:?}\nstdout: {out}\nstderr: {err}");
+        let (code, other, err) = git_fill(&quoted, "evil.example.com");
+        assert!(!other.contains("ghu_"), "other hosts never get the token (exit {code:?}, stderr: {err})");
+
+        // the unquoted form the servers use (a path with no whitespace in it) works too
+        let plain = tempfile::Builder::new().prefix("edgepane-cred-").tempdir().unwrap();
+        let g = plain.path().join("cred");
+        fs::write(&g, cred_line("ghu_abcdefghijklmnopqrstuvwxyz0123").unwrap()).unwrap();
+        let gp = g.to_str().unwrap().replace('\\', "/");
+        if !gp.contains(char::is_whitespace) {
+            let (code, out, err) = git_fill(&format!("store --file={gp}"), "github.com");
+            assert!(out.contains("password=ghu_abcdefghijklmnopqrstuvwxyz0123"), "exit {code:?}\nstdout: {out}\nstderr: {err}");
+        }
+        // and what the clone script hands git has that exact shape
+        let clone = crate::sitedeploy::clone_script("https://github.com/a/b.git", "", "/var/www/x", "web", Some("/tmp/edgepane-cred.aB3dE9"));
+        assert!(clone.contains("credential.helper=store --file=/tmp/edgepane-cred.aB3dE9"), "{clone}");
+    }
+
+    /// Run `script` in a real shell with `input` on its standard input.
+    fn sh_with(script: &str, input: &str) -> Option<(Option<i32>, String, String)> {
+        use std::io::Write;
+        let mut c = std::process::Command::new("sh").arg("-c").arg(script).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().ok()?;
+        let mut stdin = c.stdin.take()?;
+        let data = input.to_string();
+        let w = std::thread::spawn(move || {
+            let _ = stdin.write_all(data.as_bytes());
+        });
+        let o = c.wait_with_output().ok()?;
+        let _ = w.join();
+        Some((o.status.code(), String::from_utf8_lossy(&o.stdout).into_owned(), String::from_utf8_lossy(&o.stderr).into_owned()))
+    }
+
+    /// If the account change fails, the file the script made is deleted by the script itself.
+    #[test]
+    fn a_failed_temporary_credential_file_does_not_stay_behind() {
+        let list = "ls -1 /tmp/edgepane-cred.* 2>/dev/null | sort";
+        let Some((_, before, _)) = sh_with(list, "") else { return };
+        let script = temp_cred_script("edgepane-no-such-user-x").unwrap();
+        let Some((code, out, err)) = sh_with(&script, "https://x-access-token:ghu_abcdefghijklmnopqrstuvwxyz0123@github.com\n") else { return };
+        assert_ne!(code, Some(0), "the owner does not exist, so this has to fail: {out} {err}");
+        let (_, after, _) = sh_with(list, "").unwrap();
+        assert_eq!(before, after, "a credential file was left in /tmp (stdout: {out}, stderr: {err})");
+    }
+
+    /// On a successful run the file is private, holds the line, and is the one whose path was printed.
+    #[cfg(unix)]
+    #[test]
+    fn a_temporary_credential_file_is_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let me = std::process::Command::new("id").arg("-un").output().unwrap();
+        let me = String::from_utf8_lossy(&me.stdout).trim().to_string();
+        let line = cred_line("ghu_abcdefghijklmnopqrstuvwxyz0123").unwrap();
+        let (code, out, err) = sh_with(&temp_cred_script(&me).unwrap(), &line).unwrap();
+        assert_eq!(code, Some(0), "{err}");
+        let path = temp_cred_path(&out).expect("a path in the shape the clone expects");
+        assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(fs::read_to_string(&path).unwrap(), line);
+        fs::remove_file(path).unwrap();
     }
 
     // ------------------------------------------------------------------------------ against a local GitHub
 
     /// A tiny HTTP server: answers each request by the first route whose path is a prefix of the request path.
     async fn serve(routes: Vec<(&'static str, Value)>) -> String {
+        serve_with(routes, "").await
+    }
+
+    /// `serve`, adding `extra` (header lines, each ending in \r\n) to every answer.
+    async fn serve_with(routes: Vec<(&'static str, Value)>, extra: &'static str) -> String {
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = l.local_addr().unwrap();
         tokio::spawn(async move {
@@ -1001,7 +1284,7 @@ mod tests {
                         Value::String(t) => t.clone(),
                         v => v.to_string(),
                     };
-                    let _ = s.write_all(format!("HTTP/1.1 {code}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).await;
+                    let _ = s.write_all(format!("HTTP/1.1 {code}\r\nContent-Type: application/json\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).await;
                 });
             }
         });
@@ -1018,7 +1301,7 @@ mod tests {
         let gh = Gh::with_base(&base, &base).unwrap();
         let s = gh.device_start("Iv1.test").await.unwrap();
         assert_eq!((s.user_code.as_str(), s.device_code.as_str()), ("ABCD-1234", "dc1"));
-        assert_eq!(gh.device_poll("Iv1.test", "dc1").await.unwrap(), Poll::Done { token: "ghu_testtoken0123456789abcdef".into(), expiring: false });
+        assert_eq!(gh.device_poll("Iv1.test", "dc1").await.unwrap(), Poll::Done { token: "ghu_testtoken0123456789abcdef".into(), expiring: false, refresh: None, expires_in: None });
     }
 
     #[tokio::test]
@@ -1041,7 +1324,7 @@ mod tests {
         .await;
         let gh = Gh::with_base(&base, &base).unwrap();
         let t = "ghu_testtoken0123456789abcdef";
-        assert_eq!(gh.whoami(t).await.unwrap(), ("acme-dev".into(), "Acme Dev".into()));
+        assert_eq!(gh.whoami(t).await.unwrap(), Who { login: "acme-dev".into(), name: "Acme Dev".into(), expires_at: None });
         // not signed in: the same call is refused with a plain message
         assert!(gh.whoami("ghu_wrongtoken0123456789abcdef").await.unwrap_err().contains("no longer accepts"));
 
@@ -1069,5 +1352,148 @@ mod tests {
         let base = serve(vec![]).await;
         let gh = Gh::with_base(&base, &base).unwrap();
         assert!(gh.branches(None, "acme/none").await.unwrap_err().contains("cannot find"));
+    }
+
+    // ---------------------------------------------------------------------------- expiry, renewal, broad tokens
+
+    #[test]
+    fn token_expiry_headers_are_read() {
+        assert_eq!(parse_expiry("1970-01-02 00:00:00 UTC"), Some(86_400));
+        assert_eq!(parse_expiry("2024-02-29 12:30:15 UTC"), Some(1_709_209_815));
+        assert_eq!(parse_expiry("2024-02-29T12:30:15Z"), Some(1_709_209_815));
+        assert_eq!(parse_expiry(" 2000-03-01 00:00:00 UTC "), Some(951_868_800));
+        for bad in ["", "never", "2024-13-01 00:00:00 UTC", "2024-02-30 25:00:00 UTC", "2024-02 UTC", "2024-02-29"] {
+            assert_eq!(parse_expiry(bad), None, "{bad}");
+        }
+        // GitHub's own word wins over the length of the sign-in
+        assert_eq!(expiry_of(Some(500), Some(28_800), 100), Some(500));
+        assert_eq!(expiry_of(None, Some(28_800), 100), Some(28_900));
+        assert_eq!(expiry_of(None, None, 100), None);
+    }
+
+    #[test]
+    fn a_classic_token_is_not_copied_without_confirmation() {
+        let classic = Account { broad: true, ..acc("git:github:me") };
+        let narrow = acc("git:github:me");
+        let e = broad_check(Some(&classic), false).unwrap_err();
+        assert!(e.contains("classic") && e.contains("fine-grained") && e.contains("deploy key"), "{e}");
+        assert!(broad_check(Some(&classic), true).is_ok());
+        assert!(broad_check(Some(&narrow), false).is_ok());
+        assert!(broad_check(None, false).is_ok(), "an unknown account is refused elsewhere");
+        assert!(kind_of("ghp_abcdefghijklmnopqrstuvwxyz0123").1 && !kind_of("github_pat_11ABCDEFG0abcdefghij").1 && !kind_of("ghu_abcdefghijklmnopqrstuvwxyz0123").1);
+    }
+
+    #[test]
+    fn disconnecting_says_the_token_is_still_good_at_github() {
+        assert!(revoke_note("app").contains("settings/applications"));
+        assert!(revoke_note("token").contains("settings/tokens"));
+        let none = serde_json::to_value(Tally::default()).unwrap();
+        assert!(none.get("note").is_none(), "no note when there is nothing to say");
+        let t = serde_json::to_value(Tally { note: revoke_note("token"), ..Default::default() }).unwrap();
+        assert!(t["note"].as_str().is_some_and(|n| n.contains("github.com")));
+    }
+
+    #[tokio::test]
+    async fn the_expiry_of_a_pasted_token_is_read_from_github() {
+        let base = serve_with(vec![("/user", json!({"login":"acme-dev","name":"Acme Dev"}))], "github-authentication-token-expiration: 2030-01-01 00:00:00 UTC\r\n").await;
+        let gh = Gh::with_base(&base, &base).unwrap();
+        let who = gh.whoami("ghu_testtoken0123456789abcdef").await.unwrap();
+        assert_eq!((who.login.as_str(), who.expires_at), ("acme-dev", Some(1_893_456_000)));
+    }
+
+    #[tokio::test]
+    async fn the_renewal_token_is_kept_and_used() {
+        let base = serve(vec![("/login/oauth/access_token", json!({"access_token":"ghu_testtoken0123456789abcdef","token_type":"bearer","expires_in":28800,"refresh_token":"ghr_nextrefresh0123456789abc","refresh_token_expires_in":15897600}))]).await;
+        let gh = Gh::with_base(&base, &base).unwrap();
+        match gh.refresh("Iv1.test", "ghr_oldrefresh0123456789abcd").await.unwrap() {
+            Poll::Done { token, refresh, expires_in, .. } => assert_eq!((token.as_str(), refresh.as_deref(), expires_in), ("ghu_testtoken0123456789abcdef", Some("ghr_nextrefresh0123456789abc"), Some(28_800))),
+            other => panic!("{other:?}"),
+        }
+        let refused = serve(vec![("/login/oauth/access_token", json!({"error":"bad_refresh_token"}))]).await;
+        let gh = Gh::with_base(&refused, &refused).unwrap();
+        assert!(matches!(gh.refresh("Iv1.test", "ghr_oldrefresh0123456789abcd").await.unwrap(), Poll::Failed(m) if m.contains("Connect the account again")));
+    }
+
+    /// An app on this machine: its own folders, and an unlocked vault with a fast key derivation.
+    fn app_state(name: &str) -> (AppState, std::path::PathBuf) {
+        let base = std::env::temp_dir().join(format!("edge-git-{name}-{}-{}", std::process::id(), store::now()));
+        let _ = fs::remove_dir_all(&base);
+        let state = AppState::new(base.join("app"), base.join("home"));
+        state.vault.fast();
+        state.vault.create("correct horse", false).unwrap();
+        (state, base)
+    }
+
+    fn connect(state: &AppState, token: &str, refresh: Option<&str>, expires_at: Option<i64>) {
+        state.vault.put("git:github:acme-dev", Secret { token: Some(token.into()), refresh: refresh.map(str::to_string), ..Default::default() }).unwrap();
+        let a = Account { id: "git:github:acme-dev".into(), login: "acme-dev".into(), kind: "app".into(), expiring: true, expires_at, ..Default::default() };
+        with_accounts(&state.store.root(), |l| upsert(l, a)).unwrap();
+    }
+
+    #[tokio::test]
+    async fn refreshing_checks_the_token_first_and_renews_it_when_it_can() {
+        let (state, base) = app_state("refresh");
+        let t = "ghu_testtoken0123456789abcdef";
+        let routes = || vec![
+            ("/login/oauth/access_token", json!({"access_token":t,"token_type":"bearer","expires_in":28800,"refresh_token":"ghr_nextrefresh0123456789abc"})),
+            ("/user", json!({"login":"acme-dev","name":"Acme Dev"})),
+        ];
+        let base_url = serve(routes()).await;
+        let gh = Gh::with_base(&base_url, &base_url).unwrap();
+        let acct = "git:github:acme-dev";
+
+        // a token GitHub still accepts is used as it is
+        connect(&state, t, None, None);
+        assert_eq!(working_token(&state, &gh, acct).await.unwrap(), t);
+
+        // a token that is rejected and cannot be renewed is an error: nothing is sent anywhere
+        connect(&state, "ghu_expiredtoken0123456789abc", None, None);
+        let e = working_token(&state, &gh, acct).await.unwrap_err();
+        assert!(e.contains("no longer accepts"), "{e}");
+        let tally = refresh_holders(&state, &gh, acct, false).await;
+        assert!(tally.is_err(), "the failure is reported, not counted as 'updated 0 websites'");
+
+        // rejected, with a renewal token saved: it is renewed, both are kept, and the expiry is noted
+        connect(&state, "ghu_expiredtoken0123456789abc", Some("ghr_oldrefresh0123456789abcd"), None);
+        assert_eq!(working_token(&state, &gh, acct).await.unwrap(), t);
+        let saved = state.vault.get(acct).unwrap().unwrap();
+        assert_eq!((saved.token.as_deref(), saved.refresh.as_deref()), (Some(t), Some("ghr_nextrefresh0123456789abc")));
+        let a = load_accounts(&state.store.root()).into_iter().find(|a| a.id == acct).unwrap();
+        assert!(a.expires_at.is_some_and(|e| e > store::now() + 20_000), "{:?}", a.expires_at);
+
+        // one that is about to expire is renewed before it is sent, even though GitHub still accepts it
+        connect(&state, t, Some("ghr_oldrefresh0123456789abcd"), Some(store::now() + 60));
+        working_token(&state, &gh, acct).await.unwrap();
+        assert_eq!(state.vault.get(acct).unwrap().unwrap().refresh.as_deref(), Some("ghr_nextrefresh0123456789abc"));
+
+        // GitHub refusing the renewal ends in "connect again", with the old token left as it was
+        let refused = serve(vec![("/login/oauth/access_token", json!({"error":"bad_refresh_token"})), ("/user", json!({"login":"acme-dev"}))]).await;
+        let gh2 = Gh::with_base(&refused, &refused).unwrap();
+        connect(&state, "ghu_expiredtoken0123456789abc", Some("ghr_oldrefresh0123456789abcd"), None);
+        let e = working_token(&state, &gh2, acct).await.unwrap_err();
+        assert!(e.contains("Connect the account again"), "{e}");
+        assert_eq!(state.vault.get(acct).unwrap().unwrap().token.as_deref(), Some("ghu_expiredtoken0123456789abc"));
+
+        // a classic token is not sent to servers unless that was confirmed
+        with_accounts(&state.store.root(), |l| l[0].broad = true).unwrap();
+        assert!(refresh_holders(&state, &gh, acct, false).await.unwrap_err().contains("classic"));
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[tokio::test]
+    async fn disconnecting_with_a_locked_vault_changes_nothing() {
+        let (state, base) = app_state("disconnect");
+        connect(&state, "ghu_testtoken0123456789abcdef", None, None);
+        state.vault.lock();
+        let e = disconnect_account(&state, "git:github:acme-dev".into()).await.unwrap_err();
+        assert_eq!(e, "VAULT_LOCKED");
+        let list = load_accounts(&state.store.root());
+        assert!(list.len() == 1 && !list[0].disconnected, "the account is still connected");
+        state.vault.unlock("correct horse", false).unwrap();
+        assert!(state.vault.get("git:github:acme-dev").unwrap().is_some(), "the token was not touched");
+        let t = disconnect_account(&state, "git:github:acme-dev".into()).await.unwrap();
+        assert!(t.note.contains("github.com") && state.vault.get("git:github:acme-dev").unwrap().is_none());
+        assert!(load_accounts(&state.store.root()).is_empty());
+        let _ = fs::remove_dir_all(base);
     }
 }
