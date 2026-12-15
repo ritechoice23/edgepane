@@ -15,13 +15,14 @@ interface Props {
   tab: Tab;
   setTab: (t: Tab) => void;
   web: Web;
+  onDirty: (dirty: boolean) => void;
   onCreated: (id: string, owner: string, deploy: boolean, account: string) => void;
   onReload: () => void;
   onClone: (dir: string) => void;
 }
 
 /** Looks at a folder, then offers the settings it found. Nothing on the server changes while this is open. */
-export default function Setup({ ctx, target, taken, tab, setTab, web, onCreated, onReload, onClone }: Props) {
+export default function Setup({ ctx, target, taken, tab, setTab, web, onCreated, onReload, onClone, onDirty }: Props) {
   const [found, setFound] = useState<Found | null>(null);
   const [err, setErr] = useState("");
   const [again, setAgain] = useState(0);
@@ -71,6 +72,7 @@ export default function Setup({ ctx, target, taken, tab, setTab, web, onCreated,
   return (
     <Project
       ctx={ctx}
+      onDirty={onDirty}
       info={null}
       initial={found.initial}
       web={web}

@@ -489,7 +489,17 @@ pub fn push_script(site: &str, owner: &str) -> Res<String> {
         return Err("Invalid account name".into());
     }
     Ok(format!(
-        "set -e\nST={st}\n[ -d \"$ST\" ] || {{ echo 'This site has no deploy set up yet.' >&2; exit 3; }}\n( umask 077; cat > \"$ST/cred.new\" && chmod 600 \"$ST/cred.new\" && chown {o} \"$ST/cred.new\" && mv -f \"$ST/cred.new\" \"$ST/cred\" )\n",
+        r#"set -eu
+ST={st}
+[ -d "$ST" ] && [ ! -L "$ST" ] && [ "$(stat -c %U "$ST")" = {o} ] && [ "$(id -u {o})" -gt 0 ] || exit 1
+umask 077
+work=$(mktemp -d /var/lib/edgepane/.git.XXXXXXXX)
+trap 'rm -f "$work/cred"; rmdir "$work"' EXIT
+cat > "$work/cred"
+chmod 600 "$work/cred"
+chown {o} "$work/cred"
+mv -fT "$work/cred" "$ST/cred"
+"#,
         st = sq(&state_dir(site)),
         o = sq(owner),
     ))
@@ -508,7 +518,7 @@ pub fn temp_cred_script(owner: &str) -> Res<String> {
     if !valid_user(owner) {
         return Err("Invalid account name".into());
     }
-    Ok(format!("set -e\nT=$(mktemp /tmp/edgepane-cred.XXXXXX)\nchmod 600 \"$T\"\nchown {o} \"$T\"\ncat > \"$T\"\necho \"$T\"\n", o = sq(owner)))
+    Ok(format!("set -e\nT=$(mktemp /tmp/edgepane-cred.XXXXXX)\nchmod 600 \"$T\"\ncat > \"$T\"\nchown {o} \"$T\"\necho \"$T\"\n", o = sq(owner)))
 }
 
 /// The path `temp_cred_script` printed, if it is one the script could have made.
@@ -661,6 +671,7 @@ pub async fn git_token_push(state: State<'_, AppState>, id: String, account: Str
     let token = token_for(&state, &account)?;
     let script = push_script(&site, &owner)?;
     let c = conn(&state, &id)?;
+    crate::sitedeploy::verify_owner(&c, &site, &owner).await?;
     let o = c.run(&script, true, Some(cred_line(&token)?.into_bytes())).await?;
     if o.code != Some(0) {
         let m = o.stderr.trim();

@@ -70,32 +70,44 @@ export function summarize(d: DeployInfo): Summary {
   if (d.service === "failed") return { tone: "bad", label: "Service failed", detail: "The service stopped with an error." };
   if (last?.result === "fail") return { tone: "bad", label: "Failed", detail: last.message };
   if (last?.result === "rolledback") return { tone: "warn", label: "Rolled back", detail: last.message };
+  if (last?.message.startsWith("Warning:")) return { tone: "warn", label: "Deployed with warnings", detail: last.message };
   if (d.pinned) return { tone: "warn", label: "Paused", detail: "Automatic deploys wait after a roll back. Deploy the latest version to resume." };
   if (d.dirty > 0) return { tone: "warn", label: "Local changes", detail: `${d.dirty} changed file${d.dirty === 1 ? "" : "s"} in the folder. Deploys stop until they are committed or removed.` };
   if (!last) return { tone: "", label: "Not deployed yet", detail: "Run the first deploy." };
   if (d.service === "inactive" && d.spec.supervisor === "systemd") return { tone: "warn", label: "Stopped", detail: "The service is not running." };
-  return { tone: "ok", label: "Live", detail: last.message };
+  return { tone: "ok", label: "Deployed", detail: last.message };
 }
 
 // ------------------------------------------------------------------------ websites and their deploys
 
-/** The deploy that serves this website: it deploys the website's folder, or the app its proxy forwards to. */
-export function deployOf(site: Site, deploys: DeployInfo[]): DeployInfo | null {
-  const port = upstreamPort(site.upstream);
-  return (
-    deploys.find((d) => {
-      const s = d.spec;
-      if (!s) return false;
-      if (site.root && (site.root === s.dir || site.root.startsWith(`${s.dir}/`))) return true;
-      if (port !== null && s.port === port) return true;
-      return d.id === slugify(site.name);
-    }) ?? null
-  );
+/** Only associate a unique routing match. A configuration name alone is not proof of ownership. */
+export function siteCandidates(site: Site, deploys: DeployInfo[]): DeployInfo[] {
+  if (site.deploymentId) return deploys.filter(d => d.id === site.deploymentId && d.spec);
+  if (site.upstream) {
+    if (!/^(?:https?:\/\/)?(?:localhost|127\.0\.0\.1|\[::1\]):/i.test(site.upstream)) return [];
+    const port = upstreamPort(site.upstream);
+    return port ? deploys.filter(d => d.spec?.port === port && ["process", "container"].includes(d.spec.serve)) : [];
+  }
+  if (!site.root || !["static", "php"].includes(site.kind)) return [];
+  const normal = (path: string) => path.split("/").filter(part => part && part !== ".").join("/");
+  const root = normal(site.root);
+  const matches = deploys.filter(d => {
+    const s = d.spec;
+    if (!s || s.serve !== (site.kind === "php" ? "php-fpm" : "static")) return false;
+    const dir = normal(workDir(s) + "/" + s.publishDir);
+    return !!dir && root === dir;
+  });
+  return matches;
 }
 
-/** Deploys no website points at yet: code on the server that is not on a domain. */
+export function deployOf(site: Site, deploys: DeployInfo[]): DeployInfo | null {
+  const matches = siteCandidates(site, deploys);
+  return matches.length === 1 ? matches[0] : null;
+}
+
 export function withoutSite(deploys: DeployInfo[], sites: Site[]): DeployInfo[] {
-  return deploys.filter((d) => !sites.some((s) => deployOf(s, [d])));
+  const linked = new Set(sites.map(site => deployOf(site, deploys)));
+  return deploys.filter(d => !linked.has(d));
 }
 
 // ------------------------------------------------------------------------ checks (as the server runs them)
@@ -114,10 +126,24 @@ export function slugify(s: string): string {
   return t || "site";
 }
 
+/** The free wildcard-DNS service whose names point at the IP written inside them. HTTP only. */
+export const FREE_SUFFIX = ".sslip.io";
+
+export const isFreeName = (domain: string) => domain.trim().replace(/\.$/, "").toLowerCase().endsWith(FREE_SUFFIX);
+
+/** A free address, like `shop.203-0-113-7.sslip.io`, or null when the site name or the IPv4 address is no good. */
+export function previewName(site: string, ip: string): string | null {
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(ip.trim());
+  if (!m || m.slice(1).some((o) => Number(o) > 255 || (o.length > 1 && o.startsWith("0")))) return null;
+  const label = site.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40).replace(/-+$/, "");
+  return label ? `${label}.${m.slice(1).map(Number).join("-")}${FREE_SUFFIX}` : null;
+}
+
 /** The first thing wrong with a spec, in words, or null. Mirrors check_spec on the server. */
 export function specProblem(s: DeploySpec): string | null {
   if (!validSiteId(s.id)) return "The name may only contain letters, numbers, - and _.";
   if (!s.dir.startsWith("/") || s.dir === "/" || /[\s'"`$\\;|&<>*?()[\]{}!#~]/.test(s.dir) || s.dir.split("/").includes("..")) return "The folder must be an absolute path without spaces or special characters.";
+  if (s.owner === "root") return "Select an unprivileged deployment account in Runtime.";
   if (!/^[a-z_][a-z0-9_-]{0,31}$/.test(s.owner)) return "Enter the account that owns the code.";
   if (s.serve === "process" && s.supervisor !== "none" && !s.port) return "Enter the port the app listens on.";
   if (s.port !== null && (!Number.isInteger(s.port) || s.port < 1 || s.port > 65535)) return "The port is a number from 1 to 65535.";
@@ -126,14 +152,27 @@ export function specProblem(s: DeploySpec): string | null {
   if (s.healthUrl && !/^https?:\/\/[^\s'"`$\\]+$/.test(s.healthUrl)) return "The health check address must start with http:// or https://.";
   if (s.appDir && (/^\/|[\s'"`$\\;|&<>*?()[\]{}!#~]/.test(s.appDir) || s.appDir.split("/").includes(".."))) return "The folder in the repository is relative to its top, like apps/web, without spaces.";
   if (s.publishDir && (s.publishDir.startsWith("/") || s.publishDir.split("/").includes(".."))) return "The folder to publish is relative to the project, like dist.";
+  const bytes = new TextEncoder();
+  let total = 0;
+  for (const stage of STAGES) {
+    const script = s.steps[stage.key].replace(/\r\n?/g, "\n").trimEnd();
+    const size = bytes.encode(script).length;
+    if (size > 8192) return stage.label + " exceeds 8 KB.";
+    if (/[\x00-\x08\x0b-\x1f\x7f-\x9f]/.test(script)) return stage.label + " contains unsupported control characters.";
+    total += size;
+  }
+  if (total > 16384) return "Deployment scripts exceed 16 KB in total.";
   if (s.intervalMin < 1 || s.intervalMin > 1440 || (s.intervalMin >= 60 && s.intervalMin % 60 !== 0)) return "Check every 1 to 59 minutes, or every whole number of hours.";
   return null;
 }
 
 export function envProblem(env: Pair[]): string | null {
+  if (env.length > 100) return "Use at most 100 environment variables.";
+  const bytes = new TextEncoder();
   const seen = new Set<string>();
   for (const e of env) {
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(e.name)) return `“${e.name || "(empty)"}” is not a valid variable name.`;
+    if (bytes.encode(e.value).length > 4096) return e.name + " exceeds 4 KB.";
     if (seen.has(e.name)) return `${e.name} is set twice.`;
     seen.add(e.name);
     if (/[\r\n\0]/.test(e.value)) return `The value of ${e.name} must be one line.`;
@@ -165,7 +204,7 @@ export const emptySteps = (): Steps => ({ beforeInstall: "", install: "", build:
 export function blankSpec(o: Partial<DeploySpec> & Pick<DeploySpec, "id" | "dir" | "owner">): DeploySpec {
   return {
     appDir: "", repo: "", branch: "", language: "", framework: "", runtime: "", version: "", serve: "static", supervisor: "none", unit: "", pm2Name: "", port: null,
-    publishDir: "", healthUrl: "", steps: emptySteps(), autoRollback: true, autoDeploy: false, intervalMin: 5, ...o,
+    publishDir: "", healthUrl: "", steps: emptySteps(), disabledStages: [], logRetention: 30, autoRollback: true, autoDeploy: true, intervalMin: 5, ...o,
   };
 }
 
@@ -208,7 +247,6 @@ export function specFromDetected(base: Pick<DeploySpec, "id" | "dir" | "owner"> 
     port,
     publishDir: d.publishDir,
     steps: { ...d.steps },
-    autoDeploy: false,
     ...o.adoption?.spec,
   });
 }
@@ -232,7 +270,7 @@ export interface Explain {
   title: string;
   detail: string;
   /** a tab of the window that fixes it */
-  go?: "settings" | "scripts" | "environment";
+  go?: "runtime" | "settings" | "scripts" | "environment";
 }
 
 const RULES: { id: string; test: RegExp; title: string; detail: (m: RegExpExecArray) => string; go?: Explain["go"] }[] = [
@@ -241,14 +279,14 @@ const RULES: { id: string; test: RegExp; title: string; detail: (m: RegExpExecAr
   { id: "diverged", test: /commits that are not on origin|cannot be fast-forwarded/i, title: "The server and the repository have drifted apart", detail: () => "The folder has commits the repository does not. Push them or reset the folder by hand, then deploy again. Nothing was overwritten." },
   { id: "auth", test: /could not (read|fetch)|Authentication failed|Permission denied \(publickey\)|could not read Username|repository not found|Invalid username or password/i, title: "The server could not read the repository", detail: () => "If it is private, connect your GitHub account with the GitHub button in the toolbar and get the code again. Public repositories need no access. Otherwise check the address and the branch name in Settings." },
   { id: "branch", test: /branch .* was not found on the remote|couldn't find remote ref|not on a branch/i, title: "The branch was not found", detail: () => "Check the branch name in Settings.", go: "settings" },
-  { id: "port", test: /EADDRINUSE|address already in use|port is already allocated|Address already in use/i, title: "Another program is using the port", detail: () => "Stop the other program, or give this app a different port in Settings.", go: "settings" },
+  { id: "port", test: /EADDRINUSE|address already in use|port is already allocated|Address already in use/i, title: "Another program is using the port", detail: () => "Stop the other program, or give this app a different port in Runtime.", go: "runtime" },
   { id: "restart-perm", test: /Could not restart .*service|sudo: a password is required|sudo: a terminal is required|no tty present/i, title: "EdgePane may not restart the service", detail: () => "The permission to restart it is missing. Save the deploy again in Settings to put it back.", go: "settings" },
   { id: "disk", test: /ENOSPC|No space left on device/i, title: "The server is out of disk space", detail: () => "Free some space (old logs, Docker images, caches), then deploy again." },
   { id: "memory", test: /JavaScript heap out of memory|Cannot allocate memory|Out of memory|\bKilled\b/i, title: "The server ran out of memory", detail: () => "The build needs more memory than the server has. Add swap space or build with a smaller toolchain, then try again." },
   { id: "script", test: /Missing script: ?"?([\w:.-]+)"?|npm ERR! missing script: ?([\w:.-]+)/i, title: "The project has no script with that name", detail: (m) => `package.json has no “${m[1] || m[2]}” script. Change the command in Scripts.`, go: "scripts" },
   { id: "peer", test: /ERESOLVE|peer dep|unable to resolve dependency tree/i, title: "Two dependencies cannot be installed together", detail: () => "npm found a version conflict. Fix it in package.json, or install with --legacy-peer-deps in Scripts.", go: "scripts" },
-  { id: "notfound", test: /(?:sh: \d+: |: line \d+: |^)([\w./+-]+): (?:command )?not found/im, title: "A program the deploy needs is not installed", detail: (m) => `“${m[1]}” was not found for this account. Settings lists what this site needs on the server, and installs what is missing with one click.`, go: "settings" },
-  { id: "eacces", test: /EACCES|Permission denied/i, title: "The account is not allowed to write there", detail: () => "The folder or a file in it belongs to another account. The deploy runs as the owner chosen in Settings.", go: "settings" },
+  { id: "notfound", test: /(?:sh: \d+: |: line \d+: |^)([\w./+-]+): (?:command )?not found/im, title: "A program the deploy needs is not installed", detail: (m) => `“${m[1]}” was not found for this account. Runtime lists what this site needs on the server, and installs what is missing with one click.`, go: "runtime" },
+  { id: "eacces", test: /EACCES|Permission denied/i, title: "The account is not allowed to write there", detail: () => "The folder or a file in it belongs to another account. The deploy runs as the owner chosen in Runtime.", go: "runtime" },
   { id: "health", test: /health check did not pass|is not running\. Last log lines|The app is not running/i, title: "The app started but did not stay up", detail: () => "The new version did not answer, so the old one was put back. Read the last lines of the log above for the reason." },
   { id: "env", test: /(?:Missing|Undefined|Required).{0,40}(?:environment variable|env var)|is not set\b/i, title: "A setting the app needs is missing", detail: () => "Add it in Environment, then deploy again.", go: "environment" },
 ];

@@ -243,3 +243,29 @@
 .settings-page .settings-back { color: var(--text); margin-bottom: var(--sp-2); }
 .settings-page .settings-head { padding-inline: var(--sp-6, 28px); }
 .settings-page .settings-body .obs-scroll { padding-inline: max(var(--gut), calc((100% - 1040px) / 2)); }
+
+dialog.vault-page[open] {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  border: 0;
+  padding: clamp(16px, 3vw, 36px);
+  overflow: auto;
+  background: linear-gradient(var(--vault-top), var(--vault-bottom)), url(../assets/wall1.jpg) center/cover, var(--machine-night);
+}
+dialog.vault-page:not([open]) { display: none; }
+.vault-page .machine-lock { flex: none; gap: 16px; padding-block: 24px; width: min(100%, 360px); }
+.vault-page .login-id { gap: 10px; margin-bottom: 8px; }
+.vault-page .login-id h1 { font-size: clamp(25px, 4vw, 32px); }
+.vault-page .login-id p { font-size: 15px; line-height: 1.5; }
+.vault-icon { display: grid; place-items: center; width: 76px; height: 76px; border-radius: 50%; background: var(--vault-fill); border: 1px solid var(--vault-border); }
+.vault-page input[type=password], .vault-page input:not([type]), .vault-page .login-go {
+  width: 100%; height: 46px; border-radius: 24px; padding-inline: 20px; font-size: 15px;
+}
+.vault-page .login-edit, .vault-page .check { color: inherit; font-size: 14px; }
+.vault-page .login-edit:hover { text-decoration: underline; }
+.vault-key { overflow-wrap: anywhere; user-select: all; text-align: center; }

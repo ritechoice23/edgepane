@@ -2,7 +2,8 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState } f
 import type { ReactNode } from "react";
 import { api, errText } from "../api.ts";
 import type { VaultStatus } from "../types/core.ts";
-import Modal from "./Modal.tsx";
+import { UiIcon } from "./Icons.tsx";
+import { useLayoutEffect } from "react";
 
 export interface VaultApi {
   /** Resolves true once the vault is unlocked (asking for the master password, or creating the vault the first time); false if the person cancelled. */
@@ -48,14 +49,14 @@ export function VaultProvider({ children }: VaultProviderProps) {
   return (
     <Ctx.Provider value={{ require }}>
       {children}
-      {dlg && <VaultDialog onDone={finish} />}
+      {dlg && <VaultLogin onDone={finish} />}
     </Ctx.Provider>
   );
 }
 
 const MIN = 8;
 
-function VaultDialog({ onDone }: { onDone: (ok: boolean) => void }) {
+function VaultLogin({ onDone }: { onDone: (ok: boolean) => void }) {
   const [st, setSt] = useState<VaultStatus | null>(null);
   const [mode, setMode] = useState<"auto" | "recover">("auto");
   const [pw, setPw] = useState("");
@@ -84,98 +85,103 @@ function VaultDialog({ onDone }: { onDone: (ok: boolean) => void }) {
     }
   };
 
-  if (recoveryKey) {
-    return (
-      <Modal title="Save your recovery key" onClose={() => {}} footer={<button className="btn primary" disabled={!saved} onClick={() => onDone(true)}>Done</button>}>
-        <p>If you ever forget your master password, this key is the only way back in. Store it somewhere safe, apart from this computer (a password manager, or on paper).</p>
-        <code className="fp" style={{ fontSize: 15, letterSpacing: 1, userSelect: "all", display: "block", margin: "10px 0" }}>{recoveryKey}</code>
-        <button className="btn" onClick={() => navigator.clipboard?.writeText(recoveryKey)}>Copy</button>
-        <label className="check" style={{ marginTop: 12 }}>
-          <input type="checkbox" checked={saved} onChange={(e) => setSaved(e.target.checked)} />
-          I have saved my recovery key
-        </label>
-      </Modal>
-    );
-  }
-  if (!st) return <Modal title="Saved logins" onClose={() => onDone(false)}>{err ? <div className="error-box">{err}</div> : <div className="muted">Loading…</div>}</Modal>;
+  const page = useRef<HTMLDialogElement>(null);
+  const recovering = mode === "recover";
+  const creating = st && !st.exists;
+  const title = recoveryKey ? "Save your recovery key" : creating ? "Protect saved logins"
+    : recovering ? "Reset master password" : "Unlock saved logins";
+  const back = () => {
+    if (busy || recoveryKey) return;
+    if (!recovering) return onDone(false);
+    setMode("auto");
+    setPw("");
+    setRk("");
+    setErr("");
+  };
 
-  if (!st.exists) {
-    const ok = pw.length >= MIN && pw === pw2;
-    return (
-      <Modal
-        title="Protect saved logins"
-        onClose={() => onDone(false)}
-        footer={
-          <>
-            <button className="btn ghost" onClick={() => onDone(false)}>Not now</button>
-            <button
-              className="btn primary"
-              disabled={!ok || busy}
-              onClick={() => run(async () => setRecoveryKey(await api.vaultCreate(pw, remember)))}
-            >
-              {busy ? "Creating…" : "Create vault"}
-            </button>
-          </>
-        }
-      >
-        <form onSubmit={(e) => { e.preventDefault(); if (ok && !busy) run(async () => setRecoveryKey(await api.vaultCreate(pw, remember))); }} className="login-fields">
-          <p className="muted small">Passwords and SSH keys are saved encrypted in your data folder, so they move with it when you copy or back it up. One master password unlocks them.</p>
-          <label>Master password (at least {MIN} characters)<input type="password" value={pw} onChange={(e) => setPw(e.target.value)} autoFocus /></label>
-          <label>Repeat it<input type="password" value={pw2} onChange={(e) => setPw2(e.target.value)} /></label>
-          <label className="check">
-            <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
-            Remember on this computer (no password needed here; other computers still ask)
-          </label>
-          {pw2 && pw !== pw2 && <div className="muted small">The two passwords do not match.</div>}
-          {err && <div className="error-box">{err}</div>}
-        </form>
-      </Modal>
-    );
-  }
+  useLayoutEffect(() => {
+    const node = page.current!;
+    node.showModal();
+    return () => node.close();
+  }, []);
 
-  if (mode === "recover") {
-    const ok = rk.trim() && pw.length >= MIN;
-    return (
-      <Modal
-        title="Use your recovery key"
-        onClose={() => onDone(false)}
-        footer={
-          <>
-            <button className="btn ghost" onClick={() => (setMode("auto"), setErr(""))}>Back</button>
-            <button className="btn primary" disabled={!ok || busy} onClick={() => run(async () => (await api.vaultRecover(rk, pw), onDone(true)))}>{busy ? "Working…" : "Unlock and set new password"}</button>
-          </>
-        }
-      >
-        <div className="login-fields">
-          <label>Recovery key<input value={rk} onChange={(e) => setRk(e.target.value)} placeholder="ABCD-EFGH-…" autoFocus /></label>
-          <label>New master password<input type="password" value={pw} onChange={(e) => setPw(e.target.value)} /></label>
-          {err && <div className="error-box">{err}</div>}
-        </div>
-      </Modal>
-    );
-  }
+  useLayoutEffect(() => {
+    page.current?.querySelector<HTMLElement>("[data-focus]")?.focus();
+  }, [st, mode, recoveryKey]);
 
-  const go = () => run(async () => (await api.vaultUnlock(pw, remember), onDone(true)));
+  const valid = recoveryKey ? saved : recovering ? rk.trim() && pw.length >= MIN
+    : creating ? pw.length >= MIN && pw === pw2 : !!pw;
+  const submit = async () => {
+    if (recoveryKey) return onDone(true);
+    if (creating) {
+      setRecoveryKey(await api.vaultCreate(pw, remember));
+      setPw("");
+      setPw2("");
+      return;
+    }
+    if (recovering) await api.vaultRecover(rk, pw);
+    else await api.vaultUnlock(pw, remember);
+    onDone(true);
+  };
+
   return (
-    <Modal
-      title="Unlock saved logins"
-      onClose={() => onDone(false)}
-      footer={
-        <>
-          <button className="btn ghost" onClick={() => onDone(false)}>Cancel</button>
-          <button className="btn primary" disabled={!pw || busy} onClick={go}>{busy ? "Unlocking…" : "Unlock"}</button>
-        </>
-      }
-    >
-      <form onSubmit={(e) => { e.preventDefault(); if (pw && !busy) go(); }} className="login-fields">
-        <label>Master password<input type="password" value={pw} onChange={(e) => setPw(e.target.value)} autoFocus /></label>
-        <label className="check">
-          <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
-          Remember on this computer
-        </label>
-        {err && <div className="error-box">{err}</div>}
-        <button type="button" className="login-edit" onClick={() => (setMode("recover"), setPw(""), setErr(""))}>Forgot it? Use the recovery key</button>
+    <dialog ref={page} className="overlay vault-page" aria-labelledby="vault-title"
+      onCancel={(event) => { event.preventDefault(); back(); }}
+      onKeyDown={(event) => event.stopPropagation()}>
+      {!recoveryKey && (
+        <button className="btn login-back" disabled={busy} onClick={back}>
+          <UiIcon name="back" size={16} /> Back
+        </button>
+      )}
+      <form className="machine-lock" onSubmit={(event) => {
+        event.preventDefault();
+        if (st && valid && !busy) void run(submit);
+      }}>
+        <div className="login-id">
+          <div className="vault-icon"><UiIcon name="lock" size={34} /></div>
+          <h1 id="vault-title">{title}</h1>
+          <p>{recoveryKey ? "Keep this key somewhere safe. You’ll need it if you forget your master password."
+            : creating ? "Choose a master password to encrypt your passwords and SSH keys."
+            : recovering ? "Enter your recovery key and choose a new password."
+            : "Enter your master password to continue."}</p>
+        </div>
+        {!st ? (err ? null : <span>Loading…</span>) : recoveryKey ? (
+          <>
+            <code className="vault-key">{recoveryKey}</code>
+            <button data-focus type="button" className="btn" onClick={() => navigator.clipboard?.writeText(recoveryKey)}>Copy recovery key</button>
+            <label className="check">
+              <input type="checkbox" checked={saved} onChange={(e) => setSaved(e.target.checked)} />
+              I have saved my recovery key
+            </label>
+          </>
+        ) : (
+          <>
+            {recovering && <input data-focus aria-label="Recovery key" placeholder="Recovery key" value={rk}
+              onChange={(e) => setRk(e.target.value)} />}
+            <input data-focus type="password" autoComplete={creating || recovering ? "new-password" : "current-password"}
+              aria-label={recovering ? "New master password" : "Master password"}
+              placeholder={recovering ? "New master password" : "Master password"}
+              value={pw} onChange={(e) => { setPw(e.target.value); setErr(""); }} />
+            {creating && <input type="password" autoComplete="new-password" aria-label="Confirm password"
+              placeholder="Confirm password" value={pw2} onChange={(e) => setPw2(e.target.value)} />}
+            {(creating || recovering) && <small>{pw2 && pw !== pw2 ? "Passwords do not match." : `Use at least ${MIN} characters.`}</small>}
+            {!recovering && <label className="check">
+              <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
+              Remember on this computer
+            </label>}
+          </>
+        )}
+        {err && <div role="alert" className="error-box">{err}</div>}
+        {st && <button className="btn primary login-go" disabled={!valid || busy}>
+          {busy ? "Please wait…" : recoveryKey ? "Done" : creating ? "Create vault" : recovering ? "Reset and unlock" : "Unlock"}
+        </button>}
+        {st?.exists && !recovering && !recoveryKey && (
+          <button type="button" className="login-edit" disabled={busy}
+            onClick={() => { setMode("recover"); setPw(""); setErr(""); }}>
+            Forgot your password? Use a recovery key
+          </button>
+        )}
       </form>
-    </Modal>
+    </dialog>
   );
 }

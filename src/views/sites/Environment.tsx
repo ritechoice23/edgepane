@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { UiIcon } from "../../components/Icons.tsx";
 import { envProblem, parseDotenv } from "../../lib/deploy.ts";
 import type { Pair } from "../../types/deploy.ts";
@@ -17,16 +17,25 @@ interface Props {
 /** The variables the app runs with. Values are hidden until asked for, since they are usually secrets. */
 export default function Environment({ env, onChange, suggestions, note, loading }: Props) {
   const [shown, setShown] = useState<Record<number, boolean>>({});
+  useEffect(() => {
+    const hide = () => setShown({});
+    window.addEventListener("blur", hide);
+    return () => window.removeEventListener("blur", hide);
+  }, []);
   const [paste, setPaste] = useState<string | null>(null);
   const problem = envProblem(env.filter((e) => e.name !== "" || e.value !== ""));
 
   const edit = (i: number, p: Partial<Pair>) => onChange(env.map((e, j) => (j === i ? { ...e, ...p } : e)));
   const add = (p: Pair = { name: "", value: "" }) => onChange([...env, p]);
+  const incomingKeys = [...new Set(parseDotenv(paste ?? "").map(v => v.name))];
+  const replacements = incomingKeys.filter(key => env.some(v => v.name === key));
+  const additions = incomingKeys.filter(key => !replacements.includes(key));
   const merge = () => {
     const incoming = parseDotenv(paste ?? "");
     const by = new Map(env.map((e) => [e.name, e.value]));
     for (const e of incoming) by.set(e.name, e.value);
     onChange([...by].map(([name, value]) => ({ name, value })));
+    setShown({});
     setPaste(null);
   };
 
@@ -34,8 +43,9 @@ export default function Environment({ env, onChange, suggestions, note, loading 
 
   return (
     <div className="dp-form">
+      <h3 className="dp-lead">Environment variables</h3>
       <p className="set-help dp-lead">
-        These are given to the build and to the app. They are stored on the server in a file only its owner can read, and never in the deploy settings. Changing them restarts the app.
+        Deployment scripts and managed start commands read these variables from a private server file. Redeploy for build changes. External services may have separate settings.
         {note ? ` ${note}` : ""}
       </p>
 
@@ -59,7 +69,7 @@ export default function Environment({ env, onChange, suggestions, note, loading 
             <button className="btn sm ghost icon" aria-label={shown[i] ? "Hide value" : "Show value"} title={shown[i] ? "Hide value" : "Show value"} onClick={() => setShown({ ...shown, [i]: !shown[i] })}>
               <UiIcon name="eye" size={14} />
             </button>
-            <button className="btn sm ghost icon" aria-label={`Remove ${e.name || "variable"}`} title="Remove" onClick={() => onChange(env.filter((_, j) => j !== i))}>
+            <button className="btn sm ghost icon" aria-label={`Remove ${e.name || "variable"}`} title="Remove" onClick={() => { setShown({}); onChange(env.filter((_, j) => j !== i)); }}>
               <UiIcon name="close" size={14} />
             </button>
           </div>
@@ -80,6 +90,8 @@ export default function Environment({ env, onChange, suggestions, note, loading 
       {paste !== null && (
         <div className="dp-paste">
           <textarea className="dp-code" rows={7} autoFocus value={paste} spellCheck={false} placeholder={"APP_ENV=production\nDATABASE_URL=postgres://…"} onChange={(e) => setPaste(e.target.value)} />
+          {additions.length > 0 && <p className="small">Adding {additions.join(", ")}</p>}
+          {replacements.length > 0 && <p className="small">Replacing {replacements.join(", ")}</p>}
           <div className="dp-env-actions">
             <button className="btn sm primary" disabled={!parseDotenv(paste).length} onClick={merge}>
               Add {parseDotenv(paste).length || ""} variable{parseDotenv(paste).length === 1 ? "" : "s"}

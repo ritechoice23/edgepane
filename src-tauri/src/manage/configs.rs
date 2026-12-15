@@ -367,7 +367,7 @@ pub async fn conf_live(state: State<'_, AppState>, id: String, probe: String, ke
     Ok(parse_live(kind, &out, &keys))
 }
 
-fn check_cmd(check: &str) -> Res<Option<String>> {
+pub(super) fn check_cmd(check: &str) -> Res<Option<String>> {
     Ok(match check.split_once(':').unwrap_or((check, "")) {
         ("none", _) | ("", _) => None,
         ("nginx", _) => Some("nginx -t 2>&1".into()),
@@ -421,7 +421,7 @@ pub async fn conf_apply(
     let updated = apply_changes(&text, style, &changes)?;
     state.store.snap_put(&crate::store::meta(&state, &id).key, "file", &path, &text, "before settings change", true);
 
-    save_checked(&c, &path, updated, check, &units, &mode).await
+    save_checked(&c, &path, updated, check, &units, &mode, Some(&text)).await
 }
 
 /// Save a whole config file from the editor: back it up, write it, let the server check it, and put the
@@ -449,15 +449,16 @@ pub async fn conf_write(
     }
     let old = read_conf_file(&c, &path).await?;
     state.store.snap_put(&crate::store::meta(&state, &id).key, "file", &path, &old, "before edit", true);
-    save_checked(&c, &path, content, check, &units, &mode).await
+    save_checked(&c, &path, content, check, &units, &mode, Some(&old)).await
 }
 
 // Keep the rollback copy outside wildcard include directories. The remote shell
 // owns the rollback so a broken SSH link cannot skip a second restore command.
-fn checked_script(path: &str, size: usize, check: Option<&str>, apply: Option<&str>) -> String {
+fn checked_script(path: &str, size: usize, check: Option<&str>, apply: Option<&str>, compare: bool) -> String {
     let file = sq(path);
     let check = check.unwrap_or("true");
     let apply = apply.unwrap_or("true");
+    let guard = if compare { r#"cmp -s -- "$file" - || { echo 'Configuration changed. Refresh before saving.' >&2; exit 1; }"# } else { "" };
     format!(r#"umask 077
 file={file}
 [ -f "$file" ] || {{ echo 'The configuration file no longer exists' >&2; exit 1; }}
@@ -466,7 +467,8 @@ flock -n 9 || {{ echo 'Could not lock the configuration for editing' >&2; exit 1
 work=$(mktemp -d /tmp/edgepane-config.XXXXXXXX) || exit 1
 cleanup() {{ rm -f "$work/old" "$work/new"; rmdir "$work"; }}
 trap cleanup EXIT
-cat > "$work/new" && [ "$(wc -c < "$work/new")" -eq {size} ] || exit 1
+head -c {size} > "$work/new" && [ "$(wc -c < "$work/new")" -eq {size} ] || exit 1
+{guard}
 cp -p -- "$file" "$work/old" || exit 1
 rollback() {{
     trap - EXIT HUP INT TERM
@@ -487,10 +489,12 @@ cleanup
 exit 0"#)
 }
 
-async fn save_checked(c: &crate::ssh::Conn, path: &str, content: String, check: Option<String>, units: &[String], mode: &str) -> Res<ApplyResult> {
+pub(super) async fn save_checked(c: &crate::ssh::Conn, path: &str, content: String, check: Option<String>, units: &[String], mode: &str, expected: Option<&str>) -> Res<ApplyResult> {
     let action = if mode == "none" || units.is_empty() { None } else { Some(unit_script(units, mode)?) };
-    let script = checked_script(path, content.len(), check.as_deref(), action.as_deref());
-    let result = c.run(&script, true, Some(content.into_bytes())).await?;
+    let script = checked_script(path, content.len(), check.as_deref(), action.as_deref(), expected.is_some());
+    let mut data = content.into_bytes();
+    if let Some(old) = expected { data.extend_from_slice(old.as_bytes()); }
+    let result = c.run(&script, true, Some(data)).await?;
     if result.code != Some(0) {
         return Err(format!("Could not apply {path}.\n{}\n{}", result.stdout, result.stderr).trim().to_string());
     }
@@ -518,7 +522,7 @@ mod save_tests {
         let file = dir.path().join("test.conf");
         std::fs::write(&file, "old").unwrap();
         let run = |check: &str, action: &str| {
-            let script = checked_script("test.conf", 3, Some(check), Some(action));
+            let script = checked_script("test.conf", 3, Some(check), Some(action), false);
             let mut child = Command::new("sh").current_dir(dir.path()).args(["-c", &script])
                 .stdin(Stdio::piped()).spawn().unwrap();
             child.stdin.take().unwrap().write_all(b"new").unwrap();

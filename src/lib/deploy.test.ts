@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { DeployInfo, DeploySpec, Detected } from "../types/deploy.ts";
-import { adopt, blankSpec, deployOf, envProblem, envSuggestions, explainFailure, failedStage, foundText, intervalLabel, parseDotenv, resultTone, shortSha, slugify, specFromDetected, specProblem, summarize, withoutSite, workDir } from "./deploy.ts";
+import { adopt, blankSpec, deployOf, envProblem, envSuggestions, explainFailure, failedStage, foundText, intervalLabel, parseDotenv, resultTone, shortSha, slugify, specFromDetected, specProblem, summarize, withoutSite, workDir, previewName, isFreeName } from "./deploy.ts";
 import type { Site } from "../types/manage.ts";
 
 const spec = (o: Partial<DeploySpec> = {}): DeploySpec => blankSpec({ id: "shop", dir: "/var/www/shop", owner: "deploy", serve: "process", supervisor: "systemd", port: 3000, ...o });
@@ -18,7 +18,8 @@ test("small labels", () => {
 });
 
 test("a deploy is summed up by the worst thing about it", () => {
-  assert.equal(summarize(info({ last: run("ok") })).label, "Live");
+  assert.equal(summarize(info({ last: run("ok") })).label, "Deployed");
+  assert.equal(summarize(info({ last: run("ok", "Warning: after deploy failed") })).tone, "warn");
   assert.equal(summarize(info()).label, "Not deployed yet");
   assert.deepEqual(summarize(info({ last: run("fail", "build failed") })), { tone: "bad", label: "Failed", detail: "build failed" });
   assert.equal(summarize(info({ last: run("rolledback") })).tone, "warn");
@@ -69,7 +70,9 @@ const found = (o: Partial<Detected> = {}): Detected => ({
 test("a detected project becomes a draft, and what already runs takes priority", () => {
   const base = { id: "shop", dir: "/var/www/shop", owner: "deploy" };
   const plain = specFromDetected(base, found(), { repo: "https://github.com/a/b.git", branch: "main" });
-  assert.deepEqual([plain.serve, plain.supervisor, plain.port, plain.runtime, plain.version, plain.steps.install, plain.autoDeploy], ["process", "systemd", 3000, "node", "20", "npm ci", false]);
+  assert.deepEqual([plain.serve, plain.supervisor, plain.port, plain.runtime, plain.version, plain.steps.install, plain.autoDeploy], ["process", "systemd", 3000, "node", "20", "npm ci", true]);
+  assert.equal(plain.intervalMin, 5);
+  assert.equal(blankSpec({ ...base, autoDeploy: false }).autoDeploy, false);
   const st = specFromDetected(base, found({ serve: "static", port: 3000, publishDir: "dist" }), { repo: "", branch: "" });
   assert.deepEqual([st.supervisor, st.port, st.publishDir], ["none", null, "dist"]);
   const onPort = specFromDetected(base, found(), { repo: "", branch: "", port: 4100, adoption: adopt({ pid: 9, cwd: "/x", cmd: "node", supervisor: "systemd", unit: "api.service" }, "") });
@@ -115,6 +118,8 @@ test("a failed log is explained in plain words", () => {
   for (const [log, id] of cases) assert.equal(explainFailure(log)?.id, id, log);
   assert.equal(explainFailure("all fine"), null);
   assert.equal(explainFailure("sh: 1: composer: not found")?.detail.includes("composer"), true);
+  assert.equal(explainFailure("EADDRINUSE")?.go, "runtime");
+  assert.equal(explainFailure("npm: command not found")?.go, "runtime");
   assert.equal(explainFailure("npm error Missing script: \"build\"")?.go, "scripts");
 });
 
@@ -133,20 +138,52 @@ test("what was found in a repository reads as a sentence", () => {
 
 const site = (o: Partial<Site> = {}): Site => ({ id: "s1", server: "nginx", name: "shop", file: "/etc/nginx/sites-available/shop", enabled: true, canToggle: true, domains: ["shop.test"], root: "/var/www/shop", ports: ["80"], ssl: false, kind: "static", upstream: null, cert: null, ...o });
 
-test("a website is matched to the deploy of its folder, its port or its name", () => {
-  const d = info({ id: "api", spec: spec({ id: "api", dir: "/srv/api", port: 4000 }) });
-  assert.equal(deployOf(site({ root: "/srv/api" }), [d])?.id, "api");
-  assert.equal(deployOf(site({ root: "/srv/api/public" }), [d])?.id, "api");
-  assert.equal(deployOf(site({ root: null, kind: "proxy", upstream: "http://127.0.0.1:4000/" }), [d])?.id, "api");
-  assert.equal(deployOf(site({ name: "api", root: "/var/www/other" }), [d])?.id, "api");
-  assert.equal(deployOf(site({ root: "/srv/apiary" }), [d]), null);
-  assert.equal(deployOf(site({ root: "/var/www/blog", upstream: "http://127.0.0.1:4001/" }), [d]), null);
-  assert.equal(deployOf(site(), [info({ spec: null })]), null);
+test("a website matches only an exact published directory and compatible runtime", () => {
+  const files = info({spec: spec({serve:"static", dir:"/srv/shop", publishDir:"."})});
+  const php = info({spec: spec({serve:"php-fpm", dir:"/srv/shop", publishDir:"public"})});
+  assert.equal(deployOf(site({root:"/srv/shop/"}), [files]), files);
+  assert.equal(deployOf(site({root:"/srv/shop/assets"}), [files]), null);
+  assert.equal(deployOf(site({root:"/srv/shop/public",kind:"php"}), [files,php]), php);
+  assert.equal(deployOf(site({root:"/srv/shop/public"}), [php]), null);
+  assert.equal(deployOf(site(), [info()]), null);
+  assert.ok(specProblem(spec({owner:"root"})));
 });
 
-test("deploys with no website are the ones to list on their own", () => {
-  const a = info({ id: "shop", spec: spec({ id: "shop", dir: "/var/www/shop" }) });
-  const b = info({ id: "worker", spec: spec({ id: "worker", dir: "/srv/worker", port: null }) });
-  assert.deepEqual(withoutSite([a, b], [site()]).map((d) => d.id), ["worker"]);
-  assert.deepEqual(withoutSite([a, b], []).map((d) => d.id), ["shop", "worker"]);
+test("a persistent link survives renaming and port changes without falling back to a different project", () => {
+  const shop = info({id:"shop",spec:spec({port:3100})});
+  const other = info({id:"other",spec:spec({port:3000})});
+  const linked = site({name:"renamed", deploymentId:"shop", upstream:"http://127.0.0.1:3000"});
+  assert.equal(deployOf(linked,[other,shop]),shop);
+  assert.equal(deployOf(linked,[other]),null);
+  assert.deepEqual(withoutSite([shop,other],[linked]), [other]);
+});
+
+test("legacy projects match by route independent of list order", () => {
+  const parent = info({id:"shop",spec:spec({serve:"static"})});
+  const child = info({id:"docs",spec:spec({serve:"static",appDir:"docs",publishDir:"dist"})});
+  const app = info({id:"api",spec:spec({port:4000})});
+  for (const list of [[parent,child,app],[app,child,parent]]) {
+    assert.equal(deployOf(site({root:"/var/www/shop/docs/dist"}), list),child);
+    assert.equal(deployOf(site({upstream:"http://localhost:4000"}), list),app);
+    assert.equal(deployOf(site({upstream:"http://remote.test:4000"}), list),null);
+    assert.deepEqual(withoutSite(list, []),list);
+  }
+  assert.equal(deployOf(site({upstream:"http://localhost:4000"}),[app,{...app}]),null);
+  assert.equal(deployOf(site(),[info({spec:null})]),null);
+});
+
+test("a free address is the site name and the server's IPv4 address in a sslip.io name", () => {
+  assert.equal(previewName("shop", "203.0.113.7"), "shop.203-0-113-7.sslip.io");
+  assert.equal(previewName(" My_Shop!! ", " 198.51.100.20 "), "my-shop.198-51-100-20.sslip.io");
+  assert.equal(previewName("a".repeat(60), "1.2.3.4"), `${"a".repeat(40)}.1-2-3-4.sslip.io`);
+  for (const ip of ["", "203.0.113", "203.0.113.256", "203.0.113.7.1", "a.b.c.d", "2001:db8::1", "203.0.113.07", "203.0.113.7; rm"]) assert.equal(previewName("shop", ip), null, ip);
+  assert.equal(previewName("---", "1.2.3.4"), null);
+  assert.ok(isFreeName("shop.203-0-113-7.sslip.io") && isFreeName("SHOP.1-2-3-4.SSLIP.IO.") && !isFreeName("shop.example.com") && !isFreeName("sslip.io.example.com"));
+});
+
+test("script and variable limits count UTF-8 bytes", () => {
+  const steps = {...spec().steps, build: "x".repeat(8193)};
+  assert.match(specProblem(spec({steps})) ?? "", /8 KB/);
+  assert.match(envProblem([{name:"LABEL", value:"\u00e9".repeat(2049)}]) ?? "", /4 KB/);
+  assert.equal(envProblem([{name:"LABEL", value:"\u00e9".repeat(2048)}]), null);
 });

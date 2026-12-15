@@ -3,6 +3,7 @@ import type { AppSpec } from "./ops.ts";
 export type SiteKind = "static" | "php" | "proxy";
 
 export interface Site {
+  deploymentId?: string | null;
   id: string;
   server: string;
   name: string;
@@ -18,6 +19,8 @@ export interface Site {
   /** First certificate file the site's config points at. */
   cert: string | null;
   logs?: { file: string; label: string }[];
+  /** the one address allowed to open the site, when it is limited (a free preview address starts out that way) */
+  access?: string | null;
 }
 
 export interface WebServer {
@@ -32,6 +35,7 @@ export interface Sites {
 }
 
 export interface NewSite {
+  deploymentId?: string;
   server: "nginx" | "apache";
   name: string;
   domain: string;
@@ -46,6 +50,17 @@ export interface NewSite {
   installRuntime?: boolean;
   /** serve a folder that is already on the server, such as code a deploy fetched, instead of making a new one */
   root?: string | null;
+  /** open the site only from this address; empty for anyone */
+  allowIp?: string | null;
+}
+
+/** Where the server can be reached from the internet, and where the user is connecting from. */
+export interface Address {
+  ip: string | null;
+  /** only a private network can reach that address */
+  private: boolean;
+  /** the address this app connects from, as the server sees it; null through a jump host */
+  me: string | null;
 }
 
 /** ini: `key = value` with [sections]; eq: same, `#` comments; space: `key value`; directive: `key value;` */

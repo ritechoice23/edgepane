@@ -45,6 +45,8 @@ export interface DeploySpec {
   publishDir: string;
   healthUrl: string;
   steps: Steps;
+  disabledStages?: string[];
+  logRetention?: number;
   autoRollback: boolean;
   autoDeploy: boolean;
   /** minutes between checks of the repository */
@@ -107,6 +109,7 @@ export interface Run {
 }
 
 export interface HistoryRow {
+  logId?: number | null;
   at: number;
   result: RunResult;
   sha: string;
@@ -119,6 +122,7 @@ export interface HistoryRow {
 
 /** One deploy as it stands on the server. */
 export interface DeployInfo {
+  revision?: string;
   id: string;
   spec: DeploySpec | null;
   last: Run | null;
@@ -134,12 +138,16 @@ export interface DeployInfo {
   /** the commit that failed to deploy */
   bad: string;
   checked: number;
+  pauseUntil?: number;
+  verified?: boolean;
+  runnerCurrent?: boolean;
   auto: boolean;
   /** active, inactive, failed, or empty */
   service: string;
 }
 
 export interface DeployInput {
+  revision?: string;
   spec: DeploySpec;
   /** absent keeps what is on the server */
   env?: Pair[];

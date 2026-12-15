@@ -644,6 +644,11 @@ impl Conn {
     }
 
     /// Run `cmd` and turn a non-zero exit into an error carrying stderr.
+    /// This connection runs through a bastion, so the address it was made to is not one the internet sees.
+    pub fn via_jump(&self) -> bool {
+        self._jump.is_some()
+    }
+
     pub async fn run_ok(&self, cmd: &str, sudo: bool) -> Result<String, String> {
         ok_or_stderr(self.run(cmd, sudo, None).await?)
     }
@@ -662,7 +667,12 @@ impl Conn {
     /// `run_job` without ending the job: streams the output as `job-output` events and returns (exit code, error),
     /// so a job made of several steps can share one log and send `job-done` itself.
     pub async fn stream_job(&self, app: &AppHandle, job: &str, cmd: &str, sudo: bool) -> (i64, Option<String>) {
-        let (line, prefix) = self.wrap(cmd, sudo);
+        self.stream_input(app, job, cmd, sudo, None).await
+    }
+
+    pub(crate) async fn stream_input(&self, app: &AppHandle, job: &str, cmd: &str, sudo: bool, input: Option<Vec<u8>>) -> (i64, Option<String>) {
+        let (line, mut prefix) = self.wrap(cmd, sudo);
+        if let Some(data) = input { prefix.extend(data); }
         let stdin = if prefix.is_empty() { None } else { Some(prefix) };
         let emit = |stream: &str, text: String| {
             let _ = app.emit("job-output", json!({ "job": job, "stream": stream, "data": text }));

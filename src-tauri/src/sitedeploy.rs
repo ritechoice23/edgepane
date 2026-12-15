@@ -18,7 +18,7 @@
 //! command line: they are written to files and run with `sh -e`.
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, State, Emitter, Manager};
 
 use crate::commands::{conn, AppState, Res};
 use crate::deploy::{self, as_user, me, prelude, valid_env_name, valid_proc_name, valid_user, EnvVar};
@@ -66,6 +66,8 @@ pub struct DeploySpec {
     /// checked after every deploy; empty checks that the service stays up
     pub health_url: String,
     pub steps: Steps,
+    pub disabled_stages: Vec<String>,
+    pub log_retention: u32,
     pub auto_rollback: bool,
     pub auto_deploy: bool,
     /// minutes between checks of the repository
@@ -93,6 +95,8 @@ impl Default for DeploySpec {
             publish_dir: String::new(),
             health_url: String::new(),
             steps: Steps::default(),
+            disabled_stages: Vec::new(),
+            log_retention: 30,
             auto_rollback: true,
             auto_deploy: false,
             interval_min: 5,
@@ -146,8 +150,12 @@ pub fn check_spec(mut s: DeploySpec) -> Res<DeploySpec> {
     if !valid_path(&s.dir) || s.dir == "/" {
         return Err("The code folder has invalid characters".into());
     }
-    if !valid_user(&s.owner) {
+    if s.owner == "root" || !valid_user(&s.owner) {
         return Err("Invalid account name".into());
+    }
+    if ![10, 30, 50, 100].contains(&s.log_retention) { return Err("Choose a supported log retention count.".into()); }
+    if s.disabled_stages.iter().any(|name| name == "start" || !STAGES.contains(&name.as_str())) {
+        return Err("Only optional deployment stages can be disabled.".into());
     }
     s.repo = s.repo.trim().to_string();
     if !s.repo.is_empty() {
@@ -336,12 +344,49 @@ STAGES=@STAGES@
 # Run again with the output kept, so "last deploy log" can be read later. The log is saved only when the run
 # recorded a result, so a poller that finds nothing new does not replace the log of the last real deploy.
 if [ -z "$EDGEPANE_LOGGED" ]; then
+  command -v flock >/dev/null || { echo "Install flock before deploying."; exit 1; }
+  if [ -z "$EDGEPANE_ENV_CHANGE" ]; then
+    exec 7<"$ST" || exit 1
+    flock -n 7 || { echo "Configuration is being updated."; exit 3; }
+    exec 8>"$ST/env.lock" || exit 1
+    flock -n 8 || { echo "Another deployment or environment change is in progress."; exit 3; }
+  fi
+  exec 9>"$ST/lock" || exit 1
+  flock -n 9 || { echo "Another deploy is already running."; exit 3; }
   EDGEPANE_LOGGED=1; export EDGEPANE_LOGGED
   mkdir -p "$ST" 2>/dev/null
-  BEFORE=$(cat "$ST/last.status" 2>/dev/null)
-  ( umask 077; ( sh "$0" "$@"; echo $? > "$ST/rc" ) 2>&1 | tee "$ST/run.log" )
+  rm -f "$ST/rc" || exit 1
+  BEFORE=$(cat "$ST/last.log-id" 2>/dev/null)
+  # Remove known secret values before they reach either the stream or the retained output.
+  ( umask 077; ( sh "$0" "$@" 7>&- 8>&- 9>&-; echo $? > "$ST/rc" ) 2>&1 |
+    awk -v file="$ST/env" '
+      BEGIN {
+        while ((getline line < file) > 0) {
+          n=index(line,"="); val=substr(line,n+1)
+          if (n && length(val)>=4 && toupper(substr(line,1,n-1)) ~ /(TOKEN|SECRET|PASSWORD|PASSWD|KEY|CREDENTIAL|DATABASE_URL|PRIVATE)/) secrets[++total]=val
+        }
+        close(file)
+      }
+      {
+        for(i=1;i<=total;i++){
+          rest=$0; clean=""
+          while((p=index(rest,secrets[i]))>0){
+            clean=clean substr(rest,1,p-1) "[hidden]"
+            rest=substr(rest,p+length(secrets[i]))
+          }
+          $0=clean rest
+        }
+        print; fflush()
+      }' | tee "$ST/run.log" )
   RC=$(cat "$ST/rc" 2>/dev/null); [ -n "$RC" ] || RC=1
-  [ "$(cat "$ST/last.status" 2>/dev/null)" = "$BEFORE" ] || { cp "$ST/run.log" "$ST/last.log" 2>/dev/null; chmod 600 "$ST/last.log" 2>/dev/null; }
+  if [ "$(cat "$ST/last.log-id" 2>/dev/null)" != "$BEFORE" ]; then
+    umask 077
+    stamp=$(cat "$ST/last.log-id")
+    tail -c 262144 "$ST/run.log" > "$ST/last.log"
+    chmod 600 "$ST/last.log"
+    cp "$ST/last.log" "$ST/output-$stamp.log"
+    ls -t "$ST"/output-*.log | tail -n +@EXPIRE@ | while IFS= read -r old; do rm -f -- "$old"; done
+  fi
   exit "$RC"
 fi
 MODE=${1:-run}
@@ -357,28 +402,42 @@ now() { date +%s; }
 say() { printf '%s\n' "$*"; }
 oneline() { printf '%s' "$1" | tr '|\r\n' '   ' | cut -c1-300; }
 record() {
-  SECS=$(( $(now) - T0 ))
-  printf '%s|%s|%s|%s|%s\n' "$(now)" "$1" "$2" "$SECS" "$(oneline "$3")" > "$ST/last.status"
+  stamp=$(now)
+  SECS=$(( stamp - T0 ))
+  key=$((stamp * 1000))
+  while [ -e "$ST/output-$key.log" ]; do key=$((key+1)); done
+  echo "$key" > "$ST/last.log-id"
+  printf '%s|%s|%s|%s|%s\n' "$stamp" "$1" "$2" "$SECS" "$(oneline "$3")" > "$ST/last.status"
   SUBJ=""
   [ -n "$2" ] && SUBJ=$(oneline "$(git -C "$D" log -1 --format=%s "$2" 2>/dev/null)")
-  printf '%s|%s|%s|%s|%s|%s|%s\n' "$(now)" "$1" "$2" "$PREV" "$SECS" "$TRIG" "$SUBJ" >> "$ST/history.log"
+  printf '%s|%s|%s|%s|%s|%s|%s\n' "$stamp:$key" "$1" "$2" "$PREV" "$SECS" "$TRIG" "$SUBJ" >> "$ST/history.log"
   tail -n 100 "$ST/history.log" > "$ST/history.tmp" 2>/dev/null && mv -f "$ST/history.tmp" "$ST/history.log"
 }
 die() { say "$1"; record fail "${NEW:-$PREV}" "$1"; exit 1; }
 
 mkdir -p "$ST" 2>/dev/null
-exec 9>"$ST/lock"
-if command -v flock >/dev/null 2>&1; then flock -n 9 || { say "Another deploy is already running."; exit 3; }; fi
+
 
 g() {
   if [ -s "$ST/cred" ]; then git -c credential.helper= -c "credential.helper=store --file=$ST/cred" "$@"; else git "$@"; fi
 }
-dirty() { [ -n "$(git status --porcelain --untracked-files=no 2>/dev/null)" ]; }
+dirty() {
+  changes=$(git status --porcelain --untracked-files=no 2>/dev/null) || die "Could not check the working tree."
+  [ -n "$changes" ]
+}
 
 TO=""
 command -v timeout >/dev/null 2>&1 && TO="timeout 900"
 if [ -n "$RT" ] && ! command -v mise >/dev/null 2>&1; then
-  say "Note: mise is not installed, so the server's own $RT is used."
+  tool=${RT%@*}
+  requested=${RT#*@}
+  case "$tool" in python) tool=python3 ;; esac
+  command -v "$tool" >/dev/null || die "Missing $tool. Check Runtime requirements."
+  case "$requested" in
+    latest|lts) say "Using the installed $tool runtime." ;;
+    *) actual=$("$tool" --version 2>&1 | head -1 | sed 's/^[^0-9]*//;s/[^0-9.].*//')
+       case "$actual." in "$requested."*) ;; *) die "Requested runtime $RT is unavailable. Check Runtime requirements." ;; esac ;;
+  esac
 fi
 
 # runfile NAME FILE: run one script in the app folder with the app's environment
@@ -392,7 +451,14 @@ runfile() {
     if [ -n "$RT" ] && command -v mise >/dev/null 2>&1; then exec $TO mise exec "$RT" -- sh -e "$2"; else exec $TO sh -e "$2"; fi
   )
 }
-runstage() { runfile "$1" "$ST/stage-$1.sh"; }
+runstage() {
+  [ -s "$ST/stage-$1.sh" ] || return 0
+  started=$(now)
+  runfile "$1" "$ST/stage-$1.sh"
+  result=$?
+  say "Stage $1 finished in $(( $(now) - started ))s (exit $result)"
+  return "$result"
+}
 
 restart_app() {
   case "$SUP" in
@@ -402,8 +468,12 @@ restart_app() {
       ;;
     pm2)
       say "==> reload $PM2N"
-      if pm2 describe "$PM2N" >/dev/null 2>&1; then pm2 reload "$PM2N" --update-env; else pm2 start "$ST/start.sh" --name "$PM2N" --interpreter sh; fi || return 1
-      pm2 save --force >/dev/null 2>&1
+      if pm2 describe "$PM2N" >/dev/null 2>&1; then
+        pm2 reload "$PM2N" --update-env || return 1
+      else
+        pm2 start "$ST/start.sh" --name "$PM2N" --interpreter sh || return 1
+      fi
+      pm2 save --force >/dev/null 2>&1 || { say "PM2 could not persist the process list."; return 1; }
       ;;
   esac
   return 0
@@ -411,7 +481,7 @@ restart_app() {
 
 health() {
   if [ -n "$HEALTH" ]; then
-    if ! command -v curl >/dev/null 2>&1; then say "curl is not installed, so the health check was skipped."; return 0; fi
+    if ! command -v curl >/dev/null 2>&1; then say "Install curl to verify the configured health check."; return 1; fi
     say "==> health check $HEALTH"
     i=0
     while [ "$i" -lt 10 ]; do
@@ -454,6 +524,16 @@ NEW=$PREV
 
 case "$MODE" in
   restart)
+    if [ "$SUP" = none ]; then
+      [ "$EDGEPANE_ENV_CHANGE" = 1 ] && { say "Variables saved for the next deployment."; exit 0; }
+      say "No managed process to restart."; exit 1
+    fi
+    if [ "$EDGEPANE_ENV_CHANGE" = 1 ] && [ "$SUP" = systemd ] && [ @MANAGED@ = 0 ]; then
+      say "Variables saved for deployment scripts. Update the external service environment separately."; exit 0
+    fi
+    if [ "$EDGEPANE_ENV_CHANGE" = 1 ] && [ "$SUP" = pm2 ] && pm2 describe "$PM2N" >/dev/null 2>&1 && ! pm2 describe "$PM2N" | grep -Fq "$ST/start.sh"; then
+      say "Saved for deployment scripts. This app uses its own PM2 start command and environment."; exit 0
+    fi
     restart_app && health && { say "Done."; exit 0; }
     exit 1
     ;;
@@ -477,6 +557,10 @@ case "$MODE" in
     git reset --keep "$NEW" >/dev/null 2>&1 || die "Could not move to $NEW."
     ;;
   run|auto)
+    if [ "$MODE" = auto ]; then date +%s > "$ST/checked"; fi
+    if [ "$MODE" = auto ] && [ "$(cat "$ST/pause-until" 2>/dev/null || echo 0)" -gt "$(now)" ]; then say "Automatic deployment paused."; exit 0; fi
+    if [ "$MODE" = auto ] && [ ! -f "$ST/verified" ]; then say "Waiting for a successful manual deployment."; exit 0; fi
+    [ "$(git rev-parse --abbrev-ref HEAD)" = "$BR" ] || die "Checked-out branch differs from deployment settings. Switch branches before deploying."
     g fetch --quiet origin "+refs/heads/$BR:refs/remotes/origin/$BR" || die "Could not fetch from the repository. Check that the server is allowed to read it."
     REMOTE=$(git rev-parse "refs/remotes/origin/$BR" 2>/dev/null) || die "The branch $BR was not found on the remote."
     if [ "$MODE" = auto ]; then
@@ -502,10 +586,15 @@ case "$MODE" in
 esac
 
 if build_and_start; then
+  touch "$ST/verified"
   rm -f "$ST/bad.sha"
   [ "$MODE" = rollback ] && printf '%s\n' "$NEW" > "$ST/pinned"
-  runstage after_deploy || say "after_deploy failed, but the deploy itself succeeded."
-  record ok "$NEW" "Deployed"
+  if runstage after_deploy; then
+    record ok "$NEW" "Deployed"
+  else
+    say "After deploy failed. Review the log."
+    record ok "$NEW" "Warning: after deploy failed"
+  fi
   say "Done."
   exit 0
 fi
@@ -517,6 +606,7 @@ if [ "$MODE" != rollback ]; then
   printf '%s\n' "$NEW" > "$ST/bad.sha"
   if [ "$AUTO_ROLLBACK" = 1 ] && [ -n "$PREV" ] && [ "$NEW" != "$PREV" ]; then
     say "Going back to $(printf '%.7s' "$PREV")..."
+    NEW=$PREV
     if git reset --keep "$PREV" >/dev/null 2>&1 && build_and_start; then
       record rolledback "$PREV" "$WHY failed. The previous version is running."
       exit 1
@@ -546,6 +636,8 @@ pub fn run_script(s: &DeploySpec) -> String {
             ("AR", sq(if s.auto_rollback { "1" } else { "0" })),
             ("UNIT", sq(&unit_name(s))),
             ("PM2", sq(&s.pm2_name)),
+            ("MANAGED", if managed_unit(s) { "1".into() } else { "0".into() }),
+            ("EXPIRE", (s.log_retention.clamp(10, 100) + 1).to_string()),
             ("STAGES", sq(&deploy_stages(s))),
             ("PRELUDE", prelude(&s.owner)),
         ],
@@ -616,21 +708,42 @@ pub fn cron_text(s: &DeploySpec) -> String {
 
 /// The root script that writes everything for one site. `env` is written only when given (saving the spec must not
 /// wipe the variables); an empty file is created the first time.
+#[cfg(test)]
 pub fn install_script(s: &DeploySpec, env: Option<&[EnvVar]>) -> String {
+    guarded_install(s, env, "")
+}
+
+fn guarded_install(s: &DeploySpec, env: Option<&[EnvVar]>, guard: &str) -> String {
     let st = state_dir(&s.id);
     let mut t = String::from("set -e\n");
+    t += "command -v sha256sum >/dev/null || { echo 'Install coreutils before setup.'; exit 1; }\n";
+    t += "command -v flock >/dev/null || { echo 'Install flock before setup.'; exit 1; }\n";
+    if s.auto_deploy {
+        t += "systemctl is-active --quiet cron || systemctl is-active --quiet crond || { echo 'Start cron or disable automatic deployment.'; exit 1; }\n";
+    }
+    if !s.health_url.is_empty() {
+        t += "command -v curl >/dev/null || { echo 'Install curl before enabling HTTP checks.'; exit 1; }\n";
+    }
     t += &format!("id -u {o} >/dev/null 2>&1 || {{ echo 'There is no account named '{o}; exit 1; }}\n", o = sq(&s.owner));
+    t += &format!("test \"$(id -u {})\" -gt 0 || exit 1\n", sq(&s.owner));
+    t += &format!("ST={}\n[ ! -L \"$ST\" ] && {{ [ ! -d \"$ST\" ] || [ \"$(stat -c %U \"$ST\")\" = {} ]; }} || {{ echo 'Deployment ownership conflict.'; exit 1; }}\n", sq(&st), sq(&s.owner));
     t += &format!("ST={}\nmkdir -p /var/lib/edgepane \"$ST\"\nchmod 755 /var/lib/edgepane /var/lib/edgepane/deploy \"$ST\"\nchown {} \"$ST\"\n", sq(&st), sq(&s.owner));
-    t += &format!("w() {{ ( umask 077; printf '%s' \"$3\" | base64 -d > \"$ST/$1.new\" && chmod \"$2\" \"$ST/$1.new\" && chown {} \"$ST/$1.new\" && mv -f \"$ST/$1.new\" \"$ST/$1\" ); }}\n", sq(&s.owner));
+    t += "exec 7<\"$ST\"\nflock -n 7 || { echo 'Another operation is in progress.'; exit 1; }\n";
+    t += guard;
+    t += &format!(r#"work=$(mktemp -d /var/lib/edgepane/.config.XXXXXXXX)
+w() {{ ( umask 077; printf '%s' "$3" | base64 -d > "$work/new" && chmod "$2" "$work/new" && chown {} "$work/new" && mv -fT "$work/new" "$ST/$1" ); }}
+trap 'rm -f "$work/new"; rmdir "$work"' EXIT
+"#, sq(&s.owner));
+    t += "if [ ! -f \"$ST/verified\" ] && grep -q '^[0-9]*|ok|' \"$ST/last.status\" 2>/dev/null; then w verified 600 ''; fi\n";
     let spec_json = serde_json::to_string(s).unwrap_or_default();
-    t += &format!("w spec.json 644 {}\n", sq(&b64(&spec_json)));
+    let spec_write = format!("w spec.json 644 {}\n", sq(&b64(&spec_json)));
     t += &format!("w dir 644 {}\n", sq(&b64(&format!("{}\n", s.dir))));
     t += &format!("w unit 644 {}\n", sq(&b64(&format!("{}\n", if s.supervisor == "systemd" { unit_name(s) } else { String::new() }))));
     t += &format!("w run.sh 755 {}\n", sq(&b64(&run_script(s))));
     let mut steps = s.steps.clone();
     for (name, text) in step_slots(&mut steps) {
         let file = format!("stage-{name}.sh");
-        if text.is_empty() {
+        if text.is_empty() || s.disabled_stages.iter().any(|n| n == name) {
             t += &format!("rm -f \"$ST\"/{file}\n");
         } else {
             t += &format!("w {file} 644 {}\n", sq(&b64(&format!("{text}\n"))));
@@ -674,6 +787,7 @@ pub fn install_script(s: &DeploySpec, env: Option<&[EnvVar]>) -> String {
     } else {
         t += &format!("rm -f {}\n", sq(&cron));
     }
+    t += &spec_write;
     t += &format!("echo 'Deploys are set up for {}.'\n", s.id);
     t
 }
@@ -710,6 +824,7 @@ pub struct Run {
 #[derive(Serialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct HistoryRow {
+    pub log_id: Option<u64>,
     pub at: i64,
     pub result: String,
     pub sha: String,
@@ -723,6 +838,7 @@ pub struct HistoryRow {
 #[derive(Serialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct DeployInfo {
+    pub revision: String,
     pub id: String,
     pub spec: Option<DeploySpec>,
     pub last: Option<Run>,
@@ -738,26 +854,46 @@ pub struct DeployInfo {
     /// the commit that failed to deploy
     pub bad: String,
     pub checked: i64,
+    pub pause_until: i64,
+    pub verified: bool,
+    pub runner_current: bool,
     pub auto: bool,
     /// the service's state: active, inactive, failed, or empty
     pub service: String,
 }
+
+const READ_GIT: &str = r##"repo_git() {
+  if [ "$(id -u)" = 0 ]; then
+    account=$(stat -c %U -- "$2") || return 1
+    case "$account" in ""|-*|*[!a-zA-Z0-9_-]*) return 1 ;; esac
+    [ "$(id -u "$account")" -gt 0 ] || return 1
+    runuser -u "$account" -- git -c core.fsmonitor=false -c core.hooksPath=/dev/null "$@"
+  else
+    git -c core.fsmonitor=false -c core.hooksPath=/dev/null "$@"
+  fi
+}
+"##;
 
 const STATUS_SCRIPT: &str = r##"B=/var/lib/edgepane/deploy
 for d in "$B"/*/; do
   [ -f "${d}spec.json" ] || continue
   id=$(basename "$d")
   echo "@@D|$id"
-  echo "@@J|$(tr -d '\n' < "${d}spec.json")"
+  json=$(cat "$d/spec.json") || continue
+  echo "@@Q|$(printf '%s' "$json" | sha256sum | cut -d' ' -f1)"
+  printf '@@J|%s\n' "$json"
   D=$(cat "${d}dir" 2>/dev/null)
   echo "@@L|$(cat "${d}last.status" 2>/dev/null)"
-  tail -n 30 "${d}history.log" 2>/dev/null | while IFS= read -r l; do echo "@@H|$l"; done
+  tail -n 100 "${d}history.log" 2>/dev/null | while IFS= read -r l; do echo "@@H|$l"; done
   [ -f "${d}pinned" ] && echo "@@P|$(cat "${d}pinned")"
   [ -f "${d}bad.sha" ] && echo "@@B|$(cat "${d}bad.sha")"
+  grep -q 'last.log-id' "${d}run.sh" 2>/dev/null && echo "@@R|1"
+  [ -f "${d}verified" ] && echo "@@V|1"
+  [ -f "${d}pause-until" ] && echo "@@T|$(cat "${d}pause-until")"
   [ -f "${d}checked" ] && echo "@@K|$(cat "${d}checked")"
   [ -f "/etc/cron.d/edgepane-deploy-$id" ] && echo "@@A|1"
   if [ -n "$D" ] && [ -d "$D" ]; then
-    echo "@@G|$(git -c safe.directory='*' -C "$D" rev-parse HEAD 2>/dev/null)|$(git -c safe.directory='*' -C "$D" rev-parse --abbrev-ref HEAD 2>/dev/null)|$(git -c safe.directory='*' -C "$D" status --porcelain --untracked-files=no 2>/dev/null | wc -l | tr -d ' ')|$(git -c safe.directory='*' -C "$D" log -1 --format=%s 2>/dev/null | tr '|' ' ')"
+    echo "@@G|$(repo_git -C "$D" rev-parse HEAD 2>/dev/null)|$(repo_git -C "$D" rev-parse --abbrev-ref HEAD 2>/dev/null)|$(repo_git -C "$D" status --porcelain --untracked-files=no 2>/dev/null | wc -l | tr -d ' ')|$(repo_git -C "$D" log -1 --format=%s 2>/dev/null | tr '|' ' ')"
   fi
   u=$(cat "${d}unit" 2>/dev/null)
   [ -n "$u" ] && echo "@@U|$(systemctl is-active "$u" 2>/dev/null)"
@@ -780,7 +916,8 @@ pub fn parse_status(out: &str) -> Vec<DeployInfo> {
         }
         let Some(cur) = v.last_mut() else { continue };
         match k {
-            "J" => cur.spec = serde_json::from_str(val).ok(),
+            "Q" => cur.revision = val.trim().into(),
+            "J" => cur.spec = serde_json::from_str::<DeploySpec>(val).ok().filter(|s| s.id == cur.id),
             "L" => {
                 let f = pipe_fields(val, 5);
                 if f.len() == 5 {
@@ -791,11 +928,15 @@ pub fn parse_status(out: &str) -> Vec<DeployInfo> {
                 let f = pipe_fields(val, 7);
                 if f.len() == 7 {
                     // the file is oldest first; put the newest first
-                    cur.history.insert(0, HistoryRow { at: f[0].parse().unwrap_or(0), result: f[1].into(), sha: f[2].into(), prev: f[3].into(), secs: f[4].parse().unwrap_or(0), trigger: f[5].into(), subject: f[6].trim().into() });
+                    let (at, key) = f[0].split_once(':').unwrap_or((f[0], ""));
+                    cur.history.insert(0, HistoryRow { log_id: key.parse().ok(), at: at.parse().unwrap_or(0), result: f[1].into(), sha: f[2].into(), prev: f[3].into(), secs: f[4].parse().unwrap_or(0), trigger: f[5].into(), subject: f[6].trim().into() });
                 }
             }
             "P" => cur.pinned = val.trim().into(),
             "B" => cur.bad = val.trim().into(),
+            "R" => cur.runner_current = true,
+            "V" => cur.verified = true,
+            "T" => cur.pause_until = val.trim().parse().unwrap_or(0),
             "K" => cur.checked = val.trim().parse().unwrap_or(0),
             "A" => cur.auto = true,
             "G" => {
@@ -868,7 +1009,7 @@ fi
 "##;
 
 const INSPECT_REPO: &str = r##"[ -d "$R" ] || { echo '@@ERR|That folder does not exist.'; exit 0; }
-G="git -c safe.directory=*"
+G=repo_git
 T=$($G -C "$R" rev-parse --show-toplevel 2>/dev/null)
 BASE=${T:-$R}
 echo "@@OWNER|$(stat -c %U "$BASE" 2>/dev/null)"
@@ -888,6 +1029,7 @@ fn inspect_script(root: &str, port: Option<u16>, app_dir: &str, nonce: &str) -> 
     if let Some(p) = port {
         t += &INSPECT_PROC.replace("@PORT@", &p.to_string());
     }
+    t += READ_GIT;
     t += INSPECT_REPO;
     // a site inside the repository: its files are read from that folder, and a missing one is reported
     if !app_dir.is_empty() {
@@ -975,6 +1117,7 @@ pub(crate) fn audit(state: &AppState, id: &str, action: &str, target: &str, ok: 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeployInput {
+    pub revision: Option<String>,
     pub spec: DeploySpec,
     /// the environment; absent keeps what is on the server
     #[serde(default)]
@@ -985,7 +1128,7 @@ pub struct DeployInput {
 #[tauri::command]
 pub async fn deploy_status(state: State<'_, AppState>, id: String) -> Res<Vec<DeployInfo>> {
     let c = conn(&state, &id)?;
-    let out = c.run_ok(STATUS_SCRIPT, false).await.unwrap_or_default();
+    let out = c.run_ok(&format!("{READ_GIT}{STATUS_SCRIPT}"), false).await?;
     Ok(parse_status(&out))
 }
 
@@ -1002,15 +1145,45 @@ pub async fn site_inspect(state: State<'_, AppState>, id: String, root: String, 
     Ok(parse_inspect(&out, &nonce))
 }
 
+// Send scripts over stdin and record the actual outcome.
+pub(crate) fn launch(app: AppHandle, id: String, job: String, c: std::sync::Arc<crate::ssh::Conn>, action: &str, target: &str, script: String, sudo: bool) {
+    let action = action.to_owned();
+    let target = target.to_owned();
+    tokio::spawn(async move {
+        let (code, error) = c.stream_input(&app, &job, "sh -s", sudo, Some(script.into_bytes())).await;
+        audit(&app.state::<AppState>(), &id, &action, &target, code == 0, &format!("exit {code}"));
+        let _ = app.emit("job-done", serde_json::json!({ "job": job, "code": code, "error": error }));
+    });
+}
+
 /// Install or change the deploy for a site: the files, the service and its permission, and the poller.
 #[tauri::command]
 pub async fn deploy_save(app: AppHandle, state: State<'_, AppState>, id: String, job: String, input: DeployInput) -> Res<()> {
     let spec = check_spec(input.spec)?;
     let env = input.env.map(|e| check_env(e, spec.port)).transpose()?;
     let c = conn(&state, &id)?;
-    let script = install_script(&spec, env.as_deref());
-    audit(&state, &id, "Saved a deploy", &format!("{} ({}, {})", spec.id, spec.framework, spec.serve), true, "");
-    tokio::spawn(async move { c.run_job(&app, &job, &script, true).await });
+    if spec.repo.starts_with("https://") && spec.repo != strip_credentials(&spec.repo) {
+        return Err("Use a connected account instead of embedding credentials in the repository address.".into());
+    }
+    let guard = match input.revision {
+        Some(hash) if hash.len() == 64 && hash.bytes().all(|c| c.is_ascii_hexdigit()) => format!(
+            "old=$(cat \"$ST/spec.json\") || exit 1\n[ \"$(printf '%s' \"$old\" | sha256sum | cut -d' ' -f1)\" = {} ] || {{ echo 'Settings changed. Reload and compare before saving.'; exit 1; }}\n", sq(&hash)),
+        Some(_) => return Err("Could not verify the settings revision. Refresh and check sha256sum on the server.".into()),
+        None => "[ ! -e \"$ST/spec.json\" ] || { echo 'A project with this name already exists. Refresh the list.'; exit 1; }\n".into(),
+    };
+    let script = guarded_install(&spec, env.as_deref(), &guard);
+    launch(app, id, job, c, "Save deployment", &spec.id, script, true);
+    Ok(())
+}
+
+/// Verify the actual owner of the state directory before switching identity.
+pub(crate) async fn verify_owner(c: &crate::ssh::Conn, site: &str, owner: &str) -> Res<()> {
+    if !valid_site_id(site) || !valid_user(owner) || owner == "root" {
+        return Err("A non-root website account is required.".into());
+    }
+    let st = sq(&state_dir(site));
+    let user = sq(owner);
+    c.run_ok(&format!("u=$(id -u {user}) && [ \"$u\" -gt 0 ] && [ ! -L {st} ] && [ \"$(stat -c %u {st})\" = \"$u\" ] || {{ echo 'Website account changed. Refresh and check ownership.' >&2; exit 1; }}"), false).await?;
     Ok(())
 }
 
@@ -1018,15 +1191,29 @@ async fn run_mode(app: AppHandle, state: &State<'_, AppState>, id: String, job: 
     if !valid_site_id(&site) {
         return Err("Invalid site name".into());
     }
-    if !valid_user(&owner) {
+    if owner == "root" || !valid_user(&owner) {
         return Err("Invalid account name".into());
     }
     let c = conn(state, &id)?;
+    verify_owner(&c, &site, &owner).await?;
     let m = me(&id, &c).await?;
     let script = format!("{}/run.sh {args}", sq(&state_dir(&site)));
-    audit(state, &id, action, &site, true, "");
     let (full, sudo) = as_user(&m.user, &owner, &script);
-    tokio::spawn(async move { c.run_job(&app, &job, &full, sudo).await });
+    launch(app, id, job, c, action, &site, full, sudo);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn deploy_pause(state: State<'_, AppState>, id: String, site: String, owner: String, minutes: u32) -> Res<()> {
+    if !matches!(minutes, 0 | 60 | 1440) { return Err("Invalid pause duration".into()); }
+    let c = conn(&state, &id)?;
+    verify_owner(&c, &site, &owner).await?;
+    let m = me(&id, &c).await?;
+    let file = sq(&format!("{}/pause-until", state_dir(&site)));
+    let command = format!("grep -q pause-until {} || {{ echo 'Update the deployment runner in Settings first.' >&2; exit 1; }}; echo $(( $(date +%s) + {} )) > {file}", sq(&format!("{}/run.sh", state_dir(&site))), minutes * 60);
+    let (full, sudo) = as_user(&m.user, &owner, &command);
+    c.run_ok(&full, sudo).await?;
+    audit(&state, &id, "Change automatic deployment pause", &site, true, &format!("{minutes} minutes"));
     Ok(())
 }
 
@@ -1077,42 +1264,78 @@ pub async fn deploy_env_get(state: State<'_, AppState>, id: String, site: String
         return Err("Invalid site name".into());
     }
     let c = conn(&state, &id)?;
+    verify_owner(&c, &site, &owner).await?;
     let m = me(&id, &c).await?;
-    let (full, sudo) = as_user(&m.user, &owner, &format!("cat {} 2>/dev/null || true", sq(&format!("{}/env", state_dir(&site)))));
-    Ok(parse_env_file(&c.run_ok(&full, sudo).await?))
+    let (full, sudo) = as_user(&m.user, &owner, &format!("cat -- {}", sq(&format!("{}/env", state_dir(&site)))));
+    let raw = c.run_ok(&full, sudo).await?;
+    let vars = parse_env_file(&raw);
+    if env_file(&vars) != raw { return Err("Environment file changed format. Review it before editing.".into()); }
+    check_env(vars, None)
 }
 
 /// The output of the last deploy that finished with a result (the end of it, up to 80 KB).
 #[tauri::command]
-pub async fn deploy_log(state: State<'_, AppState>, id: String, site: String, owner: String) -> Res<String> {
+pub async fn deploy_log(state: State<'_, AppState>, id: String, site: String, owner: String, at: Option<u64>) -> Res<String> {
     if !valid_site_id(&site) || !valid_user(&owner) {
         return Err("Invalid site name".into());
     }
     let c = conn(&state, &id)?;
+    verify_owner(&c, &site, &owner).await?;
     let m = me(&id, &c).await?;
-    let (full, sudo) = as_user(&m.user, &owner, &format!("tail -c 80000 {} 2>/dev/null || true", sq(&format!("{}/last.log", state_dir(&site)))));
+    let file = at.map(|stamp| format!("output-{stamp}.log")).unwrap_or_else(|| "last.log".into());
+    let path = sq(&format!("{}/{file}", state_dir(&site)));
+    let (full, sudo) = as_user(&m.user, &owner, &format!("tail -c 262144 {path} 2>/dev/null || {{ echo 'No retained log for this deployment.' >&2; exit 1; }}"));
     c.run_ok(&full, sudo).await
 }
 
 /// Replace the environment and restart the app so it picks the change up.
 #[tauri::command]
-pub async fn deploy_env_set(app: AppHandle, state: State<'_, AppState>, id: String, job: String, site: String, owner: String, port: Option<u16>, env: Vec<EnvVar>) -> Res<()> {
+pub async fn deploy_env_set(app: AppHandle, state: State<'_, AppState>, id: String, job: String, site: String, owner: String, port: Option<u16>, env: Vec<EnvVar>, expected: Vec<EnvVar>) -> Res<()> {
     if !valid_site_id(&site) || !valid_user(&owner) {
         return Err("Invalid site name".into());
     }
     let env = check_env(env, port)?;
     let c = conn(&state, &id)?;
+    verify_owner(&c, &site, &owner).await?;
     let st = state_dir(&site);
-    let o = sq(&owner);
-    let script = format!(
-        "set -e\nST={st}\n[ -d \"$ST\" ] || {{ echo 'This site has no deploy set up.'; exit 1; }}\nw() {{ ( umask 077; printf '%s' \"$2\" | base64 -d > \"$ST/$1.new\" && chmod 600 \"$ST/$1.new\" && chown {o} \"$ST/$1.new\" && mv -f \"$ST/$1.new\" \"$ST/$1\" ); }}\nw env {a}\nw env.sh {b}\necho 'Environment saved.'\n(cd / && su -s /bin/sh -c {run} {o}) || true\n",
-        st = sq(&st),
-        a = sq(&b64(&env_file(&env))),
-        b = sq(&b64(&env_sh(&env))),
-        run = sq(&format!("{}/run.sh restart", sq(&st))),
-    );
-    audit(&state, &id, "Changed the environment of a deployed app", &site, true, &format!("{} variables", env.len()));
-    tokio::spawn(async move { c.run_job(&app, &job, &script, true).await });
+    let script = format!(r#"set -eu
+umask 077
+cd {}
+command -v flock >/dev/null || exit 1
+exec 7<.
+flock -n 7 || exit 1
+exec 8>env.lock
+flock -n 8 || exit 1
+grep -q 'last.log-id' run.sh || {{ echo 'Update the deployment runner in Settings first.'; exit 1; }}
+printf '%s' {} | base64 -d | cmp -s - env || {{ echo 'Environment changed since loading. Reload and compare your changes.'; exit 1; }}
+export EDGEPANE_ENV_CHANGE=1
+tmp=$(mktemp -d ./change.XXXXXXXX)
+cp env "$tmp/env" && cp env.sh "$tmp/env.sh" || exit 1
+cleanup() {{ rm -f "$tmp/env" "$tmp/env.sh" "$tmp/new" "$tmp/new.sh"; rmdir "$tmp"; }}
+restore() {{
+  trap - EXIT INT TERM HUP
+  mv -f "$tmp/env" env
+  mv -f "$tmp/env.sh" env.sh
+  echo 'Activation failed. Previous variables restored.'
+  ./run.sh restart || echo 'Recovery restart failed. Check Runtime immediately.'
+  cleanup
+  exit 1
+}}
+printf '%s' {} | base64 -d > "$tmp/new"
+printf '%s' {} | base64 -d > "$tmp/new.sh"
+trap restore EXIT INT TERM HUP
+mv -f "$tmp/new" env
+mv -f "$tmp/new.sh" env.sh
+./run.sh restart
+trap - EXIT INT TERM HUP
+cleanup
+echo 'Environment saved.' "#, sq(&st), sq(&b64(&env_file(&expected))), sq(&b64(&env_file(&env))), sq(&b64(&env_sh(&env))));
+    let m = me(&id, &c).await?;
+    let sudo = m.user != owner;
+    let script = if sudo {
+        format!("su -s /bin/sh -c 'sh -s' {} <<'EP_ENV_SCRIPT'\n{script}\nEP_ENV_SCRIPT\n", sq(&owner))
+    } else { script };
+    launch(app, id, job, c, "Update environment", &site, script, sudo);
     Ok(())
 }
 
@@ -1127,7 +1350,7 @@ pub fn clone_script(repo: &str, branch: &str, dir: &str, owner: &str, cred: Opti
         "{trap}set -e
 D={d}
 id -u {o} >/dev/null 2>&1 || {{ echo 'There is no account named '{o}; exit 1; }}
-if [ -d \"$D/.git\" ]; then echo 'The folder already holds a repository, so it is used as it is.'; exit 0; fi
+if [ -d \"$D/.git\" ]; then echo 'The folder already holds a repository. Select that folder to adopt it instead.'; exit 1; fi
 if [ -e \"$D\" ] && [ -n \"$(ls -A \"$D\" 2>/dev/null)\" ]; then echo 'The folder is not empty, so nothing was cloned into it.'; exit 1; fi
 mkdir -p \"$D\"
 chown {o} \"$D\"
@@ -1144,18 +1367,21 @@ echo 'Done.'
 /// `account` is a connected GitHub account: its token is used for this clone only (a temporary file the server
 /// makes and removes), and the repository must be on GitHub.
 #[tauri::command]
-pub async fn deploy_clone(app: AppHandle, state: State<'_, AppState>, id: String, job: String, repo: String, branch: String, dir: String, owner: String, account: Option<String>) -> Res<()> {
+pub async fn deploy_clone(app: AppHandle, state: State<'_, AppState>, id: String, job: String, repo: String, branch: String, dir: String, owner: String, account: Option<String>, isolated: Option<bool>) -> Res<()> {
     let repo = repo.trim().to_string();
     if repo.is_empty() {
         return Err("Enter the repository address".into());
     }
     deploy::check_repo(&repo)?;
+    if repo.starts_with("https://") && repo != strip_credentials(&repo) {
+        return Err("Remove embedded credentials and choose a connected account.".into());
+    }
     let branch = branch.trim().to_string();
     deploy::check_branch(&branch)?;
     if !valid_path(&dir) || dir == "/" {
         return Err("The folder has invalid characters".into());
     }
-    if !valid_user(&owner) {
+    if owner == "root" || !valid_user(&owner) {
         return Err("Invalid account name".into());
     }
     let account = account.filter(|a| !a.is_empty());
@@ -1163,9 +1389,27 @@ pub async fn deploy_clone(app: AppHandle, state: State<'_, AppState>, id: String
         return Err("A connected GitHub account can only be used with a repository on github.com.".into());
     }
     let c = conn(&state, &id)?;
-    let cred = match &account {
-        Some(a) => {
-            let line = crate::gitprovider::cred_line(&crate::gitprovider::token_for(&state, a)?)?;
+    let credential = account.as_ref().map(|a| {
+        crate::gitprovider::cred_line(&crate::gitprovider::token_for(&state, a)?)
+    }).transpose()?;
+    if isolated.unwrap_or(false) {
+        if !owner.starts_with("ep-") || owner.len() > 32 || !owner.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') {
+            return Err("Invalid isolated account".into());
+        }
+        let provision = format!(r#"set -eu
+D={}
+U={}
+command -v git >/dev/null || {{ echo "Install Git before setup." >&2; exit 1; }}
+if [ -L "$D" ] || {{ [ -e "$D" ] && {{ [ ! -d "$D" ] || [ -n "$(ls -A "$D")" ]; }}; }}; then echo "Choose an empty project folder." >&2; exit 1; fi
+if id "$U" >/dev/null 2>&1; then echo "Account already exists. Reopen the setup to generate another." >&2; exit 1; fi
+useradd --system --create-home --user-group --shell /usr/sbin/nologin "$U"
+"#, sq(&dir), sq(&owner));
+        c.run_ok(&provision, true).await?;
+        audit(&state, &id, "Created isolated website account", &owner, true, "");
+    }
+    c.run_ok(&format!("test \"$(id -u {})\" -gt 0 || {{ echo 'Choose an existing non-root account.' >&2; exit 1; }}", sq(&owner)), false).await?;
+    let cred = match credential {
+        Some(line) => {
             let o = c.run(&crate::gitprovider::temp_cred_script(&owner)?, true, Some(line.into_bytes())).await?;
             match (o.code, crate::gitprovider::temp_cred_path(&o.stdout)) {
                 (Some(0), Some(p)) => Some(p),
@@ -1175,8 +1419,7 @@ pub async fn deploy_clone(app: AppHandle, state: State<'_, AppState>, id: String
         None => None,
     };
     let script = clone_script(&repo, &branch, &dir, &owner, cred.as_deref());
-    audit(&state, &id, "Cloned a repository", &format!("{} into {dir}", strip_credentials(&repo)), true, if account.is_some() { "with a connected account" } else { "" });
-    tokio::spawn(async move { c.run_job(&app, &job, &script, true).await });
+    launch(app, id, job, c, "Clone repository", &dir, script, true);
     Ok(())
 }
 
@@ -1185,8 +1428,7 @@ pub async fn deploy_clone(app: AppHandle, state: State<'_, AppState>, id: String
 pub async fn deploy_remove(app: AppHandle, state: State<'_, AppState>, id: String, job: String, site: String) -> Res<()> {
     let script = remove_script(&site)?;
     let c = conn(&state, &id)?;
-    audit(&state, &id, "Removed a deploy setup", &site, true, "");
-    tokio::spawn(async move { c.run_job(&app, &job, &script, true).await });
+    launch(app, id, job, c, "Remove deployment", &site, script, true);
     Ok(())
 }
 
@@ -1443,13 +1685,41 @@ mod tests {
     }
 
     #[test]
+    fn retained_logs_have_distinct_keys_and_support_legacy_history() {
+        let parsed = parse_status("@@D|shop\n@@H|123|ok|abc||0|run|first\n@@H|123:123001|ok|abc||0|run|next\n");
+        assert_eq!(parsed[0].history[0].at, 123);
+        assert_eq!(parsed[0].history[0].log_id, Some(123001));
+        assert_eq!(parsed[0].history[1].log_id, None);
+    }
+
+    #[test]
+    fn settings_guard_precedes_writes_and_disabled_scripts_are_preserved() {
+        let mut s = spec();
+        s.disabled_stages.push("build".into());
+        s.log_retention = 10;
+        let t = guarded_install(&s, None, "verify_revision\n");
+        assert!(t.find("verify_revision").unwrap() < t.find("w dir 644").unwrap());
+        assert!(t.contains("rm -f \"$ST\"/stage-build.sh"));
+        assert!(run_script(&s).contains("tail -n +11"));
+        assert_eq!(check_spec(s.clone()).unwrap().steps.build, "npm run build");
+        s.disabled_stages.push("start".into());
+        assert!(check_spec(s).is_err());
+    }
+
+    #[test]
     fn the_scripts_parse_as_shell() {
+        assert!(check_spec(DeploySpec { owner: "root".into(), ..spec() }).is_err());
+        let runner = run_script(&spec());
+        assert!(runner.find("flock -n 9").unwrap() < runner.find("tee ").unwrap());
+        assert!(runner.contains("Waiting for a successful manual deployment"));
+        assert!(runner.contains("output-$stamp.log"));
+        assert!(!runner.contains("health check was skipped"));
         for (label, s) in [
             ("systemd", spec()),
             ("pm2", DeploySpec { supervisor: "pm2".into(), ..spec() }),
             ("static", DeploySpec { serve: "static".into(), supervisor: "none".into(), runtime: String::new(), ..spec() }),
             ("container", DeploySpec { serve: "container".into(), supervisor: "none".into(), ..spec() }),
-            ("root", DeploySpec { owner: "root".into(), ..spec() }),
+
             ("health", DeploySpec { health_url: "https://example.com/up".into(), ..spec() }),
         ] {
             let s = check_spec(s).unwrap();
@@ -1457,7 +1727,7 @@ mod tests {
             sh_ok(&format!("start.sh ({label})"), &start_script(&s));
             sh_ok(&format!("install ({label})"), &install_script(&s, Some(&[EnvVar { name: "A".into(), value: "it's".into() }])));
         }
-        sh_ok("status", STATUS_SCRIPT);
+        sh_ok("status", &format!("{READ_GIT}{STATUS_SCRIPT}"));
         sh_ok("inspect", &inspect_script("/var/www/shop", Some(3000), "", "n0nce"));
         sh_ok("inspect without a port", &inspect_script("/var/www/shop", None, "", "n0nce")
         );
@@ -1469,8 +1739,9 @@ mod tests {
     #[test]
     fn a_deploy_runs_end_to_end_and_goes_back_when_the_build_fails() {
         let have = |c: &str| std::process::Command::new("sh").arg("-c").arg(format!("command -v {c}")).output().map(|o| o.status.success()).unwrap_or(false);
-        if !have("git") {
-            eprintln!("skipped: git is not available here");
+        if !have("git") || !have("flock") {
+            assert!(!cfg!(target_os = "linux"), "Linux runner tests require git and flock");
+            eprintln!("skipped: missing git or flock");
             return;
         }
         let tmp = tempfile::tempdir().unwrap();
@@ -1497,6 +1768,15 @@ mod tests {
         assert!(o.contains("Already at the latest commit") && o.contains("built"), "{o}");
         assert!(std::fs::read_to_string(format!("{st}/last.status")).unwrap().contains("|ok|"));
         assert!(std::fs::read_to_string(format!("{st}/last.log")).unwrap().contains("built"), "the output of the deploy is kept");
+
+        let first = std::fs::read_to_string(format!("{st}/last.log-id")).unwrap();
+        let (code, log) = run(&root, &format!("sh {root}/run.sh run"));
+        assert_eq!(code, 0, "{log}");
+        let second = std::fs::read_to_string(format!("{st}/last.log-id")).unwrap();
+        assert_ne!(first, second);
+        for key in [first, second] {
+            assert!(std::fs::read_to_string(format!("{st}/output-{}.log", key.trim())).unwrap().contains("Stage build finished"));
+        }
 
         // a new commit whose build fails is rolled back, and not tried again by the poller
         let (c, o) = run(&root, &format!("set -e\ncd origin_work\nrm build.flag\necho v2 > f.txt\n{git} add -A\n{git} commit -qm two\n"));
@@ -1530,8 +1810,9 @@ mod tests {
     #[test]
     fn a_deploy_runs_its_stages_in_the_site_folder() {
         let have = |c: &str| std::process::Command::new("sh").arg("-c").arg(format!("command -v {c}")).output().map(|o| o.status.success()).unwrap_or(false);
-        if !have("git") {
-            eprintln!("skipped: git is not available here");
+        if !have("git") || !have("flock") {
+            assert!(!cfg!(target_os = "linux"), "Linux runner tests require git and flock");
+            eprintln!("skipped: missing git or flock");
             return;
         }
         let tmp = tempfile::tempdir().unwrap();

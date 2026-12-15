@@ -10,7 +10,7 @@ interface Props {
   ctx: Ctx;
   info: DeployInfo;
   onRollback: (row: HistoryRow) => void;
-  onLog: () => void;
+  onLog: (at?: number) => void;
 }
 
 /** Every deploy this server remembers, newest first. */
@@ -18,57 +18,55 @@ export default function History({ ctx, info, onRollback, onLog }: Props) {
   const [menu, setMenu] = useState<{ x: number; y: number; row: HistoryRow; i: number } | null>(null);
   const rows = info.history;
 
-  // A commit can be returned to when it was deployed well once and is not the one running now.
-  const canBack = (r: HistoryRow) => r.sha !== "" && r.sha !== info.head && r.result !== "fail";
+  const [filter, setFilter] = useState("");
+  const [selected, setSelected] = useState("");
+  const keyOf = (r: HistoryRow) => [r.logId ?? r.at, r.sha, r.trigger, r.result].join(":");
+  const visible = rows.filter(r => !filter || r.result === filter);
+  const active = visible.find(r => keyOf(r) === selected) ?? visible[0];
+  const current = rows.find(r => r.sha && r.sha === info.head && r.result === "ok");
+  const canBack = (r: HistoryRow) => !!r.sha && r.sha !== info.head && r.result === "ok";
 
-  if (rows.length === 0) return <div className="empty-state dp-pad"><h3>No deploys yet</h3><p>Use Deploy in the toolbar to run the first one.</p></div>;
+  if (!rows.length) return <div className="empty-state dp-pad"><h3>No deployments yet</h3><p>Choose Deploy to run the first one.</p></div>;
 
   return (
     <div className="dp-hist">
-      <table className="table dp-table">
-        <thead>
-          <tr>
-            <th style={{ width: 120 }}>Result</th>
-            <th style={{ width: 84 }}>Commit</th>
-            <th>Message</th>
-            <th style={{ width: 92 }}>Started by</th>
-            <th style={{ width: 64 }}>Took</th>
-            <th style={{ width: 96 }}>When</th>
-            <th style={{ width: 96 }} />
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((r, i) => (
-            <tr
-              key={`${r.at}-${i}`}
-              className={r.sha === info.head && r.result !== "fail" ? "dp-live" : ""}
-              onContextMenu={(e) => {
-                e.preventDefault();
-                setMenu({ x: e.clientX, y: e.clientY, row: r, i });
-              }}
-            >
-              <td>
-                <span className={`dot ${resultTone(r.result)}`} aria-hidden="true" /> {resultLabel(r.result)}
-                {r.sha === info.head && r.result !== "fail" && <span className="pill ok dp-now">live</span>}
-              </td>
-              <td className="mono">{shortSha(r.sha)}</td>
-              <td className="dp-trunc" title={r.subject}>
-                {r.subject || <span className="muted">No message</span>}
-              </td>
-              <td>{triggerLabel(r.trigger)}</td>
-              <td>{duration(r.secs)}</td>
-              <td title={dateTime(r.at)}>{ago(r.at)}</td>
-              <td className="dp-rowact">
-                {canBack(r) && (
-                  <button className="btn sm ghost" disabled={ctx.busy} onClick={() => onRollback(r)} title="Put this version back">
-                    Roll back
-                  </button>
-                )}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      <div className="dp-stage-head">
+        <h3>Deployments</h3>
+        <span className="grow" />
+        <select aria-label="Filter deployments" value={filter} onChange={e => setFilter(e.target.value)}>
+          <option value="">All results</option>
+          {["ok", "fail", "rolledback"].map(result => <option key={result} value={result}>{resultLabel(result)}</option>)}
+        </select>
+      </div>
+      {!active ? <p className="muted">No deployments match this filter.</p> :
+        <div className="dp-runs">
+          <div className="set-card">
+            {visible.map((r, i) => (
+              <button key={keyOf(r) + i} className="dp-run" aria-pressed={r === active}
+                onClick={() => setSelected(keyOf(r))}
+                onContextMenu={e => {
+                  e.preventDefault();
+                  setSelected(keyOf(r));
+                  setMenu({ x: e.clientX, y: e.clientY, row: r, i: rows.indexOf(r) });
+                }}>
+                <span className={`pill ${resultTone(r.result)}`}>{resultLabel(r.result)}</span>
+                <span className="mono">{shortSha(r.sha)}</span>
+                {r === current && <b>Current</b>}
+                <span className="grow" />
+                <span title={dateTime(r.at)}>{ago(r.at)}</span>
+                <span className="dp-trunc muted">{r.subject || "No message"}</span>
+              </button>
+            ))}
+          </div>
+          <div className="set-card dp-run-detail">
+            <strong>{active.subject || "No commit message"}</strong>
+            <span>{dateTime(active.at)}</span>
+            <span>{triggerLabel(active.trigger)} · {duration(active.secs)} · {resultLabel(active.result)}</span>
+            {active.sha && <button className="dp-link" onClick={() => void copyText(active.sha).then(ok => ok && ctx.toast("Commit copied"))}>Copy commit {shortSha(active.sha)}</button>}
+            <button className="btn sm" disabled={ctx.busy} onClick={() => onLog(active.logId ?? (active === rows[0] ? undefined : active.at))}>View log</button>
+            {canBack(active) && <button className="btn sm" disabled={ctx.busy} onClick={() => onRollback(active)}>Roll back to this version</button>}
+          </div>
+        </div>}
       {menu && (
         <ContextMenu
           x={menu.x}
@@ -77,7 +75,7 @@ export default function History({ ctx, info, onRollback, onLog }: Props) {
           items={[
             { label: "Roll back to this version", disabled: ctx.busy || !canBack(menu.row), run: () => onRollback(menu.row) },
             { sep: true },
-            { label: "Show the log of the last deploy", disabled: menu.i !== 0, run: onLog },
+            { label: "Show log", disabled: ctx.busy, run: () => onLog(menu.row.logId ?? (menu.i ? menu.row.at : undefined)) },
             { label: "Copy the commit", disabled: !menu.row.sha, run: () => void copyText(menu.row.sha) },
           ]}
         />

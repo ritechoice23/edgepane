@@ -1,3 +1,4 @@
+import { filterOutput, outputStages } from "../lib/siteOutput.ts";
 import { useEffect, useRef, useState } from "react";
 import { api, errText, listen, uid } from "../api.ts";
 import type { JobFix } from "../types/manage.ts";
@@ -30,13 +31,14 @@ export interface UseJob<M = unknown> {
   job: JobState<M> | null;
   running: boolean;
   /** `begin(jobId)` must kick off the backend command. */
-  start: (title: string, begin: Begin, meta?: M) => Promise<void>;
+  start: (title: string, begin: Begin, meta?: M, retryable?: boolean) => Promise<void>;
   dismiss: () => void;
   /** Spread onto `<JobPanel>`: the job plus, when the hook knows the server, the fixes for a failed package job. */
   panel: JobPanelProps;
 }
 
 export interface JobPanelProps {
+  output?: { mode: "compact" | "normal" | "expanded"; resize: (mode: "compact" | "normal" | "expanded") => void; copy: (text: string) => void; archived?: boolean };
   job: JobState | null;
   onDismiss: () => void;
   /** Known package-manager failures found in the log of a failed job. */
@@ -77,15 +79,16 @@ export function useJob<M = unknown>(onDone?: (ok: boolean) => void, serverId?: s
     textRef.current += extra;
     const text = textRef.current;
     setJob((j) => j && { ...j, done: true, code, text });
-    if (!quietRef.current) doneRef.current?.(code === 0);
     waitRef.current?.(code === 0);
     waitRef.current = null;
-    if (code !== 0 && serverRef.current && !quietRef.current) {
+    if (code === 0 && !quietRef.current) lastRef.current = null;
+    if (lastRef.current && code !== 0 && serverRef.current && !quietRef.current) {
       api
         .jobDiagnose(text)
         .then((f) => jobId === idRef.current && setFixes(f))
         .catch(() => {});
     }
+    if (!quietRef.current) doneRef.current?.(code === 0);
   };
 
   useEffect(() => {
@@ -119,8 +122,8 @@ export function useJob<M = unknown>(onDone?: (ok: boolean) => void, serverId?: s
       begin(id).catch((e) => finish(id, -1, errText(e)));
     });
 
-  const start: UseJob<M>["start"] = async (title, begin, meta) => {
-    lastRef.current = { title, begin, meta };
+  const start: UseJob<M>["start"] = async (title, begin, meta, retryable = true) => {
+    lastRef.current = retryable ? { title, begin, meta } : null;
     await run(title, begin, meta, false);
   };
 
@@ -138,6 +141,8 @@ export function useJob<M = unknown>(onDone?: (ok: boolean) => void, serverId?: s
   };
 
   const dismiss = () => {
+    lastRef.current = null;
+    textRef.current = "";
     setJob(null);
     setFixes([]);
   };
@@ -151,30 +156,70 @@ export function useJob<M = unknown>(onDone?: (ok: boolean) => void, serverId?: s
   };
 }
 
-export function JobPanel({ job, onDismiss, fixes, onFix }: JobPanelProps) {
+export function JobPanel({ job, onDismiss, fixes, onFix, output }: JobPanelProps) {
   const ref = useRef<HTMLPreElement>(null);
+  const [query, setQuery] = useState("");
+  const [issues, setIssues] = useState(false);
+  const [follow, setFollow] = useState(true);
+  const [stage, setStage] = useState("");
   useEffect(() => {
-    if (ref.current) ref.current.scrollTop = ref.current.scrollHeight;
-  }, [job?.text]);
+    setQuery("");
+    setStage("");
+    setIssues(false);
+    setFollow(true);
+  }, [job?.title]);
+  useEffect(() => {
+    if (ref.current && follow && output?.mode !== "compact") ref.current.scrollTop = ref.current.scrollHeight;
+  }, [job?.text, follow, output?.mode]);
   if (!job) return null;
+  const stages = output ? outputStages(job.text) : [];
+  const visible = output ? filterOutput(job.text, query, issues, stages.includes(stage) ? stage : "") : job.text;
   const failed = job.done && job.code !== 0;
   return (
     <div className="job">
       <div className="job-head">
         {!job.done && <i className="spin" />}
-        <b>{job.title}</b>
+        <b title={job.title}>{job.title}</b>
         <span className={`pill ${!job.done ? "" : job.code === 0 ? "ok" : "bad"}`}>
-          {!job.done ? "working…" : job.code === 0 ? "done" : `failed (${job.code})`}
+          {output?.archived ? "Saved log" : !job.done ? (output ? "Live" : "Working") : job.code === 0 ? "Completed" : "Failed (" + job.code + ")"}
+
         </span>
         <span className="grow" />
+        {output && <>
+          {output.mode !== "compact" && <>
+            {!job.done && <button className="btn sm ghost" aria-pressed={follow} onClick={() => setFollow(!follow)}>{follow ? "Pause scroll" : "Follow live"}</button>}
+            <button className="btn sm ghost" disabled={!visible} onClick={() => output.copy(visible)}>Copy</button>
+            <button className="btn sm ghost" onClick={() => output.resize(output.mode === "expanded" ? "normal" : "expanded")}>{output.mode === "expanded" ? "Restore" : "Expand"}</button>
+          </>}
+          <button className="btn sm ghost" onClick={() => output.resize(output.mode === "compact" ? "normal" : "compact")}>{output.mode === "compact" ? "Show output" : "Collapse"}</button>
+        </>}
         {job.done && (
           <button className="btn sm ghost" onClick={onDismiss}>
             Dismiss
           </button>
         )}
       </div>
-      <pre className="log term-log" ref={ref}>
-        {job.text}
+      {output && output.mode !== "compact" && <div className="dp-log-filter">
+        {!!stages.length && <select aria-label="Filter by stage" value={stages.includes(stage) ? stage : ""} onChange={e => setStage(e.target.value)}>
+          <option value="">All stages</option>
+          {stages.map(name => <option key={name} value={name}>{name.replaceAll("_", " ")}</option>)}
+        </select>}
+        <input type="search" placeholder="Filter output" aria-label="Filter output" value={query} onChange={e => setQuery(e.target.value)} />
+        <button className="btn sm" aria-pressed={issues} onClick={() => setIssues(!issues)}>{issues ? "Show all" : "Errors & warnings"}</button>
+        <button className="btn sm ghost" disabled={!visible} onClick={() => {
+          const url = URL.createObjectURL(new Blob([visible], { type: "text/plain" }));
+          const link = document.createElement("a");
+          link.download = "website-output.log";
+          link.href = url;
+          link.click();
+          setTimeout(() => URL.revokeObjectURL(url), 5000);
+        }}>Export</button>
+      </div>}
+      <pre className="log term-log" ref={ref} tabIndex={output ? 0 : undefined} onScroll={output && !job.done ? e => {
+        const el = e.currentTarget;
+        if (el.scrollHeight - el.scrollTop - el.clientHeight > 8) setFollow(false);
+      } : undefined}>
+        {visible || (query || issues || stage ? "No matching lines" : output && !job.done ? "Waiting for output..." : "")}
       </pre>
       {failed && onFix && !!fixes?.length && (
         <div className="job-fixes">

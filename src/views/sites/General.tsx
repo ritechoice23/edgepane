@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { Group, Row, Switch } from "./parts.tsx";
 
 const RUNTIMES = ["", "node", "python", "ruby", "go", "java", "dotnet", "elixir"];
-const RUNTIME_LABEL: Record<string, string> = { "": "The server's own", node: "Node.js", python: "Python", ruby: "Ruby", go: "Go", java: "Java", dotnet: ".NET", elixir: "Elixir" };
+const RUNTIME_LABEL: Record<string, string> = { "": "Server default", node: "Node.js", python: "Python", ruby: "Ruby", go: "Go", java: "Java", dotnet: ".NET", elixir: "Elixir" };
 
 interface Props {
   spec: DeploySpec;
@@ -22,12 +22,8 @@ interface Props {
 }
 
 /** The settings of one deploy as a grouped list, the way a settings pane in a desktop app looks. */
-export default function General({ spec, onChange, setup, detected, adopted, access, needs }: Props) {
+export default function General({ spec, onChange, setup, access }: Props) {
   const set = <K extends keyof DeploySpec>(k: K, v: DeploySpec[K]) => onChange({ ...spec, [k]: v });
-  const proc = spec.serve === "process";
-  const files = spec.serve === "static" || spec.serve === "php-fpm";
-  const port = (v: string) => set("port", v.trim() === "" ? null : Number(v.replace(/\D/g, "")) || null);
-
   return (
     <div className="dp-form">
       <Group title="Source">
@@ -43,32 +39,67 @@ export default function General({ spec, onChange, setup, detected, adopted, acce
         <Row name="Website folder in the repository" help="Where the website is inside the repository, like apps/web. Builds and the app run from there. Empty means the top.">
           <input className="dp-mid mono" value={spec.appDir} placeholder="empty: the top" onChange={(e) => set("appDir", e.target.value)} spellCheck={false} />
         </Row>
-        <Row name="Runs as" help="Fetching, building and the app all run as this account, never as root.">
-          {setup ? <input className="dp-mid mono" value={spec.owner} onChange={(e) => set("owner", e.target.value)} spellCheck={false} /> : <span className="mono dp-ro">{spec.owner}</span>}
-        </Row>
         {access}
       </Group>
-      {needs}
+      <Group title="Updates">
+        <Row name="Keep deployment logs" help="Older output expires after the next run. Each log keeps up to 256 KB.">
+          <select value={spec.logRetention ?? 30} aria-label="Keep deployment logs" onChange={e => set("logRetention", Number(e.target.value))}>
+            {[10, 30, 50, 100].map(n => <option key={n} value={n}>Last {n} runs</option>)}
+          </select>
+        </Row>
+        <Row name="Go back when a deploy fails" help="The last working version is put back and started again.">
+          <Switch on={spec.autoRollback} onChange={(v) => set("autoRollback", v)} label="Go back when a deploy fails" />
+        </Row>
+        <Row name="Deploy new commits automatically" help="After the first successful deployment, the server runs scripts from new commits even when EdgePane is closed. Enable only for a trusted branch.">
+          <div className="set-input">
+            {spec.autoDeploy && (
+              <select value={spec.intervalMin} onChange={(e) => set("intervalMin", Number(e.target.value))} aria-label="How often">
+                {[...new Set([...INTERVALS, spec.intervalMin])].sort((a, b) => a - b).map((m) => (
+                  <option key={m} value={m}>
+                    {intervalLabel(m)}
+                  </option>
+                ))}
+              </select>
+            )}
+            <Switch on={spec.autoDeploy} onChange={(v) => set("autoDeploy", v)} label="Deploy new commits automatically" />
+          </div>
+        </Row>
+      </Group>
+    </div>
+  );
+}
 
-      <Group title="Project" note={detected && detected.notes.length > 0 ? detected.notes.join(" ") : undefined}>
-        <Row name="Kind">
+export function RuntimeSettings({ spec, onChange, setup, detected, adopted, needs }: Props) {
+  const set = <K extends keyof DeploySpec>(k: K, v: DeploySpec[K]) => onChange({ ...spec, [k]: v });
+  const proc = spec.serve === "process";
+  const files = spec.serve === "static" || spec.serve === "php-fpm";
+  const port = (v: string) => set("port", v.trim() === "" ? null : Number(v.replace(/\D/g, "")) || null);
+
+  return (
+    <>
+
+      <Group title="Application runtime" note={detected && detected.notes.length > 0 ? detected.notes.join(" ") : undefined}>
+        <Row name="Execution account" help="Used for builds and deployments. Existing services keep their configured account.">
+          {setup ? <input className="dp-mid mono" value={spec.owner} onChange={(e) => set("owner", e.target.value)} spellCheck={false} /> : <span className="mono dp-ro">{spec.owner}</span>}
+        </Row>
+        <Row name="Framework">
           <input className="dp-mid" value={spec.framework} placeholder="What it is" onChange={(e) => set("framework", e.target.value)} />
         </Row>
-        <Row name="Runtime" help="Installed for this account only, at the version you pick. Empty uses what the server already has.">
+        <Row name="Language" help="Choose a version for this account or use the server default.">
           <div className="set-input">
-            <select value={spec.runtime} onChange={(e) => set("runtime", e.target.value)}>
+            <select value={spec.runtime} aria-label="Language" onChange={(e) => onChange({ ...spec, runtime: e.target.value, version: "" })}>
               {RUNTIMES.map((r) => (
                 <option key={r} value={r}>
                   {RUNTIME_LABEL[r]}
                 </option>
               ))}
             </select>
-            {spec.runtime && <input className="dp-ver mono" value={spec.version} placeholder="latest" onChange={(e) => set("version", e.target.value)} spellCheck={false} aria-label="Runtime version" />}
+            {spec.runtime && <input className="dp-ver mono" value={spec.version} placeholder={spec.runtime === "node" ? "lts" : "latest"} onChange={(e) => set("version", e.target.value)} spellCheck={false} aria-label="Runtime version" />}
           </div>
         </Row>
       </Group>
 
-      <Group title="Serving">
+      <Group title="Serving & health">
         <Row name="How it is served">
           <select
             value={spec.serve}
@@ -85,7 +116,7 @@ export default function General({ spec, onChange, setup, detected, adopted, acce
           </select>
         </Row>
         {proc && (
-          <Row name="Keeps it running" help={spec.supervisor === "systemd" ? "A system service: restarts if it crashes and starts at boot." : spec.supervisor === "pm2" ? "PM2 is used because it already runs this app." : "EdgePane updates the code but does not restart the app."}>
+          <Row name="Process manager" help={spec.supervisor === "systemd" ? "A system service: restarts if it crashes and starts at boot." : spec.supervisor === "pm2" ? "PM2 is used because it already runs this app." : "EdgePane updates the code but does not restart the app."}>
             <select value={spec.supervisor} disabled={adopted && spec.supervisor === "systemd" && !!spec.unit} onChange={(e) => set("supervisor", e.target.value as Supervisor)}>
               {(Object.keys(SUPERVISOR_LABEL) as Supervisor[]).map((k) => (
                 <option key={k} value={k}>
@@ -120,25 +151,7 @@ export default function General({ spec, onChange, setup, detected, adopted, acce
         </Row>
       </Group>
 
-      <Group title="Updates">
-        <Row name="Go back when a deploy fails" help="The last working version is put back and started again.">
-          <Switch on={spec.autoRollback} onChange={(v) => set("autoRollback", v)} label="Go back when a deploy fails" />
-        </Row>
-        <Row name="Deploy new commits automatically" help="The server checks the repository and deploys on its own, even with EdgePane closed.">
-          <div className="set-input">
-            {spec.autoDeploy && (
-              <select value={spec.intervalMin} onChange={(e) => set("intervalMin", Number(e.target.value))} aria-label="How often">
-                {[...new Set([...INTERVALS, spec.intervalMin])].sort((a, b) => a - b).map((m) => (
-                  <option key={m} value={m}>
-                    {intervalLabel(m)}
-                  </option>
-                ))}
-              </select>
-            )}
-            <Switch on={spec.autoDeploy} onChange={(v) => set("autoDeploy", v)} label="Deploy new commits automatically" />
-          </div>
-        </Row>
-      </Group>
-    </div>
+      {needs}
+    </>
   );
 }

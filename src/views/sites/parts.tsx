@@ -13,7 +13,7 @@ export interface Ctx {
   /** a job is running: deploys, saves and commands wait for it */
   busy: boolean;
   /** run a job with output in the drawer; resolves when it ends */
-  job: (title: string, begin: (jobId: string) => Promise<unknown>, then?: (ok: boolean) => void) => void;
+  job: (title: string, begin: (jobId: string) => Promise<unknown>, then?: (ok: boolean) => void, retryable?: boolean) => void;
   /** show text in the output drawer */
   showLog: (title: string, text: string) => void;
   /** open the connected GitHub accounts */

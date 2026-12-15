@@ -5,7 +5,7 @@ import { Group, Row } from "./parts.tsx";
 import type { Ctx } from "./parts.tsx";
 
 const PILL: Record<Need["state"], [string, string]> = {
-  ok: ["ok", "Installed"],
+  ok: ["ok", "Ready"],
   missing: ["bad", "Missing"],
   warn: ["warn", "Check"],
   optional: ["", "Optional"],
@@ -33,6 +33,8 @@ export default function Needs({ ctx, spec, services }: Props) {
       setList(null);
       return;
     }
+    setList(null);
+    setErr("");
     let live = true;
     // wait for typing in the settings above to pause
     const wait = setTimeout(() => {
@@ -61,17 +63,17 @@ export default function Needs({ ctx, spec, services }: Props) {
   }, [recheck]);
 
   const install = (n: Need) => {
-    ctx.job(n.fixLabel, (jid) => api.siteNeedInstall(ctx.id, jid, spec.owner, n.fix), () => recheck());
+    ctx.job(n.fixLabel, (jid) => api.siteNeedInstall(ctx.id, jid, spec.owner, n.fix), () => recheck(), true);
   };
 
   const todo = (list ?? []).filter((n) => n.state === "missing" || n.state === "warn").length;
-  const needsAdmin = (n: Need) => n.fix !== "mise";
+
 
   return (
     <Group
-      title="What this site needs on the server"
+      title="Runtime requirements"
       note={
-        list && !admin && (list ?? []).some((n) => n.fix && needsAdmin(n))
+        list && !admin && (list ?? []).some((n) => n.fix)
           ? "Installing programs needs administrator rights. Turn Sudo on in the top bar, then press Install."
           : undefined
       }
@@ -95,7 +97,7 @@ export default function Needs({ ctx, spec, services }: Props) {
             <span className="dp-actions">
               <span className={`pill ${tone}`}>{word}</span>
               {n.fix && (
-                <button className={`btn sm ${n.state === "missing" ? "primary" : ""}`} disabled={ctx.busy || (needsAdmin(n) && !admin)} title={needsAdmin(n) && !admin ? "Turn Sudo on in the top bar first" : undefined} onClick={() => install(n)}>
+                <button className={`btn sm ${n.state === "missing" ? "primary" : ""}`} disabled={ctx.busy || !admin} title={!admin ? "Turn Sudo on in the top bar first" : undefined} onClick={() => install(n)}>
                   {n.fixLabel}
                 </button>
               )}
@@ -104,7 +106,7 @@ export default function Needs({ ctx, spec, services }: Props) {
         );
       })}
       {list && (
-        <Row name={todo ? `${todo} thing${todo === 1 ? "" : "s"} to sort out before deploying` : "Everything this site needs is there"} help="Checked as the account the site runs as, so tools installed only for it count.">
+        <Row name={todo ? `${todo} requirement${todo === 1 ? "" : "s"} need${todo === 1 ? "s" : ""} attention` : "No missing requirements detected"} help={`Checked for the ${spec.owner} account.`}>
           <button className="btn sm" disabled={ctx.busy} onClick={recheck}>
             Check again
           </button>

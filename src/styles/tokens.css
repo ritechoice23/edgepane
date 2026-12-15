@@ -315,6 +315,10 @@
 }
 
 :root {
+  --vault-top: #08152699;
+  --vault-bottom: #061526ed;
+  --vault-fill: #ffffff24;
+  --vault-border: #ffffff50;
   --machine-night: #09162d;
   --machine-dark: #041029db;
   --machine-shade: #06132947;

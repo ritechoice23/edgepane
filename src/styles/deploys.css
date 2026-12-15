@@ -79,21 +79,66 @@
 
 /* ---- history ---- */
 .dp-hist { max-width: 100%; }
-.dp-table { table-layout: fixed; }
-.dp-table td { white-space: nowrap; }
-.dp-trunc { overflow: hidden; text-overflow: ellipsis; }
-.dp-table .dot { display: inline-block; vertical-align: 0; margin-right: 4px; box-shadow: none; }
-.dp-table tr.dp-live { background: color-mix(in srgb, var(--ok) 7%, transparent); }
-.dp-now { margin-left: var(--sp-2); }
-.dp-rowact { text-align: right; }
-.dp-rowact .btn { visibility: hidden; }
-.dp-table tr:hover .dp-rowact .btn, .dp-rowact .btn:focus-visible { visibility: visible; }
+.dp-runs, .dp-overview { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-3); align-items: start; }
+.dp-run { width: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); border: none; background: transparent; padding: var(--sp-3); font: inherit; text-align: left; color: var(--text); border-radius: var(--r-md); }
+.dp-run:hover { background: var(--fill); }
+.dp-run[aria-pressed=true] { background: color-mix(in srgb, var(--accent) 14%, transparent); box-shadow: inset 3px 0 var(--accent); }
+.dp-trunc { width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dp-run-detail { position: sticky; top: 0; display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-3); padding: var(--sp-4); overflow-wrap: anywhere; }
+.dp-step { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--hair-strong); color: var(--accent-text); font-size: var(--fs-sm); }
 
 /* ---- scripts ---- */
 .dp-stage { margin-bottom: var(--sp-4); }
 .dp-stage-head { display: flex; align-items: center; gap: var(--sp-2); margin-bottom: 6px; min-height: var(--h-sm); }
 .dp-stage-head .set-name { margin: 0; }
 .dp-code { width: 100%; font: 12px/1.5 var(--font-mono); resize: vertical; background: var(--input-bg); white-space: pre; overflow: auto; tab-size: 2; }
+.dp-script-box {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  overflow: hidden;
+  background: var(--input-bg);
+  border: 1px solid var(--hair-strong);
+  border-radius: var(--r-md);
+  font: 13px/21px var(--font-mono);
+  margin-bottom: var(--sp-1);
+}
+.dp-script-box:hover { border-color: var(--text-3); }
+.dp-script-box:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent);
+}
+.dp-script-gutter {
+  /* Keep the textarea in charge of sizing, even for very long scripts. */
+  contain: size;
+  width: 5ch;
+  overflow: hidden;
+  padding-block: var(--sp-2);
+  text-align: center;
+  white-space: pre;
+  user-select: none;
+  color: var(--text-3);
+  background: var(--surface-2);
+  border-right: 1px solid var(--hair);
+}
+.dp-script-box:focus-within .dp-script-gutter { color: var(--accent-text); }
+.dp-script-box .dp-script-input {
+  display: block;
+  min-width: 0;
+  min-height: calc(42px + 2 * var(--sp-2));
+  padding: var(--sp-2) var(--sp-3);
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+  font: inherit;
+  white-space: pre;
+  tab-size: 2;
+  resize: vertical;
+  overflow: auto;
+  caret-color: var(--accent-text);
+  user-select: text;
+}
+.dp-script-input::placeholder { color: var(--text-3); }
 .dp-cmd { display: flex; align-items: center; gap: var(--sp-2); }
 .dp-cmd input { flex: 1; }
 .dp-prompt { color: var(--text-3); }
@@ -113,8 +158,16 @@
 
 /* ---- the output drawer: what a job prints, under the detail ---- */
 .dp-drawer { flex: none; border-top: 1px solid var(--hair); background: var(--surface-2); max-height: 42%; display: flex; flex-direction: column; min-height: 0; overflow: auto; }
-.dp-drawer .job { border: 0; border-radius: 0; }
-.dp-drawer .term-log { max-height: 210px; }
+.dp-drawer .job { flex: none; border: 0; border-radius: 0; overflow: visible; }
+.dp-drawer .job-head { position: sticky; top: 0; z-index: 1; background: var(--chrome); flex-wrap: wrap; gap: var(--sp-1); padding: var(--sp-2) var(--sp-3); }
+.dp-drawer .job-head b { min-width: 0; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dp-drawer .term-log { max-height: none; height: clamp(110px, 27cqh, 280px); padding: var(--sp-3) var(--sp-4); font: 12px/1.65 var(--font-mono); scrollbar-gutter: stable; overflow: auto; overflow-anchor: none; }
+.dp-main:has(.dp-drawer) { container-type: size; }
+.dp-output-expanded { max-height: 78%; }
+.dp-output-expanded .term-log { height: 62cqh; }
+.dp-output-compact :is(.term-log, .job-fixes, .dp-help) { display: none; }
+.dp-output-compact .job-head b { max-width: 60%; }
+
 .dp-help { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-2) var(--sp-4); background: var(--warn-bg); color: var(--text); border-bottom: 1px solid var(--hair); }
 .dp-help-text { flex: 1; min-width: 0; }
 .dp-help .btn { margin-left: auto; flex: none; text-transform: capitalize; }
@@ -123,7 +176,7 @@
 /* ---- connecting GitHub, and picking a repository ---- */
 .dp-connect { display: flex; flex-direction: column; gap: var(--sp-3); align-items: flex-start; padding: var(--sp-2) 0; }
 .dp-connect .field { align-self: stretch; }
-.dp-code { font-family: var(--mono, monospace); font-size: var(--fs-2xl); font-weight: var(--fw-semibold); letter-spacing: 0.12em; padding: var(--sp-2) var(--sp-4); border: 1px solid var(--hair); border-radius: var(--r-md); background: var(--fill); user-select: all; }
+div.dp-code { font-family: var(--mono, monospace); font-size: var(--fs-2xl); font-weight: var(--fw-semibold); letter-spacing: 0.12em; padding: var(--sp-2) var(--sp-4); border: 1px solid var(--hair); border-radius: var(--r-md); background: var(--fill); user-select: all; }
 .dp-seg { margin-bottom: var(--sp-3); }
 .dp-seg button { text-transform: none; }
 .dp-pick { display: flex; flex-direction: column; gap: var(--sp-2); margin-bottom: var(--sp-3); }
@@ -185,3 +238,43 @@
 .cn-repos .dp-repo { cursor: default; }
 .cn-repos .dp-repo:hover { background: none; }
 .cn-affected { margin: 0 0 var(--sp-3); padding-left: var(--sp-5); max-height: 120px; overflow: auto; }
+
+/* Respond to the window, including when snapped beside another app. */
+.dp-main { container: site / inline-size; }
+.dp-side { width: clamp(155px, 23%, 245px); }
+.dp-side .dp-search select { margin-top: var(--sp-2); font-size: var(--fs-sm); }
+.dp-side .dp-search { position: sticky; top: 0; padding: var(--sp-3) var(--sp-2) 0; background: var(--surface-2); z-index: 1; }
+.dp-search .dp-find { width: 100%; height: var(--h-sm); }
+.dp-title h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dp-title > :is(.btn, .pill) { flex: none; }
+.dp-tabs { flex-wrap: wrap; row-gap: 2px; }
+.dp-tabs button { padding-inline: var(--sp-2); white-space: nowrap; }
+.dp-detail .dp-form, .dp-hist { max-width: 1040px; margin-inline: auto; }
+.dp-detail .set-row { flex-wrap: wrap; gap: var(--sp-2); }
+.dp-detail .set-row > div { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.dp-detail .dp-actions, .dp-detail .set-name, .dp-bar { flex-wrap: wrap; align-items: center; }
+.dp-detail :is(input, textarea, select) { max-width: 100%; }
+.dp-overview .set-row { padding: var(--sp-3); }
+.dp-overview .dp-actions { flex-basis: 100%; }
+@container site (max-width: 720px) {
+  .dp-overview { display: block; }
+  .dp-tabs button { font-size: var(--fs-sm); padding-inline: 6px; }
+  .dp-scroll { padding: var(--sp-3); }
+}
+@container site (max-width: 540px) {
+  .dp-runs { display: flex; flex-direction: column-reverse; align-items: stretch; }
+  .dp-run-detail { position: static; }
+  .dp-runs > .set-card:first-child { max-height: 220px; overflow: auto; }
+  .dp-env-row { grid-template-columns: minmax(0, 1fr) auto auto; }
+  .dp-env-row input:first-child { grid-column: 1 / -1; }
+  .dp-title, .dp-notice { flex-wrap: wrap; }
+  .dp-detail .set-control select { min-width: 0; }
+  .dp-bar > .small { flex-basis: 100%; }
+}
+
+.dp-log-filter { display: flex; gap: var(--sp-2); padding: var(--sp-1) var(--sp-3); align-items: center; flex-wrap: wrap; }
+.dp-log-filter input { flex: 1; min-width: 120px; }
+.dp-log-filter [aria-pressed=true] { color: var(--accent-text); }
+.dp-stage-head button[aria-expanded=false] svg { transform: rotate(-90deg); }
+
+.dp-env-fields { min-width: 0; margin: 0; padding: 0; border: 0; }

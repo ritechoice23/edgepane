@@ -13,6 +13,7 @@ export interface CloneReq {
   branch: string;
   dir: string;
   owner: string;
+  isolated: boolean;
   /** a connected account whose token the server uses for this repository */
   account: string | null;
   /** where the website is inside the repository, when it is not at the top */
@@ -61,7 +62,8 @@ export default function CloneSheet({ id, sudo, me, initial, onClose, onGo }: Pro
   const [parent, setParent] = useState(initial?.dir ? parentOf(initial.dir) : PROJECTS_ROOT);
   const [name, setName] = useState(initial?.dir ? lastOf(initial.dir) : "");
   const [nameEdited, setNameEdited] = useState(!!initial?.dir);
-  const [owner, setOwner] = useState(initial?.owner ?? me);
+  const [override, setOwner] = useState(initial?.owner === "root" ? "" : initial?.owner ?? "");
+  const [accountSuffix] = useState(() => crypto.randomUUID().slice(0, 8));
   const [ownerOpen, setOwnerOpen] = useState(false);
   const [browsing, setBrowsing] = useState(false);
   const [installUrl, setInstallUrl] = useState("");
@@ -156,11 +158,13 @@ export default function CloneSheet({ id, sudo, me, initial, onClose, onGo }: Pro
   const use = gh ? account : urlAccount;
   const folderName = nameEdited ? name : repo ? slugify(nameOf(repo)) : "";
   const folder = parent.trim() && folderName ? `${parent.trim().replace(/\/+$/, "")}/${folderName}` : "";
+  const isolated = !override.trim();
+  const owner = isolated ? "ep-" + slugify(folderName).slice(0, 18) + "-" + accountSuffix : override.trim();
   const bad =
     !/^(https:\/\/|ssh:\/\/|git@)[^\s'"`$\\]+$/.test(repo) ? (gh ? "Choose a repository." : "Enter the repository address, like https://github.com/you/project.git")
     : !parent.trim().startsWith("/") || /[\s'"`$\\;|&<>]/.test(folder) || !folderName || folderName === "." || folderName === ".." ? "The place must be a full path starting with /, and neither it nor the folder name can have spaces."
     : /^\/|[\s'"`$\\;|&<>*?()[\]{}!#~]/.test(appDir) || appDir.split("/").includes("..") ? "The folder of the website is relative to the top of the repository, like apps/web, without spaces."
-    : !/^[a-z_][a-z0-9_-]{0,31}$/.test(owner) ? "Enter the account that will own the code."
+    : owner === "root" || !/^[a-z_][a-z0-9_-]{0,31}$/.test(owner) ? "Enter the account that will own the code."
     : "";
   const picking = gh && !!accounts && accounts.length > 0 && !adding;
   const chosen = (accounts ?? []).find((a) => a.id === account);
@@ -177,7 +181,8 @@ export default function CloneSheet({ id, sudo, me, initial, onClose, onGo }: Pro
           <button className="btn ghost" onClick={onClose}>
             Cancel
           </button>
-          <button className="btn primary" disabled={!!bad} onClick={() => onGo({ repo, branch, dir: folder, owner, account: use || null, appDir: appDir.trim().replace(/^\/+|\/+$/g, "") || undefined })}>
+          <span className="small muted">{isolated ? "Creates an isolated Linux account" : "Existing Linux account"} · {owner}</span>
+          <button className="btn primary" disabled={!!bad} onClick={() => onGo({ repo, branch, dir: folder, owner, isolated, account: use || null, appDir: appDir.trim().replace(/^\/+|\/+$/g, "") || undefined })}>
             Get the code
           </button>
         </>
@@ -355,7 +360,7 @@ export default function CloneSheet({ id, sudo, me, initial, onClose, onGo }: Pro
             )}
           </p>
           <p className="small muted dp-hint">
-            The files belong to the account <b className="mono">{owner}</b>, the one EdgePane is connected as.{" "}
+            Builds and application processes use <b className="mono">{owner}</b>.{" "}
             <button type="button" className="dp-link" onClick={() => setOwnerOpen(!ownerOpen)} aria-expanded={ownerOpen}>
               {ownerOpen ? "Hide" : "Change"}
             </button>
@@ -363,8 +368,8 @@ export default function CloneSheet({ id, sudo, me, initial, onClose, onGo }: Pro
           {ownerOpen && (
             <label className="field">
               <span>Account that owns the files</span>
-              <input className="mono" value={owner} spellCheck={false} onChange={(e) => setOwner(e.target.value)} />
-              <small className="muted">It fetches the code and runs the builds and the app. Use the account that runs your website, not root, if you have one.</small>
+              <input className="mono" value={override} placeholder={me === "root" ? "Automatic" : me} spellCheck={false} onChange={(e) => setOwner(e.target.value)} />
+              <small className="muted">Leave empty to create an isolated account. Use an existing non-root account only when sharing is intentional.</small>
             </label>
           )}
         </div>

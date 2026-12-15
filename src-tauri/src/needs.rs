@@ -9,7 +9,7 @@ use tauri::{AppHandle, State};
 
 use crate::commands::{conn, AppState, Res};
 use crate::deploy::{as_user, me, valid_user};
-use crate::sitedeploy::{audit, valid_runtime};
+use crate::sitedeploy::{launch, valid_runtime};
 
 #[derive(Deserialize, Debug, Default, Clone)]
 #[serde(rename_all = "camelCase", default)]
@@ -41,6 +41,9 @@ fn need(id: &str, label: &str, state: &str, detail: impl Into<String>, fix: &str
 /// One line per fact, read as the site's account (so its own Node from nvm or Volta counts). Changes nothing.
 const PROBE: &str = r##"has() { command -v "$1" >/dev/null 2>&1; }
 one() { head -n 1 | cut -c1-70; }
+df -Pk /var 2>/dev/null | awk 'NR==2 {print "disk|" int($4/1024)}'
+awk '/^MemAvailable:/ {print "memory|" int($2/1024)}' /proc/meminfo 2>/dev/null
+has flock && echo "flock|ok" || echo "flock|missing"
 has git && echo "git|$(git --version 2>&1 | one)"
 has node && echo "node|$(node --version 2>&1 | one)"
 has npm && echo "npm|$(npm --version 2>&1 | one)"
@@ -90,10 +93,15 @@ fn parse_facts(out: &str) -> (HashMap<String, String>, HashSet<String>, String) 
     (facts, active, pm)
 }
 
-/// The first number in `text`, as in `v18.19.1` or `Python 3.11.2`.
-fn major(text: &str) -> Option<u32> {
-    let digits: String = text.chars().skip_while(|c| !c.is_ascii_digit()).take_while(|c| c.is_ascii_digit()).collect();
-    digits.parse().ok()
+/// Compare only the components the project specified. Named versions require a resolver.
+fn matches_version(output: &str, requested: &str) -> bool {
+    if requested.is_empty() {
+        return true;
+    }
+    let seen = output.trim_start_matches(|c: char| !c.is_ascii_digit());
+    let seen = seen.split(|c: char| !c.is_ascii_digit() && c != '.').next().unwrap_or("");
+    let wanted = requested.trim_start_matches('v');
+    !wanted.is_empty() && (seen == wanted || seen.strip_prefix(wanted).is_some_and(|tail| tail.starts_with('.')))
 }
 
 struct Runtime {
@@ -139,6 +147,16 @@ fn service_units(s: &str) -> &'static [&'static str] {
 /// What to show, from the facts found on the server. Pure, so it is tested without a server.
 pub fn needs_from(facts: &HashMap<String, String>, active: &HashSet<String>, req: &NeedsReq) -> Vec<Need> {
     let mut out = Vec::new();
+    for (id, label, threshold) in [("disk", "Free space on /var", 1024), ("memory", "Available memory", 512)] {
+        if let Some(mb) = facts.get(id).and_then(|v| v.parse::<u64>().ok()) {
+            let low = mb < threshold;
+            let hint = if low { " Check what your build needs before deploying." } else { "" };
+            out.push(need(id, label, if low { "warn" } else { "ok" }, format!("{mb} MB available.{hint}"), "", ""));
+        }
+    }
+    if facts.get("flock").is_some_and(|v| v == "missing") {
+        out.push(need("flock", "Deployment locking", "missing", "Install util-linux to prevent overlapping runs.", "locking", "Install"));
+    }
     let mise = facts.get("mise");
 
     out.push(match facts.get("git") {
@@ -148,27 +166,26 @@ pub fn needs_from(facts: &HashMap<String, String>, active: &HashSet<String>, req
 
     if let Some(rt) = runtime_of(&req.runtime) {
         let have = rt.need.iter().all(|k| facts.contains_key(*k));
-        let wants = major(&req.version);
-        let mut detail: Vec<String> = rt.need.iter().filter_map(|k| facts.get(*k).filter(|v| *v != "ok").cloned()).collect();
+        let detail: Vec<String> = rt.need.iter().filter_map(|k| facts.get(*k).filter(|v| *v != "ok").cloned()).collect();
         let n = if have {
-            let seen = facts.get(rt.need[0]).and_then(|v| major(v));
-            match (wants, seen) {
-                (Some(w), Some(s)) if w != s && mise.is_none() => need(rt.fix, rt.label, "warn", format!("{} is installed, but this project asks for version {w}. Install mise so EdgePane can use exactly that version.", detail.join(", ")), "mise", "Install mise"),
-                (Some(w), Some(s)) if w != s => need(rt.fix, rt.label, "ok", format!("{} is installed; mise uses version {w} for this site.", detail.join(", ")), "", ""),
-                _ => need(rt.fix, rt.label, "ok", detail.join(", "), "", ""),
+            let version = &req.version;
+            let installed = detail.join(", ");
+            if matches_version(&facts[rt.need[0]], version) {
+                need(rt.fix, rt.label, "ok", installed, "", "")
+            } else if mise.is_some() {
+                need(rt.fix, rt.label, "ok", format!("{installed} is installed. This project will use version {version} on deployment."), "", "")
+            } else {
+                need(rt.fix, rt.label, "warn", format!("{installed} is installed. Enable project versions for this account, then deploy to use {version}."), "mise", "Enable project versions")
             }
         } else if mise.is_some() {
-            detail.clear();
-            need(rt.fix, rt.label, "ok", "Not installed on the server itself. mise installs it for this site when it first deploys.", "", "")
+            need(rt.fix, rt.label, "ok", "The runtime will be installed for this account on deployment.", "", "")
+        } else if !req.version.is_empty() {
+            need(rt.fix, rt.label, "missing", format!("Enable project versions for this account, then deploy to install version {}.", req.version), "mise", "Enable project versions")
         } else {
             let lacking: Vec<&str> = rt.need.iter().copied().filter(|k| !facts.contains_key(*k)).collect();
             need(rt.fix, rt.label, "missing", format!("Not found for this account ({} missing). The install step cannot run without it.", lacking.join(", ")), rt.fix, &format!("Install {}", rt.label.split(" and ").next().unwrap_or(rt.label)))
         };
         out.push(n);
-        out.push(match mise {
-            Some(v) => need("mise", "mise (version manager)", "ok", v.clone(), "", ""),
-            None => need("mise", "mise (version manager)", "optional", "Lets EdgePane use the exact version the project asks for, without touching the server's own. It installs for this account only.", "mise", "Install mise"),
-        });
     }
 
     if req.serve == "container" {
@@ -234,6 +251,8 @@ pub async fn site_needs(state: State<'_, AppState>, id: String, req: NeedsReq) -
 /// `(apt packages, dnf packages, after installing)` for each thing that can be installed; run as an administrator.
 fn recipe(action: &str) -> Option<(&'static str, &'static str, &'static str)> {
     Some(match action {
+        "locking" => ("util-linux", "util-linux", ""),
+        "mise" => ("mise", "mise", "command -v mise >/dev/null"),
         "git" => ("git", "git", ""),
         "node" => ("nodejs npm", "nodejs npm", ""),
         "python" => ("python3 python3-pip python3-venv", "python3 python3-pip", ""),
@@ -242,6 +261,7 @@ fn recipe(action: &str) -> Option<(&'static str, &'static str, &'static str)> {
         "java" => ("default-jdk-headless", "java-17-openjdk-devel", ""),
         "dotnet" => ("dotnet-sdk-8.0", "dotnet-sdk-8.0", ""),
         "elixir" => ("elixir", "elixir", ""),
+        "nginx" => ("nginx", "nginx", "systemctl enable --now nginx"),
         "docker" => ("docker.io docker-compose-v2", "", "systemctl enable --now docker"),
         "postgres" => ("postgresql", "postgresql-server", "[ -x /usr/bin/postgresql-setup ] && postgresql-setup --initdb || true\nsystemctl enable --now postgresql"),
         "mysql" => ("mariadb-server", "mariadb-server", "systemctl enable --now mariadb || systemctl enable --now mysql"),
@@ -259,13 +279,6 @@ fn start_recipe(action: &str) -> Option<&'static str> {
     })
 }
 
-const MISE_SCRIPT: &str = r##"command -v curl >/dev/null 2>&1 || { echo "curl is needed to download mise. Install curl on the server first."; exit 1; }
-echo "Downloading the installer from https://mise.run ..."
-curl -fsSL https://mise.run | sh
-"$HOME/.local/bin/mise" --version
-"##;
-
-/// The root script that installs one thing with the system's package manager. None for an action that is not on the list.
 pub fn install_script(action: &str) -> Option<String> {
     if let Some(start) = start_recipe(action) {
         return Some(format!("set -e\n{start}\n"));
@@ -282,22 +295,15 @@ pub fn install_script(action: &str) -> Option<String> {
     ))
 }
 
-/// Install one missing thing. Everything but mise needs administrator rights; mise goes into the site account's home.
+/// Use the configured system package repositories for installation.
 #[tauri::command]
 pub async fn site_need_install(app: AppHandle, state: State<'_, AppState>, id: String, job: String, owner: String, action: String) -> Res<()> {
     if !valid_user(&owner) {
         return Err("Invalid account name".into());
     }
     let c = conn(&state, &id)?;
-    audit(&state, &id, "Installed something a site needs", &action, true, "");
-    if action == "mise" {
-        let m = me(&id, &c).await?;
-        let (full, sudo) = as_user(&m.user, &owner, MISE_SCRIPT);
-        tokio::spawn(async move { c.run_job(&app, &job, &full, sudo).await });
-        return Ok(());
-    }
     let script = install_script(&action).ok_or("That cannot be installed from here")?;
-    tokio::spawn(async move { c.run_job(&app, &job, &script, true).await });
+    launch(app, id, job, c, "Install website requirement", &action, script, true);
     Ok(())
 }
 
@@ -317,6 +323,16 @@ mod tests {
     }
 
     #[test]
+    fn capacity_checks_are_advisory_and_installs_use_package_sources() {
+        let (f, a) = facts("memory|240\ndisk|2048\nflock|missing\n");
+        let needs = needs_from(&f, &a, &req("", ""));
+        assert_eq!(find(&needs, "memory").state, "warn");
+        assert_eq!(find(&needs, "disk").state, "ok");
+        assert_eq!(find(&needs, "flock").fix, "locking");
+        assert!(!install_script("mise").unwrap().contains("curl"));
+    }
+
+    #[test]
     fn a_missing_runtime_is_offered_for_install() {
         let (f, a) = facts("git|git version 2.39.2\n");
         let n = needs_from(&f, &a, &req("node", ""));
@@ -324,7 +340,9 @@ mod tests {
         let node = find(&n, "node");
         assert_eq!((node.state.as_str(), node.fix.as_str(), node.fix_label.as_str()), ("missing", "node", "Install Node.js"));
         assert!(node.detail.contains("node, npm"));
-        assert_eq!(find(&n, "mise").state, "optional");
+        assert!(!n.iter().any(|item| item.id == "mise"));
+        let pinned = needs_from(&f, &a, &req("node", "22"));
+        assert_eq!(find(&pinned, "node").fix, "mise");
     }
 
     #[test]
@@ -351,7 +369,7 @@ mod tests {
         let (f, a) = facts("git|g\nmise|2024.1.1\n");
         let n = needs_from(&f, &a, &req("node", "20"));
         assert_eq!(find(&n, "node").state, "ok");
-        assert_eq!(find(&n, "mise").state, "ok");
+        assert!(!n.iter().any(|item| item.label.contains("mise") || item.detail.contains("mise")));
     }
 
     #[test]
@@ -375,9 +393,12 @@ mod tests {
         assert_eq!(f.get("node").map(String::as_str), Some("v20.1.0"));
         assert!(a.contains("postgresql"));
         assert_eq!(pm, "dnf", "dnf is preferred over yum");
-        assert_eq!(major("Python 3.11.2"), Some(3));
-        assert_eq!(major("go version go1.22.1 linux/amd64"), Some(1));
-        assert_eq!(major("nothing"), None);
+        assert!(matches_version("Python 3.11.2", "3.11"));
+        assert!(matches_version("go version go1.22.1 linux/amd64", "1"));
+        assert!(!matches_version("nothing", "1"));
+        assert!(!matches_version("v22.10.0", "22.12"));
+        assert!(!matches_version("v22.10.0", "22.1"));
+        assert!(!matches_version("v22.10.0", "lts"));
     }
 
     #[test]
@@ -404,14 +425,14 @@ mod tests {
     fn only_listed_things_can_be_installed_and_every_script_parses() {
         assert!(install_script("rm -rf /").is_none());
         assert!(install_script("nodejs; reboot").is_none());
-        for a in ["git", "node", "python", "ruby", "go", "java", "dotnet", "elixir", "docker", "postgres", "mysql", "redis", "start-postgres", "start-mysql", "start-redis"] {
+        for a in ["git", "node", "python", "ruby", "go", "java", "dotnet", "elixir", "nginx", "docker", "postgres", "mysql", "redis", "start-postgres", "start-mysql", "start-redis"] {
             let s = install_script(a).unwrap_or_else(|| panic!("no script for {a}"));
             sh_ok(a, &s);
         }
         let s = install_script("node").unwrap();
         assert!(s.contains("apt-get install -y nodejs npm") && s.contains("dnf install -y nodejs npm"));
         assert!(install_script("docker").unwrap().contains("not available for this system"), "Docker has no one-click path on dnf systems");
-        sh_ok("mise", MISE_SCRIPT);
+        sh_ok("project versions", &install_script("mise").unwrap());
         sh_ok("probe", PROBE);
     }
 
