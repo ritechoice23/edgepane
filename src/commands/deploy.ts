@@ -17,5 +17,11 @@ export const deployCommands = {
   deployEnvSet: (id: string, job: string, site: string, owner: string, port: number | null, env: Pair[], expected: Pair[]) => invoke<void>("deploy_env_set", { id, job, site, owner, port, env, expected }),
   siteNeeds: (id: string, req: NeedsReq) => invoke<Need[]>("site_needs", { id, req }),
   siteNeedInstall: (id: string, job: string, owner: string, action: string) => invoke<void>("site_need_install", { id, job, owner, action }),
-  deployRemove: (id: string, job: string, site: string) => invoke<void>("deploy_remove", { id, job, site }),
+  deployRemove: (id: string, job: string, site: string, removeAccount?: boolean) => invoke<void>("deploy_remove", { id, job, site, removeAccount: removeAccount ?? false }),
+  /** confirms the repository may run code here; a first deploy fails with "NOT_TRUSTED" until this was called */
+  deployTrust: (id: string, site: string, owner: string) => invoke<void>("deploy_trust", { id, site, owner }),
+  /** stops a running deploy as a failed build (it goes back to the version that was running) */
+  deployCancel: (id: string, site: string, owner: string) => invoke<string>("deploy_cancel", { id, site, owner }),
+  /** shows the output of the deploy that is running now */
+  deployFollow: (id: string, job: string, site: string, owner: string) => invoke<void>("deploy_follow", { id, job, site, owner }),
 };

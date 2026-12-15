@@ -44,6 +44,8 @@ export interface DeploySpec {
   port: number | null;
   publishDir: string;
   healthUrl: string;
+  /** the status the health check must get; 0 or absent: any 2xx */
+  healthStatus?: number;
   steps: Steps;
   disabledStages?: string[];
   logRetention?: number;
@@ -144,6 +146,15 @@ export interface DeployInfo {
   auto: boolean;
   /** active, inactive, failed, or empty */
   service: string;
+  /** a deploy is running on the server now */
+  running?: boolean;
+  /** the first deploy was confirmed (or the site deployed before that was required) */
+  trusted?: boolean;
+  /** why the owner account is too powerful for a website; empty when fine */
+  ownerWarning?: string;
+  /** the last automatic check that failed before changing anything */
+  pollAt?: number;
+  pollMessage?: string;
 }
 
 export interface DeployInput {

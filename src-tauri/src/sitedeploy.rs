@@ -1890,28 +1890,59 @@ echo 'Environment saved.' "#, sq(&st), sq(&b64(&env_file(&expected))), sq(&b64(&
 }
 
 /// Clone a repository into an empty folder, as the account that will own it.
-/// `cred` is a credential file on the server (see `gitprovider::temp_cred_script`): it is used for this clone and removed after.
-pub fn clone_script(repo: &str, branch: &str, dir: &str, owner: &str, cred: Option<&str>) -> String {
+/// `cred` is a credential file on the server (see `cred_file_script`): it is used for this clone and removed after, also
+/// when the script is stopped. `create_account` makes the (isolated) account here and removes it again if the clone
+/// fails, so a retry does not leave one account behind per attempt.
+pub fn clone_script(repo: &str, branch: &str, dir: &str, owner: &str, cred: Option<&str>, create_account: bool) -> String {
     let b = if branch.is_empty() { String::new() } else { format!("-b {} ", sq(branch)) };
     let helper = cred.map(|p| format!("-c credential.helper= -c {} ", sq(&format!("credential.helper=store --file={p}")))).unwrap_or_default();
     let git = format!("GIT_TERMINAL_PROMPT=0 git {helper}clone {b}-- {} {}", sq(repo), sq(dir));
-    let trap = cred.map(|p| format!("trap \"rm -f {p}\" EXIT\n")).unwrap_or_default();
+    let account = if create_account {
+        r#"command -v git >/dev/null || { echo "Install Git before setup." >&2; exit 1; }
+if [ -L "$D" ] || { [ -e "$D" ] && { [ ! -d "$D" ] || [ -n "$(ls -A "$D")" ]; }; }; then echo "Choose an empty project folder." >&2; exit 1; fi
+if id "$O" >/dev/null 2>&1; then echo "Account already exists. Reopen the setup to generate another." >&2; exit 1; fi
+useradd --system --create-home --user-group --shell /usr/sbin/nologin "$O"
+CREATED=1
+"#
+        .to_string()
+    } else {
+        format!("id -u \"$O\" >/dev/null 2>&1 || {{ echo 'There is no account named '\"$O\"; exit 1; }}\n{OWNER_PROBLEM_SH}why=$(owner_problem \"$O\"); [ -z \"$why\" ] || {{ echo \"$why\"; exit 1; }}\n")
+    };
     format!(
-        "{trap}set -e
-D={d}
-id -u {o} >/dev/null 2>&1 || {{ echo 'There is no account named '{o}; exit 1; }}
+        "D={d}
+O={o}
+CRED={cred}
+CREATED=\"\"
+cleanup() {{
+  rc=$?
+  trap - EXIT
+  if [ -n \"$CRED\" ]; then rm -f \"$CRED\"; fi
+  if [ \"$rc\" -ne 0 ] && [ -n \"$CREATED\" ]; then userdel -r \"$O\" >/dev/null 2>&1 || true; echo \"The new account $O was removed again.\"; fi
+  exit \"$rc\"
+}}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM PIPE
+set -e
+{account}if [ -n \"$CRED\" ]; then chown \"$O\" \"$CRED\"; fi
 if [ -d \"$D/.git\" ]; then echo 'The folder already holds a repository. Select that folder to adopt it instead.'; exit 1; fi
 if [ -e \"$D\" ] && [ -n \"$(ls -A \"$D\" 2>/dev/null)\" ]; then echo 'The folder is not empty, so nothing was cloned into it.'; exit 1; fi
 mkdir -p \"$D\"
-chown {o} \"$D\"
+chown \"$O\" \"$D\"
 echo 'Cloning...'
 {su}
 echo 'Done.'
 ",
         d = sq(dir),
         o = sq(owner),
+        cred = sq(cred.unwrap_or("")),
         su = deploy::su(owner, &git),
     )
+}
+
+/// Makes the temporary credential file for a clone (root-owned; the clone script gives it to the cloning account).
+/// The credential line arrives on stdin and the file's path is printed.
+fn cred_file_script() -> &'static str {
+    "set -e\nT=$(mktemp /tmp/edgepane-cred.XXXXXX)\nchmod 600 \"$T\"\ncat > \"$T\"\necho \"$T\"\n"
 }
 
 /// `account` is a connected GitHub account: its token is used for this clone only (a temporary file the server
@@ -1923,7 +1954,7 @@ pub async fn deploy_clone(app: AppHandle, state: State<'_, AppState>, id: String
         return Err("Enter the repository address".into());
     }
     deploy::check_repo(&repo)?;
-    if repo.starts_with("https://") && repo != strip_credentials(&repo) {
+    if has_embedded_credentials(&repo) {
         return Err("Remove embedded credentials and choose a connected account.".into());
     }
     let branch = branch.trim().to_string();
@@ -1942,25 +1973,13 @@ pub async fn deploy_clone(app: AppHandle, state: State<'_, AppState>, id: String
     let credential = account.as_ref().map(|a| {
         crate::gitprovider::cred_line(&crate::gitprovider::token_for(&state, a)?)
     }).transpose()?;
-    if isolated.unwrap_or(false) {
-        if !owner.starts_with("ep-") || owner.len() > 32 || !owner.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') {
-            return Err("Invalid isolated account".into());
-        }
-        let provision = format!(r#"set -eu
-D={}
-U={}
-command -v git >/dev/null || {{ echo "Install Git before setup." >&2; exit 1; }}
-if [ -L "$D" ] || {{ [ -e "$D" ] && {{ [ ! -d "$D" ] || [ -n "$(ls -A "$D")" ]; }}; }}; then echo "Choose an empty project folder." >&2; exit 1; fi
-if id "$U" >/dev/null 2>&1; then echo "Account already exists. Reopen the setup to generate another." >&2; exit 1; fi
-useradd --system --create-home --user-group --shell /usr/sbin/nologin "$U"
-"#, sq(&dir), sq(&owner));
-        c.run_ok(&provision, true).await?;
-        audit(&state, &id, "Created isolated website account", &owner, true, "");
+    let isolated = isolated.unwrap_or(false);
+    if isolated && (!owner.starts_with("ep-") || owner.len() > 32 || !owner.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')) {
+        return Err("Invalid isolated account".into());
     }
-    c.run_ok(&format!("test \"$(id -u {})\" -gt 0 || {{ echo 'Choose an existing non-root account.' >&2; exit 1; }}", sq(&owner)), false).await?;
     let cred = match credential {
         Some(line) => {
-            let o = c.run(&crate::gitprovider::temp_cred_script(&owner)?, true, Some(line.into_bytes())).await?;
+            let o = c.run(cred_file_script(), true, Some(line.into_bytes())).await?;
             match (o.code, crate::gitprovider::temp_cred_path(&o.stdout)) {
                 (Some(0), Some(p)) => Some(p),
                 _ => return Err(if o.stderr.trim().is_empty() { "The server could not store the sign-in for this download.".into() } else { o.stderr.trim().to_string() }),
@@ -1968,15 +1987,18 @@ useradd --system --create-home --user-group --shell /usr/sbin/nologin "$U"
         }
         None => None,
     };
-    let script = clone_script(&repo, &branch, &dir, &owner, cred.as_deref());
-    launch(app, id, job, c, "Clone repository", &dir, script, true);
+    let script = clone_script(&repo, &branch, &dir, &owner, cred.as_deref(), isolated);
+    // the credential file is removed from here too, in case the script never ran
+    let cleanup = cred.as_ref().map(|p| format!("rm -f {}", sq(p)));
+    launch_with_cleanup(app, id, job, c, "Clone repository", &dir, script, true, cleanup);
     Ok(())
 }
 
-/// Remove the deploy setup. The code and the web server config stay.
+/// Remove the deploy setup. The code and the web server config stay. `remove_account` also deletes the owner when
+/// EdgePane made it and no other site uses it.
 #[tauri::command]
-pub async fn deploy_remove(app: AppHandle, state: State<'_, AppState>, id: String, job: String, site: String) -> Res<()> {
-    let script = remove_script(&site)?;
+pub async fn deploy_remove(app: AppHandle, state: State<'_, AppState>, id: String, job: String, site: String, remove_account: Option<bool>) -> Res<()> {
+    let script = remove_script_with(&site, remove_account.unwrap_or(false))?;
     let c = conn(&state, &id)?;
     launch(app, id, job, c, "Remove deployment", &site, script, true);
     Ok(())
@@ -2059,6 +2081,17 @@ mod tests {
             DeploySpec { steps: Steps { build: "x".repeat(MAX_STAGE), install: "y".repeat(MAX_STAGE), start: "z".into(), ..spec().steps }, ..spec() },
             DeploySpec { interval_min: 0, ..spec() },
             DeploySpec { interval_min: 90, ..spec() },
+            DeploySpec { interval_min: 7, ..spec() },
+            DeploySpec { interval_min: 45, ..spec() },
+            DeploySpec { interval_min: 300, ..spec() },
+            DeploySpec { repo: "https://tok@github.com/a/b.git".into(), ..spec() },
+            DeploySpec { repo: "http://u:p@host/a/b.git".into(), ..spec() },
+            DeploySpec { repo: "ssh://u:p@host/a/b.git".into(), ..spec() },
+            DeploySpec { owner: "daemon".into(), ..spec() },
+            DeploySpec { health_url: "https://u:p@example.com/up".into(), ..spec() },
+            DeploySpec { health_url: "https://example.com/{a,b}".into(), ..spec() },
+            DeploySpec { health_url: "https://example.com/[1-9]".into(), ..spec() },
+            DeploySpec { health_status: 42, ..spec() },
         ];
         for (i, s) in bad.into_iter().enumerate() {
             assert!(check_spec(s).is_err(), "case {i} was accepted");
@@ -2093,7 +2126,9 @@ mod tests {
         assert!(t.contains("ST='/var/lib/edgepane/deploy/shop'") && t.contains("D='/var/www/shop'") && t.contains("BR='main'") && t.contains("RT='node@20'"));
         assert!(t.contains("STAGES='before_install install build release'") && t.contains("UNIT='edgepane-shop.service'"));
         let at = |needle: &str| t.find(needle).unwrap_or_else(|| panic!("missing {needle}"));
-        assert!(at("g fetch") < at("--ff-only") && at("--ff-only") < at("build_and_start; then") || at("g fetch") < at("git merge --ff-only"));
+        assert!(at("fetch_remote ||") < at("git merge --ff-only") && at("git merge --ff-only") < t.rfind("if build_and_start; then").unwrap());
+        assert!(t.contains("tmo 180 git") && t.contains("http.lowSpeedTime=30"), "a stalled fetch ends");
+        assert!(t.contains("trap 'on_signal TERM' TERM") && t.contains("setsid sh"), "the deploy is detached and a stop is a failed build");
         assert!(t.contains("git reset --keep \"$PREV\""), "going back never discards local work");
         assert!(!t.contains("reset --hard") && !t.contains("git clean"));
         assert!(t.contains("sudo -n systemctl restart \"$UNIT\""), "the owner restarts the service through one narrow permission");
@@ -2146,7 +2181,7 @@ mod tests {
         assert!(install_script(&spec(), None).contains("/etc/cron.d/edgepane-deploy-shop"));
         let off = install_script(&DeploySpec { auto_deploy: false, ..spec() }, None);
         assert!(off.contains("rm -f '/etc/cron.d/edgepane-deploy-shop'") && !off.contains("run.sh auto") && !off.contains("base64 -d > '/etc/cron.d"));
-        assert!(cron_text(&spec()).contains("*/5 * * * * deploy /var/lib/edgepane/deploy/shop/run.sh auto"));
+        assert!(cron_text(&spec()).contains("*/5 * * * * deploy /bin/sh /var/lib/edgepane/deploy/shop/run.sh auto"));
         assert!(cron_text(&DeploySpec { interval_min: 120, ..spec() }).contains("0 */2 * * * deploy"));
         assert!(cron_text(&DeploySpec { interval_min: 1440, ..spec() }).contains("0 0 * * * deploy"));
     }
@@ -2210,7 +2245,7 @@ mod tests {
 
     #[test]
     fn cloning_runs_as_the_owner_and_never_into_a_full_folder() {
-        let t = clone_script("https://github.com/a/b.git", "main", "/var/www/shop", "deploy", None);
+        let t = clone_script("https://github.com/a/b.git", "main", "/var/www/shop", "deploy", None, false);
         assert!(t.contains("git clone -b") && t.contains("github.com/a/b.git") && t.contains("/var/www/shop"), "{t}");
         assert!(t.contains("su -s /bin/sh -c") && t.contains("is not empty") && t.contains("GIT_TERMINAL_PROMPT=0"));
         assert!(!t.contains("--depth"), "the history is needed to roll back");
@@ -2219,8 +2254,8 @@ mod tests {
 
     #[test]
     fn a_private_clone_uses_a_temporary_credential_file_and_removes_it() {
-        let t = clone_script("https://github.com/a/b.git", "", "/var/www/shop", "deploy", Some("/tmp/edgepane-cred.aB3dE9"));
-        assert!(t.starts_with("trap \"rm -f /tmp/edgepane-cred.aB3dE9\" EXIT\n"), "{t}");
+        let t = clone_script("https://github.com/a/b.git", "", "/var/www/shop", "deploy", Some("/tmp/edgepane-cred.aB3dE9"), false);
+        assert!(t.contains("CRED='/tmp/edgepane-cred.aB3dE9'") && t.contains("rm -f \"$CRED\"") && t.contains("trap cleanup EXIT") && t.contains("HUP INT TERM PIPE"), "{t}");
         assert!(t.contains("credential.helper=store --file=/tmp/edgepane-cred.aB3dE9") && t.contains("-c credential.helper="));
         assert!(!t.contains("x-access-token") && !t.contains("ghu_"), "the token itself is never in the script");
         sh_ok("clone-private", &t);
@@ -2260,7 +2295,7 @@ mod tests {
     fn the_scripts_parse_as_shell() {
         assert!(check_spec(DeploySpec { owner: "root".into(), ..spec() }).is_err());
         let runner = run_script(&spec());
-        assert!(runner.find("flock -n 9").unwrap() < runner.find("tee ").unwrap());
+        assert!(runner.find("flock -n 9").unwrap() < runner.find("setsid sh").unwrap());
         assert!(runner.contains("Waiting for a successful manual deployment"));
         assert!(runner.contains("output-$stamp.log"));
         assert!(!runner.contains("health check was skipped"));
@@ -2277,7 +2312,10 @@ mod tests {
             sh_ok(&format!("start.sh ({label})"), &start_script(&s));
             sh_ok(&format!("install ({label})"), &install_script(&s, Some(&[EnvVar { name: "A".into(), value: "it's".into() }])));
         }
-        sh_ok("status", &format!("{READ_GIT}{STATUS_SCRIPT}"));
+        sh_ok("status", &format!("{READ_GIT}{OWNER_PROBLEM_SH}{STATUS_SCRIPT}"));
+        sh_ok("clone with a new account", &clone_script("https://github.com/a/b.git", "", "/var/www/shop", "ep-ab12", Some("/tmp/edgepane-cred.aB3dE9"), true));
+        sh_ok("cred file", cred_file_script());
+        sh_ok("remove with account", &remove_script_with("shop", true).unwrap());
         sh_ok("inspect", &inspect_script("/var/www/shop", Some(3000), "", "n0nce"));
         sh_ok("inspect without a port", &inspect_script("/var/www/shop", None, "", "n0nce")
         );
@@ -2285,63 +2323,356 @@ mod tests {
         sh_ok("remove", &remove_script("shop").unwrap());
     }
 
-    /// Runs the generated deploy script for real against a local repository, where there is a `sh` with Git.
     #[test]
-    fn a_deploy_runs_end_to_end_and_goes_back_when_the_build_fails() {
-        let have = |c: &str| std::process::Command::new("sh").arg("-c").arg(format!("command -v {c}")).output().map(|o| o.status.success()).unwrap_or(false);
-        if !have("git") || !have("flock") {
-            assert!(!cfg!(target_os = "linux"), "Linux runner tests require git and flock");
-            eprintln!("skipped: missing git or flock");
-            return;
+    fn credentials_in_any_scheme_are_found() {
+        for bad in ["https://u:p@github.com/a/b", "http://tok@host/a", "ssh://u:p@host/a", "https://x-access-token:ghp_1@github.com/a/b"] {
+            assert!(has_embedded_credentials(bad), "{bad}");
         }
-        let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path().to_str().unwrap().replace('\\', "/");
-        let run = |cwd: &str, script: &str| {
-            let o = std::process::Command::new("sh").arg("-c").arg(script).current_dir(cwd).output().unwrap();
+        for ok in ["https://github.com/a/b.git", "git@github.com:a/b.git", "ssh://git@github.com/a/b.git", "https://host/a@b"] {
+            assert!(!has_embedded_credentials(ok), "{ok}");
+        }
+        assert!(check_spec(DeploySpec { repo: "ssh://git@github.com/a/b.git".into(), ..spec() }).is_ok());
+        assert!(clone_script("https://github.com/a/b.git", "", "/var/www/x", "ep-ab12", None, true).contains("userdel -r"));
+    }
+
+    #[test]
+    fn the_health_check_address_stays_out_of_the_scripts() {
+        let s = check_spec(DeploySpec { health_url: "https://example.com/up?token=abc123".into(), health_status: 204, ..spec() }).unwrap();
+        assert!(!run_script(&s).contains("token=abc123") && !run_script(&s).contains("example.com"));
+        let i = install_script(&s, None);
+        assert!(i.contains("w health.url 600 ") && i.contains("curl"));
+        assert!(run_script(&s).contains("HC_STATUS=204") && run_script(&s).contains("curl -gsS"));
+        assert!(install_script(&spec(), None).contains("rm -f \"$ST\"/health.url"));
+    }
+
+    #[test]
+    fn setup_checks_before_it_writes_and_puts_files_back() {
+        let i = install_script(&spec(), None);
+        let at = |n: &str| i.find(n).unwrap_or_else(|| panic!("missing {n}"));
+        assert!(at("visudo -cf") < at("w dir 644"), "the permission is validated before any file changes");
+        assert!(at("w run.sh") < at("w spec.json") && at("DONE=1") > at("w spec.json"));
+        assert!(i.contains("trap undo EXIT") && i.contains("owner_problem"));
+        let adopted = install_script(&DeploySpec { unit: "ssh.service".into(), ..spec() }, None);
+        assert!(adopted.contains("ssh.service|sshd.service") && adopted.contains("runs as root"));
+    }
+
+    #[test]
+    fn the_first_deploy_waits_for_trust() {
+        let g = trust_gate_script("shop");
+        assert!(g.contains("/trusted") && g.contains("/last.status") && g.ends_with("exit 4"));
+        sh_ok("gate", &g);
+        // the gate itself, run for real
+        if cfg!(unix) {
+            let tmp = tempfile::tempdir().unwrap();
+            let gate = trust_gate_script("shop").replace(BASE, tmp.path().to_str().unwrap());
+            std::fs::create_dir_all(tmp.path().join("shop")).unwrap();
+            let run = |g: &str| std::process::Command::new("sh").arg("-c").arg(g).status().unwrap().code();
+            assert_eq!(run(&gate), Some(4));
+            std::fs::write(tmp.path().join("shop/trusted"), "").unwrap();
+            assert_eq!(run(&gate), Some(0));
+            std::fs::remove_file(tmp.path().join("shop/trusted")).unwrap();
+            std::fs::write(tmp.path().join("shop/last.status"), "1|ok|a|1|x").unwrap();
+            assert_eq!(run(&gate), Some(0), "a site that deployed before keeps working");
+        }
+    }
+
+    #[test]
+    fn status_carries_the_new_fields() {
+        let v = parse_status("@@D|shop\n@@X|1\n@@N|1\n@@O|deploy is in the sudo group\n@@W|1700000300|Could not fetch\n");
+        assert!(v[0].trusted && v[0].running);
+        assert_eq!((v[0].owner_warning.as_str(), v[0].poll_at, v[0].poll_message.as_str()), ("deploy is in the sudo group", 1700000300, "Could not fetch"));
+    }
+
+    // ------------------------------------------------------------------------------------ the runner, for real
+
+    /// A local repository, a clone of it that plays the site, and a state folder: the generated `run.sh` runs against
+    /// them. Needs sh, git and flock (and setsid and pkill for the cancel test): on Windows these tests are ignored, on
+    /// Linux and macOS a missing tool fails them.
+    struct Rig {
+        _tmp: tempfile::TempDir,
+        root: String,
+        st: String,
+        spec: DeploySpec,
+    }
+
+    fn have(c: &str) -> bool {
+        std::process::Command::new("sh").arg("-c").arg(format!("command -v {c}")).output().map(|o| o.status.success()).unwrap_or(false)
+    }
+
+    const GIT: &str = "git -c user.email=t@t -c user.name=t";
+
+    impl Rig {
+        fn new(stage: &str, tweak: impl FnOnce(&mut DeploySpec)) -> Option<Rig> {
+            if !have("git") || !have("flock") || !have("setsid") {
+                assert!(!cfg!(unix), "runner tests need sh, git, flock and setsid");
+                eprintln!("skipped: missing sh, git or flock");
+                return None;
+            }
+            let tmp = tempfile::tempdir().unwrap();
+            let root = tmp.path().to_str().unwrap().replace('\\', "/");
+            let st = format!("{root}/state");
+            let mut spec = DeploySpec { id: "e2e".into(), dir: format!("{root}/site"), owner: "x".into(), branch: "main".into(), serve: "static".into(), supervisor: "none".into(), runtime: String::new(), version: String::new(), port: None, ..spec() };
+            tweak(&mut spec);
+            let rig = Rig { _tmp: tmp, root: root.clone(), st: st.clone(), spec };
+            let (c, o) = rig.sh(&format!("set -e\ngit init -q -b main origin_work\ncd origin_work\necho v1 > f.txt\necho ok > build.flag\necho lock1 > lock.txt\n{GIT} add -A\n{GIT} commit -qm one\ncd ..\ngit clone -q origin_work site\ngit -C site remote set-url origin {root}/origin_work\nmkdir -p state"));
+            assert_eq!(c, 0, "{o}");
+            rig.stage(stage);
+            rig.install_runner();
+            Some(rig)
+        }
+        fn install_runner(&self) {
+            let script = run_script(&self.spec).replace(&format!("ST='{BASE}/e2e'"), &format!("ST='{}'", self.st));
+            std::fs::write(format!("{}/run.sh", self.root), script).unwrap();
+        }
+        fn stage(&self, text: &str) {
+            std::fs::write(format!("{}/stage-build.sh", self.st), text).unwrap();
+        }
+        fn sh(&self, script: &str) -> (i32, String) {
+            let o = std::process::Command::new("sh").arg("-c").arg(script).current_dir(&self.root).output().unwrap();
             (o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stdout).to_string() + &String::from_utf8_lossy(&o.stderr))
-        };
-        let git = "git -c user.email=t@t -c user.name=t";
-        let setup = format!("set -e\ncd {root}\ngit init -q -b main origin_work\ncd origin_work\necho v1 > f.txt\necho ok > build.flag\n{git} add -A\n{git} commit -qm one\ncd ..\ngit clone -q origin_work site\ngit -C site remote set-url origin {root}/origin_work\n");
-        let (c, o) = run(&root, &setup);
-        assert_eq!(c, 0, "{o}");
-        let id = "e2e";
-        let mut s = DeploySpec { id: id.into(), dir: format!("{root}/site"), owner: "x".into(), branch: "main".into(), serve: "static".into(), supervisor: "none".into(), runtime: String::new(), version: String::new(), port: None, ..spec() };
-        s.steps = Steps { build: "test -f build.flag\necho built".into(), ..Default::default() };
-        // run it from a temporary state folder instead of /var/lib
-        let st = format!("{root}/state");
-        let script = run_script(&s).replace(&format!("ST='{BASE}/{id}'"), &format!("ST='{st}'")).replace("exec 9>\"$ST/lock\"", "exec 9>\"$ST/lock\"");
-        std::fs::create_dir_all(&st).unwrap();
-        std::fs::write(format!("{st}/stage-build.sh"), "test -f build.flag\necho built\n").unwrap();
-        std::fs::write(format!("{root}/run.sh"), &script).unwrap();
-        let (c, o) = run(&root, &format!("{git} -C {root}/origin_work log -1 --format=%h >/dev/null; sh {root}/run.sh run"));
+        }
+        fn run(&self, args: &str) -> (i32, String) {
+            self.sh(&format!("sh {}/run.sh {args}", self.root))
+        }
+        fn commit(&self, change: &str, msg: &str) -> String {
+            let (c, o) = self.sh(&format!("set -e\ncd origin_work\n{change}\n{GIT} add -A\n{GIT} commit -qm {msg}\ngit rev-parse HEAD"));
+            assert_eq!(c, 0, "{o}");
+            o.trim().to_string()
+        }
+        fn read(&self, rel: &str) -> String {
+            std::fs::read_to_string(format!("{}/{rel}", self.st)).unwrap_or_default()
+        }
+        fn site(&self, rel: &str) -> String {
+            std::fs::read_to_string(format!("{}/site/{rel}", self.root)).unwrap_or_default().trim().to_string()
+        }
+        fn head(&self) -> String {
+            self.sh("git -C site rev-parse HEAD").1.trim().to_string()
+        }
+        fn wait_for(&self, what: &str, mut f: impl FnMut() -> bool) {
+            for _ in 0..200 {
+                if f() {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            panic!("timed out waiting for {what}");
+        }
+    }
+
+    #[test]
+    #[cfg_attr(not(unix), ignore = "needs sh, git and flock")]
+    fn a_deploy_runs_end_to_end_and_goes_back_when_the_build_fails() {
+        let Some(r) = Rig::new("test -f build.flag\necho built\necho \"lock-$EDGEPANE_SHA\" > lock.txt\n", |_| {}) else { return };
+        let (c, o) = r.run("run");
         assert_eq!(c, 0, "{o}");
         assert!(o.contains("Already at the latest commit") && o.contains("built"), "{o}");
-        assert!(std::fs::read_to_string(format!("{st}/last.status")).unwrap().contains("|ok|"));
-        assert!(std::fs::read_to_string(format!("{st}/last.log")).unwrap().contains("built"), "the output of the deploy is kept");
+        assert!(r.read("last.status").contains("|ok|"));
+        assert!(r.read("last.log").contains("built"), "the output of the deploy is kept");
+        assert!(!std::path::Path::new(&format!("{}/raw.log", r.st)).exists(), "the unmasked output is not kept");
 
-        let first = std::fs::read_to_string(format!("{st}/last.log-id")).unwrap();
-        let (code, log) = run(&root, &format!("sh {root}/run.sh run"));
-        assert_eq!(code, 0, "{log}");
-        let second = std::fs::read_to_string(format!("{st}/last.log-id")).unwrap();
-        assert_ne!(first, second);
-        for key in [first, second] {
-            assert!(std::fs::read_to_string(format!("{st}/output-{}.log", key.trim())).unwrap().contains("Stage build finished"));
-        }
+        // the build rewrote a tracked file: the next deploy is not stopped by it, even when the new commit changes it too
+        r.commit("echo v2 > f.txt\necho from-repo > lock.txt", "two");
+        let (c, o) = r.run("run");
+        assert_eq!(c, 0, "{o}");
+        assert!(o.contains("Updating"), "{o}");
+        assert_eq!(r.site("f.txt"), "v2");
+        // a person's edit still stops it
+        std::fs::write(format!("{}/site/f.txt", r.root), "mine").unwrap();
+        r.commit("echo v3 > g.txt", "three");
+        let (c, o) = r.run("run");
+        assert_ne!(c, 0);
+        assert!(o.contains("local changes"), "{o}");
+        r.sh("git -C site checkout -- f.txt");
 
         // a new commit whose build fails is rolled back, and not tried again by the poller
-        let (c, o) = run(&root, &format!("set -e\ncd origin_work\nrm build.flag\necho v2 > f.txt\n{git} add -A\n{git} commit -qm two\n"));
-        assert_eq!(c, 0, "{o}");
-        let (c, o) = run(&root, &format!("sh {root}/run.sh run"));
+        let first = r.head();
+        let bad = r.commit("rm build.flag\necho v4 > f.txt", "four");
+        let (c, o) = r.run("run");
         assert_ne!(c, 0, "{o}");
         assert!(o.contains("Going back"), "{o}");
-        let last = std::fs::read_to_string(format!("{st}/last.status")).unwrap();
-        assert!(last.contains("|rolledback|"), "{last}");
-        assert_eq!(std::fs::read_to_string(format!("{root}/site/f.txt")).unwrap().trim(), "v1", "the old version is back");
-        let (c, o) = run(&root, &format!("sh {root}/run.sh auto"));
+        let last = r.read("last.status");
+        assert!(last.contains("|rolledback|") && last.contains(&first), "{last}");
+        assert_eq!(r.head(), first);
+        assert_eq!(r.read("bad.sha").trim(), bad);
+        let (c, o) = r.run("auto");
         assert_eq!(c, 0, "{o}");
         assert!(o.contains("failed to deploy"), "{o}");
-        let kept = std::fs::read_to_string(format!("{st}/last.log")).unwrap();
+        let kept = r.read("last.log");
         assert!(kept.contains("Going back") && !kept.contains("Waiting for a new commit"), "a run that deploys nothing leaves the last log alone: {kept}");
+    }
+
+    #[test]
+    #[cfg_attr(not(unix), ignore = "needs sh, git and flock")]
+    fn when_going_back_fails_too_it_says_so_and_names_the_real_commit() {
+        let Some(r) = Rig::new("n=$(cat count 2>/dev/null || echo 0)\necho $((n+1)) > count\n[ \"$n\" = 0 ]\n", |_| {}) else { return };
+        assert_eq!(r.run("run").0, 0);
+        r.commit("echo v2 > f.txt", "two");
+        let (c, o) = r.run("run");
+        assert_ne!(c, 0, "{o}");
+        let last = r.read("last.status");
+        assert!(last.contains("|fail|") && last.contains("going back failed too"), "{last}");
+        assert_eq!(last.split('|').nth(2).unwrap(), r.head(), "the record names what is checked out");
+    }
+
+    #[test]
+    #[cfg_attr(not(unix), ignore = "needs sh, git and flock")]
+    fn a_manual_rollback_works_and_a_failed_one_keeps_auto_deploy_paused() {
+        let Some(r) = Rig::new("echo built\n", |_| {}) else { return };
+        assert_eq!(r.run("run").0, 0);
+        let first = r.head();
+        let second = r.commit("echo v2 > f.txt", "two");
+        assert_eq!(r.run("run").0, 0);
+        let (c, o) = r.run(&format!("rollback {first}"));
+        assert_eq!(c, 0, "{o}");
+        assert_eq!((r.site("f.txt"), r.read("pinned").trim().to_string()), ("v1".to_string(), first.clone()));
+        assert!(r.run("auto").1.contains("paused after a rollback"));
+        // a rollback whose build fails puts the running version back and stays pinned
+        assert_eq!(r.run("run").0, 0);
+        r.stage("[ \"$EDGEPANE_SHA\" = \"$(cat ../first)\" ] && exit 1\necho built\n");
+        std::fs::write(format!("{}/first", r.root), &first).unwrap();
+        let (c, o) = r.run(&format!("rollback {first}"));
+        assert_ne!(c, 0, "{o}");
+        assert_eq!(r.site("f.txt"), "v2");
+        assert!(r.read("last.status").starts_with(&format!("{}|fail|{second}|", r.read("last.status").split('|').next().unwrap())), "{}", r.read("last.status"));
+        assert!(std::path::Path::new(&format!("{}/pinned", r.st)).exists());
+        assert!(r.run("auto").1.contains("paused after a rollback"));
+        assert!(r.run("rollback deadbeef").1.contains("not in this repository"));
+    }
+
+    #[test]
+    #[cfg_attr(not(unix), ignore = "needs sh, git and flock")]
+    fn a_dropped_connection_does_not_stop_a_deploy() {
+        let Some(r) = Rig::new("sleep 4\necho built-slow\n", |_| {}) else { return };
+        let mut outer = std::process::Command::new("sh").arg(format!("{}/run.sh", r.root)).arg("run").stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().unwrap();
+        r.wait_for("the deploy to start", || std::path::Path::new(&format!("{}/runner.pid", r.st)).exists());
+        outer.kill().unwrap();
+        let _ = outer.wait();
+        let (c, o) = r.run("run");
+        assert_eq!(c, 3, "{o}");
+        assert!(o.contains("already running"), "{o}");
+        r.wait_for("the result", || r.read("last.status").contains("|ok|"));
+        assert!(r.read("last.log").contains("built-slow"));
+    }
+
+    #[test]
+    #[cfg_attr(not(unix), ignore = "needs sh, git and flock")]
+    fn cancelling_is_a_failed_build_and_a_killed_deploy_is_recorded_by_the_next_run() {
+        if !have("pkill") {
+            assert!(!cfg!(unix), "pkill is needed");
+            return;
+        }
+        let Some(r) = Rig::new("echo built\n", |_| {}) else { return };
+        assert_eq!(r.run("run").0, 0);
+        let first = r.head();
+        let second = r.commit("echo v2 > f.txt", "two");
+        r.stage(&format!("[ \"$EDGEPANE_SHA\" = \"{second}\" ] && sleep 30\necho built\n"));
+        let root = r.root.clone();
+        let outer = std::thread::spawn(move || std::process::Command::new("sh").arg(format!("{root}/run.sh")).arg("run").output().unwrap());
+        r.wait_for("the build", || r.read("inflight").contains(&second) && r.read("raw.log").contains("==> build"));
+        assert!(r.run("cancel").1.contains("Stopping"));
+        let out = outer.join().unwrap();
+        assert!(!out.status.success());
+        assert!(r.read("last.status").contains("|rolledback|"), "{}", r.read("last.status"));
+        assert_eq!(r.head(), first);
+        assert!(r.read("last.log").contains("stopped"));
+        assert!(!std::path::Path::new(&format!("{}/inflight", r.st)).exists());
+
+        // killed outright: nothing records the result, so the next run does, and the poller stops retrying the commit
+        r.stage("sleep 30\n");
+        std::fs::remove_file(format!("{}/bad.sha", r.st)).ok();
+        let root = r.root.clone();
+        let mut outer = std::process::Command::new("sh").arg(format!("{root}/run.sh")).arg("run").stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().unwrap();
+        r.wait_for("the build", || r.read("raw.log").contains("==> build"));
+        let pid = r.read("runner.pid").trim().to_string();
+        r.sh(&format!("pkill -KILL -s {pid}"));
+        let _ = outer.wait();
+        assert!(std::path::Path::new(&format!("{}/inflight", r.st)).exists());
+        r.stage("echo built\n");
+        let (_, o) = r.run("auto");
+        assert!(r.read("last.status").contains("|fail|") && r.read("last.status").contains("Interrupted"), "{}\n{o}", r.read("last.status"));
+        assert_eq!(r.read("bad.sha").trim(), second);
+        assert!(o.contains("failed to deploy"), "{o}");
+    }
+
+    #[test]
+    #[cfg_attr(not(unix), ignore = "needs sh, git and flock")]
+    fn the_poller_does_not_record_what_stopped_it_before_anything_changed() {
+        let Some(r) = Rig::new("echo built\n", |_| {}) else { return };
+        assert_eq!(r.run("run").0, 0);
+        let rows = r.read("history.log").lines().count();
+        r.sh("git -C site remote set-url origin /nonexistent");
+        for _ in 0..3 {
+            assert_ne!(r.run("auto").0, 0);
+        }
+        assert_eq!(r.read("history.log").lines().count(), rows);
+        assert!(r.read("last.status").contains("|ok|"));
+        assert!(r.read("poll.status").contains("Could not fetch"));
+        assert_ne!(r.run("run").0, 0);
+        assert_eq!(r.read("history.log").lines().count(), rows + 1, "a person who started it sees it");
+    }
+
+    #[test]
+    #[cfg_attr(not(unix), ignore = "needs sh, git and flock")]
+    fn secrets_are_hidden_in_the_stream_and_in_the_kept_log() {
+        let Some(r) = Rig::new("echo \"pw hunter22secret mail abc12345 env production short ab\"\n", |_| {}) else { return };
+        std::fs::write(format!("{}/env", r.st), "DB_PASS=hunter22secret\nMAIL_PASS=abc12345\nNODE_ENV=production\nSHORT=ab\n").unwrap();
+        let (c, o) = r.run("run");
+        assert_eq!(c, 0, "{o}");
+        for text in [o, r.read("last.log")] {
+            assert!(!text.contains("hunter22secret") && !text.contains("abc12345") && text.contains("[hidden]"), "{text}");
+            assert!(text.contains("env production"), "{text}");
+        }
+    }
+
+    #[test]
+    #[cfg_attr(not(unix), ignore = "needs sh, git and flock")]
+    fn the_health_check_needs_the_app_to_keep_answering() {
+        use std::io::{Read, Write};
+        let Some(r) = Rig::new("echo built\n", |s| s.health_url = "http://127.0.0.1:1/up".into()) else { return };
+        if !have("curl") {
+            assert!(!cfg!(unix), "curl is needed");
+            return;
+        }
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let code = std::sync::Arc::new(std::sync::atomic::AtomicU16::new(200));
+        let c2 = code.clone();
+        std::thread::spawn(move || {
+            for mut s in listener.incoming().flatten() {
+                let mut buf = [0u8; 1024];
+                let _ = s.read(&mut buf);
+                let n = c2.load(std::sync::atomic::Ordering::SeqCst);
+                let _ = write!(s, "HTTP/1.1 {n} X\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            }
+        });
+        std::fs::write(format!("{}/health.url", r.st), format!("http://127.0.0.1:{port}/up?token=tok123456")).unwrap();
+        let fast = "EDGEPANE_HC_N=3 EDGEPANE_HC_GAP=1 EDGEPANE_HC_MAX=8";
+        let (c, o) = r.sh(&format!("{fast} sh {}/run.sh run", r.root));
+        assert_eq!(c, 0, "{o}");
+        assert!(o.contains("health check") && !o.contains("tok123456"), "the address is shown without its query: {o}");
+        code.store(503, std::sync::atomic::Ordering::SeqCst);
+        let (c, o) = r.sh(&format!("{fast} sh {}/run.sh run", r.root));
+        assert_ne!(c, 0, "{o}");
+        assert!(o.contains("did not pass"), "{o}");
+    }
+
+    #[test]
+    #[cfg_attr(not(unix), ignore = "needs sh, git and flock")]
+    fn the_runtime_version_is_read_the_way_each_tool_reports_it() {
+        for (tool, body, version, ok) in [
+            ("go", "echo 'go version go1.22.1 linux/amd64'", "1.22", true),
+            ("go", "echo 'go version go1.21.0 linux/amd64'", "1.22", false),
+            ("elixir", "printf 'Erlang/OTP 26 [erts-14.2]\\n\\nElixir 1.16.0 (compiled with Erlang/OTP 26)\\n'", "1.16", true),
+        ] {
+            let Some(r) = Rig::new("echo built\n", |s| {
+                s.runtime = tool.into();
+                s.version = version.into();
+            }) else { return };
+            std::fs::create_dir_all(format!("{}/bin", r.root)).unwrap();
+            std::fs::write(format!("{}/bin/{tool}", r.root), format!("#!/bin/sh\n{body}\n")).unwrap();
+            let (c, o) = r.sh(&format!("chmod +x bin/{tool}; PATH={}/bin:$PATH sh {}/run.sh run", r.root, r.root));
+            assert_eq!(c == 0, ok, "{tool} {version}: {o}");
+        }
     }
     #[test]
     fn a_site_inside_the_repository_runs_from_its_own_folder() {
@@ -2358,10 +2689,11 @@ mod tests {
 
     /// The stages of a site that lives in a sub-folder run there, while Git works at the top of the repository.
     #[test]
+    #[cfg_attr(not(unix), ignore = "needs sh, git and flock")]
     fn a_deploy_runs_its_stages_in_the_site_folder() {
         let have = |c: &str| std::process::Command::new("sh").arg("-c").arg(format!("command -v {c}")).output().map(|o| o.status.success()).unwrap_or(false);
-        if !have("git") || !have("flock") {
-            assert!(!cfg!(target_os = "linux"), "Linux runner tests require git and flock");
+        if !have("git") || !have("flock") || !have("setsid") {
+            assert!(!cfg!(unix), "runner tests need sh, git, flock and setsid");
             eprintln!("skipped: missing git or flock");
             return;
         }
