@@ -54,6 +54,14 @@ test("Websites renders every project, setup and standalone site tab", async () =
       render(Project, tab, { info: null, initial });
     }
     assert.match(render(Plain, "overview", { matches: ["a", "b"] }), /Multiple deployments/);
+    const running = { ...info, running: true, trusted: true };
+    assert.match(render(Project, "overview", { info: running, initial: null }), /Queue deploy/);
+    const queued = render(Project, "overview", { info: { ...running, queued: true }, initial: null });
+    assert.match(queued, /A deploy is queued/);
+    assert.doesNotMatch(queued, /Queue deploy/);
+    const recovery = render(Project, "overview", { info: { ...info, envPending: true, interrupted: true }, initial: null });
+    assert.match(recovery, /A deployment was interrupted/);
+    assert.match(recovery, /An environment change is pending/);
 
     // every setting in Runtime and Settings is named for a screen reader: a label that points at a control that exists
     const named = (html, text) => {

@@ -152,7 +152,7 @@ fn heredoc_tag(body: &str) -> String {
 /// `command`, with `script` as its standard input (a quoted here-document: nothing in it is expanded). The command
 /// line stays short and holds none of the script, so what the script contains (environment values, a build
 /// command) is not visible in the process list. Ends without a newline; the caller adds one.
-fn with_script(command: &str, script: &str) -> String {
+pub(crate) fn with_script(command: &str, script: &str) -> String {
     let tag = heredoc_tag(script);
     let nl = if script.ends_with('\n') { "" } else { "\n" };
     format!("{command} <<'{tag}'\n{script}{nl}{tag}")

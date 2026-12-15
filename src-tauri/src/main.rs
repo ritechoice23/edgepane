@@ -231,6 +231,7 @@ fn main() {
             sitedeploy::deploy_run,
             sitedeploy::deploy_trust,
             sitedeploy::deploy_cancel,
+            sitedeploy::deploy_queue,
             sitedeploy::deploy_follow,
             sitedeploy::deploy_rollback,
             sitedeploy::deploy_restart,

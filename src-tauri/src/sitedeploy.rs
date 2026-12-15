@@ -361,7 +361,7 @@ fn fill(template: &str, vals: &[(&str, String)]) -> String {
         out.push_str(&rest[..i]);
         let after = &rest[i + 1..];
         match after.find('@') {
-            Some(j) if after[..j].chars().all(|c| c.is_ascii_uppercase() || c == '_') && !after[..j].is_empty() => match vals.iter().find(|(k, _)| *k == &after[..j]) {
+            Some(j) if after[..j].chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_') && !after[..j].is_empty() => match vals.iter().find(|(k, _)| *k == &after[..j]) {
                 Some((_, v)) => {
                     out.push_str(v);
                     rest = &after[j + 1..];
@@ -405,7 +405,6 @@ UNIT=@UNIT@
 PM2N=@PM2@
 STAGES=@STAGES@
 OUTS=@OUTS@
-SNAP_LINK=@SNAPLINK@
 QUEUE=""
 @PRELUDE@
 now() { date +%s; }
@@ -694,8 +693,8 @@ restore_artifacts() {
 }
 
 # ---- the output folders, as they were. A build rewrites them in place (dist emptied, vendor replaced, .next rewritten),
-# so before the checkout changes a copy is kept next to the repository (hard links, so nothing is copied twice; a real
-# copy for a static site, whose files a tool may rewrite in place). A failed deploy puts the copy back and restarts,
+# so before the checkout changes an independent copy is kept next to the repository. Reflinks keep the copy cheap
+# when supported and preserve the old contents even when a stage overwrites a file in place. A failed deploy restores it,
 # which is quicker and safer than a rebuild that can fail for the same reason. One copy at most; when it cannot be
 # made the deploy goes on without it.
 SNAP=""
@@ -713,7 +712,7 @@ snap_make() {
     [ -d "$APP/$o" ] && [ ! -L "$APP/$o" ] || continue
     n=$((n+1))
     copied=""
-    if [ "$SNAP_LINK" = 1 ] && cp -al "$APP/$o" "$d/$n" 2>/dev/null; then copied=1
+    if cp -a --reflink=auto "$APP/$o" "$d/$n" 2>/dev/null; then copied=1
     else
       rm -rf "$d/$n" 2>/dev/null
       cp -a "$APP/$o" "$d/$n" 2>/dev/null && copied=1
@@ -737,10 +736,21 @@ snap_restore() {
   while read -r n o; do
     [ -d "$SNAP/$n" ] || continue
     t="$APP/$o"
-    rm -rf "$t.ep-old" 2>/dev/null
-    if [ -e "$t" ] && ! mv "$t" "$t.ep-old"; then bad=1; continue; fi
-    if ! mv "$SNAP/$n" "$t"; then [ -e "$t.ep-old" ] && mv "$t.ep-old" "$t"; bad=1; continue; fi
-    rm -rf "$t.ep-old" 2>/dev/null
+    parent=$(dirname -- "$t")
+    mkdir -p -- "$parent" || { bad=1; continue; }
+    aside=$(mktemp -d "$parent/.edgepane-output.XXXXXXXX") || { bad=1; continue; }
+    if [ -e "$t" ] || [ -L "$t" ]; then
+      mv -- "$t" "$aside/output" || { rmdir -- "$aside"; bad=1; continue; }
+    fi
+    if mv -- "$SNAP/$n" "$t"; then
+      rm -rf -- "$aside"
+    else
+      if [ -e "$aside/output" ] || [ -L "$aside/output" ]; then
+        mv -- "$aside/output" "$t" || say "Warning: could not move the build output back from $aside."
+      fi
+      rmdir -- "$aside" 2>/dev/null || true
+      bad=1
+    fi
   done < "$SNAP/list"
   return "$bad"
 }
@@ -1123,7 +1133,6 @@ pub fn run_script(s: &DeploySpec) -> String {
             ("EXPIRE", (s.log_retention.clamp(10, 100) + 1).to_string()),
             ("STAGES", sq(&deploy_stages(s))),
             ("OUTS", sq(&output_dirs(s))),
-            ("SNAPLINK", sq(if s.serve == "static" { "0" } else { "1" })),
             ("PRELUDE", prelude(&s.owner)),
         ],
     )
@@ -1456,6 +1465,8 @@ pub struct DeployInfo {
     pub running: bool,
     /// one more deploy is waiting for the running one to end (see `deploy_queue`)
     pub queued: bool,
+    pub env_pending: bool,
+    pub interrupted: bool,
     /// the first deploy was confirmed by a person, or the site deployed before that was required
     pub trusted: bool,
     /// why the site's owner account is more powerful than a website account should be; empty when it is fine
@@ -1501,7 +1512,12 @@ for d in "$B"/*/; do
   tail -n 100 "${d}history.log" 2>/dev/null | while IFS= read -r l; do echo "@@H|$l"; done
   { [ -f "${d}trusted" ] || [ -e "${d}last.status" ]; } && echo "@@X|1"
   rp=$(cat "${d}runner.pid" 2>/dev/null)
-  if [ -n "$rp" ] && tr '\0' ' ' < "/proc/$rp/cmdline" 2>/dev/null | grep -q 'run.sh'; then echo "@@N|1"; fi
+  if [ -n "$rp" ] && tr '\0' ' ' < "/proc/$rp/cmdline" 2>/dev/null | grep -q 'run.sh'; then
+    echo "@@N|1"
+  elif [ -f "${d}inflight" ]; then
+    echo "@@I|1"
+  fi
+  [ -f "${d}env.pending" ] && echo "@@E|1"
   qp=$(cat "${d}queued" 2>/dev/null)
   if [ -n "$qp" ] && tr '\0' ' ' < "/proc/$qp/cmdline" 2>/dev/null | grep -q 'run.sh'; then echo "@@Z|1"; fi
   [ -f "${d}poll.status" ] && echo "@@W|$(cat "${d}poll.status")"
@@ -1565,6 +1581,8 @@ pub fn parse_status(out: &str) -> Vec<DeployInfo> {
             "X" => cur.trusted = true,
             "N" => cur.running = true,
             "Z" => cur.queued = true,
+            "E" => cur.env_pending = true,
+            "I" => cur.interrupted = true,
             "O" => cur.owner_warning = val.trim().into(),
             "W" => {
                 let f = pipe_fields(val, 2);
@@ -2083,7 +2101,10 @@ cleanup() {{
   rc=$?
   trap - EXIT
   if [ -n \"$CRED\" ]; then rm -f \"$CRED\"; fi
-  if [ \"$rc\" -ne 0 ] && [ -n \"$CREATED\" ]; then userdel -r \"$O\" >/dev/null 2>&1 || true; echo \"The new account $O was removed again.\"; fi
+  if [ \"$rc\" -ne 0 ] && [ -n \"$CREATED\" ]; then
+    if userdel -r \"$O\" >/dev/null 2>&1; then echo \"The new account $O was removed again.\"
+    else echo \"The new account $O could not be removed. Check it before retrying.\" >&2; fi
+  fi
   exit \"$rc\"
 }}
 trap cleanup EXIT
@@ -2101,14 +2122,25 @@ echo 'Done.'
         d = sq(dir),
         o = sq(owner),
         cred = sq(cred.unwrap_or("")),
-        su = deploy::su(owner, &git),
+        su = deploy::with_script(&format!("cd / && runuser -u {} -- sh -s", sq(owner)), &git),
     )
 }
 
 /// Makes the temporary credential file for a clone (root-owned; the clone script gives it to the cloning account).
-/// The credential line arrives on stdin and the file's path is printed.
+/// The credential line and a completion marker arrive on stdin. An interrupted upload leaves no file.
 fn cred_file_script() -> &'static str {
-    "set -e\nT=$(mktemp /tmp/edgepane-cred.XXXXXX)\nchmod 600 \"$T\"\ncat > \"$T\"\necho \"$T\"\n"
+    r#"set -eu
+umask 077
+IFS= read -r credential
+IFS= read -r marker
+[ "$marker" = 'EDGEPANE_CREDENTIAL_COMPLETE' ] || exit 1
+T=$(mktemp /tmp/edgepane-cred.XXXXXX)
+trap 'rm -f -- "$T"' EXIT
+trap 'exit 1' HUP INT TERM PIPE
+printf '%s\n' "$credential" > "$T"
+printf '%s\n' "$T"
+trap - EXIT HUP INT TERM PIPE
+"#
 }
 
 /// `account` is a connected GitHub account: its token is used for this clone only (a temporary file the server
@@ -2145,7 +2177,8 @@ pub async fn deploy_clone(app: AppHandle, state: State<'_, AppState>, id: String
     }
     let cred = match credential {
         Some(line) => {
-            let o = c.run(cred_file_script(), true, Some(line.into_bytes())).await?;
+            let input = format!("{line}EDGEPANE_CREDENTIAL_COMPLETE\n");
+            let o = c.run(cred_file_script(), true, Some(input.into_bytes())).await?;
             match (o.code, crate::gitprovider::temp_cred_path(&o.stdout)) {
                 (Some(0), Some(p)) => Some(p),
                 _ => return Err(if o.stderr.trim().is_empty() { "The server could not store the sign-in for this download.".into() } else { o.stderr.trim().to_string() }),
@@ -2171,6 +2204,10 @@ pub async fn deploy_remove(app: AppHandle, state: State<'_, AppState>, id: Strin
     let _ = crate::gitprovider::drop_site_holders(&state.store.root(), &id, &site);
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "../../scripts/acceptance/emit-scripts.rs.inc"]
+mod acceptance_fixture;
 
 #[cfg(test)]
 mod tests {
@@ -2284,8 +2321,8 @@ mod tests {
 
     #[test]
     fn markers_are_filled_in_one_pass() {
-        let t = fill("A=@X@ B=@Y@ \"$@\" @lower@ @NOPE@ end@", &[("X", "@Y@".into()), ("Y", "2".into())]);
-        assert_eq!(t, "A=@Y@ B=2 \"$@\" @lower@ @NOPE@ end@");
+        let t = fill("A=@X@ B=@Y@ C=@PM2@ \"$@\" @lower@ @NOPE@ end@", &[("X", "@Y@".into()), ("Y", "2".into()), ("PM2", "shop".into())]);
+        assert_eq!(t, "A=@Y@ B=2 C=shop \"$@\" @lower@ @NOPE@ end@");
     }
 
     #[test]
@@ -2415,7 +2452,7 @@ mod tests {
     fn cloning_runs_as_the_owner_and_never_into_a_full_folder() {
         let t = clone_script("https://github.com/a/b.git", "main", "/var/www/shop", "deploy", None, false);
         assert!(t.contains("git clone -b") && t.contains("github.com/a/b.git") && t.contains("/var/www/shop"), "{t}");
-        assert!(t.contains("su -s /bin/sh -c") && t.contains("is not empty") && t.contains("GIT_TERMINAL_PROMPT=0"));
+        assert!(t.contains("runuser -u") && t.contains("is not empty") && t.contains("GIT_TERMINAL_PROMPT=0"));
         assert!(!t.contains("--depth"), "the history is needed to roll back");
         sh_ok("clone", &t);
     }
@@ -2933,8 +2970,8 @@ mod tests {
         assert_eq!(output_dirs(&s("php-fpm", "public")), "public .next dist build vendor");
         assert_eq!(output_dirs(&s("process", "dist")), "dist .next build vendor", "no folder twice");
         let r = run_script(&s("static", "dist"));
-        assert!(r.contains("OUTS='dist'\nSNAP_LINK='0'\n"), "a static site gets a real copy");
-        assert!(run_script(&s("process", "")).contains("SNAP_LINK='1'\n"));
+        assert!(r.contains("OUTS='dist'\n"), "the static publish directory is included");
+        assert!(run_script(&s("process", "")).contains("cp -a --reflink=auto"));
     }
 
     #[test]
@@ -2943,6 +2980,8 @@ mod tests {
         assert!(v[0].running && v[0].queued);
         assert!(!parse_status("@@D|shop\n@@N|1\n")[0].queued);
         assert!(STATUS_SCRIPT.contains("@@Z|1"));
+        let interrupted = parse_status("@@D|shop\n@@E|1\n@@I|1\n");
+        assert!(interrupted[0].env_pending && interrupted[0].interrupted && !interrupted[0].running);
     }
 
     const GOOD_BUILD: &str = "echo \"seen:$(ls \"$(git rev-parse --absolute-git-dir)\" | grep -c edgepane-prev-out)\"\nrm -rf dist\nmkdir dist\necho \"built-$EDGEPANE_SHA\" > dist/index.html\nmkdir dist/sub\necho a > dist/sub/a.txt\ntest -f build.flag\n";
@@ -2983,8 +3022,9 @@ mod tests {
             let second = r.head();
             assert_eq!(r.site("dist/index.html"), format!("built-{second}"));
 
-            // a build that empties the output and then fails: the output comes back at once, without a rebuild
-            r.stage("rm -rf dist\nmkdir dist\necho half > dist/index.html\ntest -f build.flag\n");
+            // A build that overwrites one output and deletes another must restore both without rebuilding.
+            r.put("site/dist.ep-old/keep.txt", "user data");
+            r.stage("echo half > dist/index.html\nrm -rf dist/sub\ntest -f build.flag\n");
             let bad = r.commit("rm build.flag\necho v3 > f.txt", "three");
             let (c, o) = r.run("run");
             assert_ne!(c, 0, "{serve}: {o}");
@@ -2995,7 +3035,8 @@ mod tests {
             assert_eq!(r.site("dist/sub/a.txt"), "a", "{serve}: the whole folder is back");
             assert!(r.read("last.status").contains("|rolledback|") && r.read("bad.sha").trim() == bad, "{serve}");
             assert!(!r.snapshot_left(), "{serve}: the copy is deleted after a failed deploy too");
-            assert!(!r.sh("ls site").1.contains("ep-old"), "{serve}");
+            assert!(!r.sh("ls -a site").1.contains(".edgepane-output."), "{serve}");
+            assert_eq!(r.site("dist.ep-old/keep.txt"), "user data", "{serve}");
 
             // the same commit built again and failing: the output it spoiled is put back
             r.sh("git -C origin_work reset -q --hard HEAD~1");

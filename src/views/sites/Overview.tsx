@@ -48,6 +48,16 @@ export default function Overview({ ctx, info, web, onTab, onDeploy, onLog, onRel
       {stale && <Notice tone="warn" action={<button className="btn sm" onClick={onReload}>Refresh</button>}>
         No scheduler check recorded since {dateTime(info.checked)}. Check cron and the server clock.
       </Notice>}
+      {info.interrupted && <Notice tone="warn">A deployment was interrupted. The runner checks the previous release when it runs again.</Notice>}
+      {info.envPending && <Notice tone="warn">An environment change is pending. The runner restores the previous variables on its next run if the change was interrupted.</Notice>}
+      {info.queued && <Notice tone="">A deploy is queued.</Notice>}
+      {info.running && info.runnerCurrent && !info.queued && <Notice tone="" action={
+        <button className="btn sm" disabled={ctx.busy || blocked || spec.owner === "root" || !!info.ownerWarning || info.trusted === false}
+          title={blocked ? SUDO_HINT : undefined}
+          onClick={() => ctx.job("Queue deploy", (job) => api.deployQueue(ctx.id, job, spec.id, spec.owner))}>
+          Queue deploy
+        </button>
+      }>A deploy is running.</Notice>}
       {last?.message.startsWith("Warning:") && <Notice tone="warn" action={<button className="btn sm" onClick={onLog}>View log</button>}>{last.message}</Notice>}
       {last?.result === "fail" && (
         <Notice tone="bad" action={<button className="btn sm" onClick={onLog}>Show the log</button>}>

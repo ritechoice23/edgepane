@@ -150,6 +150,8 @@ export interface DeployInfo {
   running?: boolean;
   /** one more deploy waits for the running one to end (see deployQueue) */
   queued?: boolean;
+  envPending?: boolean;
+  interrupted?: boolean;
   /** the first deploy was confirmed (or the site deployed before that was required) */
   trusted?: boolean;
   /** why the owner account is too powerful for a website; empty when fine */
