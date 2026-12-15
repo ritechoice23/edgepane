@@ -325,7 +325,7 @@ textarea.mono { font: 11px var(--font-mono); min-height: 96px; resize: vertical;
 .kb-actions .btn { margin-left: 4px; }
 
 /* Node apps (PM2) */
-.pm .svc-actions { flex-wrap: wrap; }
+.pm .svc-actions { flex: 0 1 auto; flex-wrap: wrap; }
 .pm .svc-name { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .pm-banner { display: flex; align-items: center; gap: 12px; padding: 9px 12px; margin-bottom: 10px; border-radius: var(--r-md); background: var(--warn-bg); border: 1px solid color-mix(in srgb, var(--warn) 30%, transparent); font-size: var(--fs-sm); }
 .pm-user { display: inline-flex; align-items: center; gap: 8px; }
