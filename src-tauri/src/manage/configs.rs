@@ -465,13 +465,64 @@ pub(super) struct FileEdit {
 /// Most files one checked save can lock at once (a file descriptor each).
 pub(super) const MAX_SAVE_FILES: usize = 6;
 
+/// Shell defining `stage_test file...`: the web server's own syntax test run on a copy of its main configuration with the
+/// given files included, so a file can be proved good BEFORE it is put anywhere the server reads (a kill between "put in
+/// place" and "tested" can then never leave an untested file live). Returns 0 when the test passes, 1 when the server
+/// rejects it (its output is printed), and 2 when this server's layout cannot be staged.
+pub(super) fn stage_fn(server: &str) -> &'static str {
+    if server == "nginx" {
+        r##"stage_test() {
+  ep_m=$(nginx -V 2>&1 | tr ' ' '\n' | sed -n 's/^--conf-path=//p' | head -n 1)
+  [ -n "$ep_m" ] || ep_m=/etc/nginx/nginx.conf
+  [ -f "$ep_m" ] || return 2
+  ep_t=$(mktemp "$(dirname "$ep_m")/.edgepane-stage.XXXXXX") || return 2
+  ep_i=; for ep_f in "$@"; do ep_i="$ep_i include \"$ep_f\";"; done
+  awk -v inc="$ep_i" 'BEGIN { d = 0 } !d && /^[ \t]*http[ \t]*\{/ { sub(/http[ \t]*\{/, "&" inc); d = 1 } { print } END { exit d ? 0 : 3 }' "$ep_m" > "$ep_t" || { rm -f "$ep_t"; return 2; }
+  nginx -t -c "$ep_t" 2>&1; ep_r=$?
+  rm -f "$ep_t"
+  [ "$ep_r" = 0 ]
+}
+"##
+    } else {
+        r##"stage_test() {
+  ep_ctl=; for ep_b in apache2ctl apachectl; do if command -v "$ep_b" >/dev/null 2>&1; then ep_ctl=$ep_b; break; elif [ -x "/usr/sbin/$ep_b" ]; then ep_ctl=/usr/sbin/$ep_b; break; fi; done
+  [ -n "$ep_ctl" ] || return 2
+  ep_v=$("$ep_ctl" -V 2>/dev/null || true)
+  ep_root=$(printf '%s\n' "$ep_v" | sed -n 's/.*-D HTTPD_ROOT="\(.*\)".*/\1/p' | head -n 1)
+  ep_conf=$(printf '%s\n' "$ep_v" | sed -n 's/.*-D SERVER_CONFIG_FILE="\(.*\)".*/\1/p' | head -n 1)
+  case "$ep_conf" in /*) ;; *) ep_conf="$ep_root/$ep_conf" ;; esac
+  [ -f "$ep_conf" ] || return 2
+  ep_t=$(mktemp "$(dirname "$ep_conf")/.edgepane-stage.XXXXXX") || return 2
+  { cat "$ep_conf"; printf '\n'; for ep_f in "$@"; do printf 'Include "%s"\n' "$ep_f"; done; } > "$ep_t" || { rm -f "$ep_t"; return 2; }
+  "$ep_ctl" -t -f "$ep_t" 2>&1; ep_r=$?
+  rm -f "$ep_t"
+  [ "$ep_r" = 0 ]
+}
+"##
+    }
+}
+
+/// The staging shell for a check command, when it is one of the web server checks.
+fn stage_for(check: &str) -> Option<&'static str> {
+    if check.contains("nginx -t") {
+        Some(stage_fn("nginx"))
+    } else if check.contains("apache2ctl configtest") || check.contains("apachectl configtest") || check.contains("httpd -t") {
+        Some(stage_fn("apache"))
+    } else {
+        None
+    }
+}
+
 // Every file is replaced by renaming a finished copy over it, never written in place, so a reload (or a dropped
 // connection) can never see half a file. The rollback copy lives next to the file, in a dotfile no include pattern
 // matches, so it can be renamed back just as atomically. The remote shell owns the rollback so a broken SSH link
 // cannot skip a second restore command; HUP, INT, TERM and PIPE all end in it (SIGKILL cannot be caught).
-fn checked_script(files: &[FileEdit], check: Option<&str>, apply: Option<&str>) -> String {
+pub(super) fn checked_script(files: &[FileEdit], check: Option<&str>, apply: Option<&str>) -> String {
     let check = check.unwrap_or("true");
     let apply = apply.unwrap_or("true");
+    // a site that is switched off is only read by the server's test if it is linked in; when the server's own test can be
+    // pointed at the staged copy instead, the file is proved good before it is swapped in and no link is ever made
+    let stage = if !files.is_empty() && files.iter().all(|f| f.temp_link.is_some()) { stage_for(check) } else { None };
     let all = |tpl: &str| (1..=files.len()).map(|n| tpl.replace("@N@", &n.to_string())).collect::<Vec<_>>().join(" ");
     let each = |tpl: &str| (1..=files.len()).map(|n| tpl.replace("@N@", &n.to_string())).collect::<Vec<_>>().join("\n");
     let mut s = String::from("umask 077\nfail() { echo \"$1\" >&2; exit 1; }\nwork=$(mktemp -d /tmp/edgepane-config.XXXXXXXX) || exit 1\napplied=0\nswapped=0\n");
@@ -485,6 +536,9 @@ fn checked_script(files: &[FileEdit], check: Option<&str>, apply: Option<&str>) 
     s += "    :\n}\n";
     s += &format!("cleanup() {{ untemp; rm -rf -- \"$work\"; rm -f -- {}; }}\n", all("\"$tmp@N@\" \"$bak@N@\""));
     s += "trap cleanup EXIT\ntrap 'exit 1' HUP INT TERM PIPE\n";
+    if let Some(def) = stage {
+        s += def;
+    }
     for (i, f) in files.iter().enumerate() {
         let (n, fd) = (i + 1, 10 - (i + 1));
         s += &format!(
@@ -506,7 +560,12 @@ fn checked_script(files: &[FileEdit], check: Option<&str>, apply: Option<&str>) 
     s += &each(
         "d@N@=$(dirname -- \"$r@N@\"); b@N@=$(basename -- \"$r@N@\")\ntmp@N@=$(mktemp \"$d@N@/.$b@N@.edgepane-new.XXXXXX\") || exit 1\nbak@N@=$(mktemp \"$d@N@/.$b@N@.edgepane-bak.XXXXXX\") || exit 1\ncp -p -- \"$r@N@\" \"$bak@N@\" || exit 1\ncp -p -- \"$r@N@\" \"$tmp@N@\" || exit 1\ncat \"$work/new@N@\" > \"$tmp@N@\" || exit 1",
     );
-    s += "\nrollback() {\n    trap - EXIT HUP INT TERM PIPE\n    untemp\n    ok=1\n";
+    s += "\nstage_rc=2\n";
+    if stage.is_some() {
+        let staged = (1..=files.len()).map(|n| format!("\"$tmp{n}\"")).collect::<Vec<_>>().join(" ");
+        s += &format!("stage_rc=0; stage_test {staged} || stage_rc=$?\n[ \"$stage_rc\" != 2 ] || fail 'Could not stage the web server configuration for validation.'\n[ \"$stage_rc\" = 0 ] || fail 'Configuration validation failed.'\n");
+    }
+    s += "rollback() {\n    trap - EXIT HUP INT TERM PIPE\n    untemp\n    ok=1\n";
     for n in 1..=files.len() {
         s += &format!("    if [ \"$sw{n}\" = 1 ]; then mv -f -- \"$bak{n}\" \"$r{n}\" && bak{n}= || {{ ok=0; echo \"Rollback failed. Recovery copy: $bak{n}\" >&2; }}; fi\n");
     }
@@ -521,7 +580,7 @@ fn checked_script(files: &[FileEdit], check: Option<&str>, apply: Option<&str>) 
     for (i, f) in files.iter().enumerate() {
         if let Some((target, link)) = &f.temp_link {
             s += &format!(
-                "if [ -e {link} ] || [ -L {link} ]; then fail 'This website changed while it was being edited. Refresh and try again.'; fi\ntl{n}=1; ln -s -- {target} {link} || exit 1\n",
+                "if [ \"$stage_rc\" != 0 ]; then\nif [ -e {link} ] || [ -L {link} ]; then fail 'This website changed while it was being edited. Refresh and try again.'; fi\ntl{n}=1; ln -s -- {target} {link} || exit 1\nfi\n",
                 n = i + 1,
                 target = sq(target),
                 link = sq(link)
@@ -532,6 +591,18 @@ fn checked_script(files: &[FileEdit], check: Option<&str>, apply: Option<&str>) 
     s
 }
 
+/// What a checked save script reads from its standard input: every new content, then (when given) the old one, in turn.
+pub(super) fn save_payload(files: &[FileEdit]) -> Vec<u8> {
+    let mut data = Vec::new();
+    for f in files {
+        data.extend_from_slice(f.content.as_bytes());
+        if let Some(old) = &f.expected {
+            data.extend_from_slice(old.as_bytes());
+        }
+    }
+    data
+}
+
 /// Save one or more files together: write each, let the server check the result, apply it, and put every old file back
 /// (and apply again) if any step fails.
 pub(super) async fn save_files(c: &crate::ssh::Conn, files: Vec<FileEdit>, check: Option<String>, apply: Option<String>, mode: &str) -> Res<ApplyResult> {
@@ -540,13 +611,7 @@ pub(super) async fn save_files(c: &crate::ssh::Conn, files: Vec<FileEdit>, check
     }
     let label = if files.len() == 1 { files[0].path.clone() } else { format!("{} and {} related file(s)", files[0].path, files.len() - 1) };
     let script = checked_script(&files, check.as_deref(), apply.as_deref());
-    let mut data = Vec::new();
-    for f in &files {
-        data.extend_from_slice(f.content.as_bytes());
-        if let Some(old) = &f.expected {
-            data.extend_from_slice(old.as_bytes());
-        }
-    }
+    let data = save_payload(&files);
     let result = c.run(&script, true, Some(data)).await?;
     if result.code != Some(0) {
         return Err(format!("Could not apply {label}.\n{}\n{}", result.stdout, result.stderr).trim().to_string());

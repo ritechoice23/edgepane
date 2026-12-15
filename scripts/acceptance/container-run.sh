@@ -58,10 +58,6 @@ install_rhel() {
     gtk3-devel webkit2gtk3-devel librsvg2-devel dbus-devel || return 1
   dnf -y install epel-release && dnf -y install libappindicator-gtk3-devel || echo "appindicator not installed (best effort)"
   pkg-config --exists webkit2gtk-4.1 || { echo "webkit2gtk-4.1 is not provided by this image's packages"; return 1; }
-  # generated_website_routes_pass_server_validation hardcodes the Debian paths of the Apache binary and modules.
-  ln -sf /usr/sbin/httpd /usr/sbin/apache2 || return 1
-  mkdir -p /usr/lib/apache2 || return 1
-  ln -sfn /usr/lib64/httpd/modules /usr/lib/apache2/modules
 }
 step packages "install build and server packages" "install_$family"
 if any_failed; then echo "cannot continue without packages"; cat "$OUT/results.tsv"; exit 1; fi

@@ -200,13 +200,6 @@ jobs:
           dnf -y install epel-release && dnf -y install libappindicator-gtk3-devel || echo "appindicator not installed"
           # The app links against WebKitGTK 4.1. Say so plainly if this release does not offer it.
           pkg-config --exists webkit2gtk-4.1 || { echo "::error::webkit2gtk-4.1 is not provided by this image's packages"; exit 1; }
-      - name: Point the Debian-path route test at httpd (RHEL family)
-        # generated_website_routes_pass_server_validation hardcodes /usr/sbin/apache2 and /usr/lib/apache2/modules.
-        if: matrix.family == 'rhel'
-        run: |
-          ln -sf /usr/sbin/httpd /usr/sbin/apache2
-          mkdir -p /usr/lib/apache2
-          ln -sfn /usr/lib64/httpd/modules /usr/lib/apache2/modules
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
