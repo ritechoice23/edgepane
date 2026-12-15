@@ -17,6 +17,8 @@ export interface GitAccount {
   kind: "app" | "token";
   /** the token stops working by itself, so automatic deploys would stop with it */
   expiring: boolean;
+  /** when it stops working, in seconds since 1970, if GitHub said */
+  expiresAt: number | null;
   /** a classic token: it can read and write everything the person owns */
   broad: boolean;
   addedAt: number;
@@ -64,4 +66,6 @@ export interface Tally {
   done: number;
   /** servers that could not be reached now */
   offline: number;
+  /** something still to do by hand, such as revoking the token at github.com */
+  note?: string;
 }

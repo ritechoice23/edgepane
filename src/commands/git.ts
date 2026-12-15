@@ -16,9 +16,11 @@ export const gitCommands = {
   /** `subdir`: where the site is inside the repository, when it is not at the top */
   gitDetect: (account: string, repo: string, branch: string, subdir?: string) => invoke<Detected>("git_detect", { account, repo, branch, subdir: subdir || null }),
   gitRepoFromUrl: (url: string) => invoke<string | null>("git_repo_from_url", { url }),
-  gitTokenPush: (id: string, account: string, site: string, owner: string) => invoke<void>("git_token_push", { id, account, site, owner }),
+  /** a classic token (`broad`) is refused unless `allowBroad` is true, which the person must have confirmed */
+  gitTokenPush: (id: string, account: string, site: string, owner: string, allowBroad = false) => invoke<void>("git_token_push", { id, account, site, owner, allowBroad }),
   gitTokenDrop: (id: string, account: string, site: string) => invoke<void>("git_token_drop", { id, account, site }),
-  gitTokenRefresh: (account: string) => invoke<Tally>("git_token_refresh", { account }),
+  /** checks the token with GitHub first (renewing it when it can) and fails when it does not work */
+  gitTokenRefresh: (account: string, allowBroad = false) => invoke<Tally>("git_token_refresh", { account, allowBroad }),
   gitDisconnect: (account: string) => invoke<Tally>("git_disconnect", { account }),
   gitSyncPending: () => invoke<Tally>("git_sync_pending"),
 };

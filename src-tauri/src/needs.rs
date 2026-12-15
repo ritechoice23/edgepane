@@ -34,6 +34,10 @@ pub struct Need {
     pub fix_label: String,
 }
 
+/// mise is not in the default Debian, Ubuntu or RHEL package sources, so there is no honest one-click install:
+/// the person installs it from its own project (which publishes an apt and an rpm repository), then deploys.
+const MISE_HELP: &str = "To get a specific version, install mise on the server (https://mise.jdx.dev/installing-mise.html), then deploy again.";
+
 fn need(id: &str, label: &str, state: &str, detail: impl Into<String>, fix: &str, fix_label: &str) -> Need {
     Need { id: id.into(), label: label.into(), state: state.into(), detail: detail.into(), fix: fix.into(), fix_label: fix_label.into() }
 }
@@ -175,12 +179,12 @@ pub fn needs_from(facts: &HashMap<String, String>, active: &HashSet<String>, req
             } else if mise.is_some() {
                 need(rt.fix, rt.label, "ok", format!("{installed} is installed. This project will use version {version} on deployment."), "", "")
             } else {
-                need(rt.fix, rt.label, "warn", format!("{installed} is installed. Enable project versions for this account, then deploy to use {version}."), "mise", "Enable project versions")
+                need(rt.fix, rt.label, "warn", format!("{installed} is installed, but this project asks for version {version}. {MISE_HELP}"), "", "")
             }
         } else if mise.is_some() {
             need(rt.fix, rt.label, "ok", "The runtime will be installed for this account on deployment.", "", "")
         } else if !req.version.is_empty() {
-            need(rt.fix, rt.label, "missing", format!("Enable project versions for this account, then deploy to install version {}.", req.version), "mise", "Enable project versions")
+            need(rt.fix, rt.label, "missing", format!("This project asks for version {}. {MISE_HELP}", req.version), "", "")
         } else {
             let lacking: Vec<&str> = rt.need.iter().copied().filter(|k| !facts.contains_key(*k)).collect();
             need(rt.fix, rt.label, "missing", format!("Not found for this account ({} missing). The install step cannot run without it.", lacking.join(", ")), rt.fix, &format!("Install {}", rt.label.split(" and ").next().unwrap_or(rt.label)))
@@ -328,7 +332,7 @@ mod tests {
         assert_eq!(find(&needs, "memory").state, "warn");
         assert_eq!(find(&needs, "disk").state, "ok");
         assert_eq!(find(&needs, "flock").fix, "locking");
-        assert!(!install_script("mise").unwrap().contains("curl"));
+        assert!(install_script("mise").is_none(), "mise is not in the default package sources, so it is not offered");
     }
 
     #[test]
@@ -341,7 +345,9 @@ mod tests {
         assert!(node.detail.contains("node, npm"));
         assert!(!n.iter().any(|item| item.id == "mise"));
         let pinned = needs_from(&f, &a, &req("node", "22"));
-        assert_eq!(find(&pinned, "node").fix, "mise");
+        let pinned = find(&pinned, "node");
+        assert_eq!(pinned.fix, "", "no install button that would fail");
+        assert!(pinned.detail.contains("mise.jdx.dev"));
     }
 
     #[test]
@@ -360,7 +366,8 @@ mod tests {
         assert!(find(&n, "node").detail.contains("v18.19.1"));
         let n = needs_from(&f, &a, &req("node", "20"));
         let node = find(&n, "node");
-        assert_eq!((node.state.as_str(), node.fix.as_str()), ("warn", "mise"));
+        assert_eq!((node.state.as_str(), node.fix.as_str()), ("warn", ""));
+        assert!(node.detail.contains("mise.jdx.dev"));
         // with mise the version is handled for the site
         let (f, a) = facts("git|g\nnode|v18.19.1\nnpm|9\nmise|2024.1.1\n");
         assert_eq!(find(&needs_from(&f, &a, &req("node", "20")), "node").state, "ok");
@@ -431,17 +438,20 @@ mod tests {
         let s = install_script("node").unwrap();
         assert!(s.contains("apt-get install -y nodejs npm") && s.contains("dnf install -y nodejs npm"));
         assert!(install_script("docker").unwrap().contains("not available for this system"), "Docker has no one-click path on dnf systems");
-        sh_ok("project versions", &install_script("mise").unwrap());
         sh_ok("probe", PROBE);
     }
 
     #[test]
     fn the_probe_runs_here_and_changes_nothing() {
-        let Ok(o) = std::process::Command::new("sh").arg("-c").arg(PROBE).output() else { return };
-        if !o.status.success() {
-            return;
-        }
+        let o = match std::process::Command::new("sh").arg("-c").arg(PROBE).output() {
+            Ok(o) => o,
+            Err(e) if cfg!(unix) => panic!("sh must exist on a unix machine: {e}"),
+            Err(_) => return,
+        };
+        assert!(o.status.success() || !cfg!(unix), "the probe failed: {}", String::from_utf8_lossy(&o.stderr));
         let (f, _, _) = parse_facts(&String::from_utf8_lossy(&o.stdout));
+        // every machine has at least these, so an empty answer is a broken probe, not a pass
+        assert!(!f.is_empty() && f.contains_key("flock"), "no facts came back: {f:?}");
         // whatever this machine has, every fact is a short one-line value
         assert!(f.values().all(|v| v.len() <= 70 && !v.contains('\n')));
     }
