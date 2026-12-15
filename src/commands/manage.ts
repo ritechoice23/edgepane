@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
   Address,
+  ArchivedSite,
   ApplyResult,
   CertScan,
   ConfChange,
@@ -26,10 +27,14 @@ export const manageCommands = {
   siteAddress: (id: string, host: string) => invoke<Address>("site_address", { id, host }),
   siteAccess: (id: string, file: string, primary: string, ip: string | null) => invoke<ApplyResult>("site_access", { id, file, primary, ip }),
   siteOpen: (domain: string, ssl: boolean) => invoke<void>("site_open", { domain, ssl }),
-  siteArchives: (id: string) => invoke<{ archive: string; original: string; domains: string[] }[]>("site_archives", { id }),
+  siteArchives: (id: string) => invoke<ArchivedSite[]>("site_archives", { id }),
   siteRestore: (id: string, archive: string) => invoke<void>("site_restore", { id, archive }),
-  siteDelete: (id: string, file: string, domains: string[]) =>
-    invoke<string>("site_delete", { id, file, domains }),
+  /** `siblings` is the list of related files the user was shown; the delete is refused when it no longer matches */
+  siteDelete: (id: string, file: string, domains: string[], siblings?: string[]) =>
+    invoke<string>("site_delete", { id, file, domains, siblings }),
+  /** Tie a website that was set up by hand to a deployment (writes the marker into its configuration). */
+  siteLinkDeployment: (id: string, file: string, primary: string, deploymentId: string) =>
+    invoke<ApplyResult>("site_link_deployment", { id, file, primary, deploymentId }),
   siteToggle: (id: string, server: string, name: string, enable: boolean) =>
     invoke<string>("site_toggle", { id, server, name, enable }),
   siteCreate: (id: string, job: string, site: NewSite) => invoke<void>("site_create", { id, job, site }),

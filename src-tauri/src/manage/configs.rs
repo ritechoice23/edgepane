@@ -452,59 +452,184 @@ pub async fn conf_write(
     save_checked(&c, &path, content, check, &units, &mode, Some(&old)).await
 }
 
-// Keep the rollback copy outside wildcard include directories. The remote shell
-// owns the rollback so a broken SSH link cannot skip a second restore command.
-fn checked_script(path: &str, size: usize, check: Option<&str>, apply: Option<&str>, compare: bool) -> String {
-    let file = sq(path);
+/// One file in a checked save.
+pub(super) struct FileEdit {
+    pub path: String,
+    pub content: String,
+    /// What the file must still contain. The save is refused when it has changed since it was read.
+    pub expected: Option<String>,
+    /// A disabled site is not loaded by the web server's own test, so (target, link) is linked in while the check runs.
+    pub temp_link: Option<(String, String)>,
+}
+
+/// Most files one checked save can lock at once (a file descriptor each).
+pub(super) const MAX_SAVE_FILES: usize = 6;
+
+// Every file is replaced by renaming a finished copy over it, never written in place, so a reload (or a dropped
+// connection) can never see half a file. The rollback copy lives next to the file, in a dotfile no include pattern
+// matches, so it can be renamed back just as atomically. The remote shell owns the rollback so a broken SSH link
+// cannot skip a second restore command; HUP, INT, TERM and PIPE all end in it (SIGKILL cannot be caught).
+fn checked_script(files: &[FileEdit], check: Option<&str>, apply: Option<&str>) -> String {
     let check = check.unwrap_or("true");
     let apply = apply.unwrap_or("true");
-    let guard = if compare { r#"cmp -s -- "$file" - || { echo 'Configuration changed. Refresh before saving.' >&2; exit 1; }"# } else { "" };
-    format!(r#"umask 077
-file={file}
-[ -f "$file" ] || {{ echo 'The configuration file no longer exists' >&2; exit 1; }}
-exec 9< "$file" || exit 1
-flock -n 9 || {{ echo 'Could not lock the configuration for editing' >&2; exit 1; }}
-work=$(mktemp -d /tmp/edgepane-config.XXXXXXXX) || exit 1
-cleanup() {{ rm -f "$work/old" "$work/new"; rmdir "$work"; }}
-trap cleanup EXIT
-head -c {size} > "$work/new" && [ "$(wc -c < "$work/new")" -eq {size} ] || exit 1
-{guard}
-cp -p -- "$file" "$work/old" || exit 1
-rollback() {{
-    trap - EXIT HUP INT TERM
-    if cat "$work/old" > "$file"; then
-        echo 'The previous configuration was restored.' >&2
-        cleanup
-    else
-        echo "Rollback failed. Recovery copy: $work/old" >&2
-    fi
-    exit 1
-}}
-trap rollback EXIT HUP INT TERM
-cat "$work/new" > "$file" || exit 1
-( {check} ) || {{ echo 'Configuration validation failed.' >&2; exit 1; }}
-( {apply} ) || {{ echo 'Service action failed. Check the running service.' >&2; exit 1; }}
-trap - EXIT HUP INT TERM
-cleanup
-exit 0"#)
+    let all = |tpl: &str| (1..=files.len()).map(|n| tpl.replace("@N@", &n.to_string())).collect::<Vec<_>>().join(" ");
+    let each = |tpl: &str| (1..=files.len()).map(|n| tpl.replace("@N@", &n.to_string())).collect::<Vec<_>>().join("\n");
+    let mut s = String::from("umask 077\nfail() { echo \"$1\" >&2; exit 1; }\nwork=$(mktemp -d /tmp/edgepane-config.XXXXXXXX) || exit 1\napplied=0\nswapped=0\n");
+    s += &each("tmp@N@=; bak@N@=; sw@N@=0; tl@N@=0");
+    s += "\nuntemp() {\n";
+    for (i, f) in files.iter().enumerate() {
+        if let Some((_, link)) = &f.temp_link {
+            s += &format!("    if [ \"$tl{n}\" = 1 ]; then unlink {link} 2>/dev/null; tl{n}=0; fi\n", n = i + 1, link = sq(link));
+        }
+    }
+    s += "    :\n}\n";
+    s += &format!("cleanup() {{ untemp; rm -rf -- \"$work\"; rm -f -- {}; }}\n", all("\"$tmp@N@\" \"$bak@N@\""));
+    s += "trap cleanup EXIT\ntrap 'exit 1' HUP INT TERM PIPE\n";
+    for (i, f) in files.iter().enumerate() {
+        let (n, fd) = (i + 1, 10 - (i + 1));
+        s += &format!(
+            "f{n}={path}\n[ -f \"$f{n}\" ] || fail 'The configuration file no longer exists'\nexec {fd}< \"$f{n}\" || exit 1\nflock -n {fd} || fail 'Could not lock the configuration for editing'\nr{n}=$(readlink -f -- \"$f{n}\") || exit 1\n[ -f \"$r{n}\" ] || fail 'The configuration file no longer exists'\n",
+            path = sq(&f.path)
+        );
+    }
+    for (i, f) in files.iter().enumerate() {
+        let n = i + 1;
+        let len = f.content.len();
+        s += &format!("head -c {len} > \"$work/new{n}\" && [ \"$(wc -c < \"$work/new{n}\")\" -eq {len} ] || exit 1\n");
+        if let Some(old) = &f.expected {
+            let olen = old.len();
+            s += &format!(
+                "head -c {olen} > \"$work/old{n}\" && [ \"$(wc -c < \"$work/old{n}\")\" -eq {olen} ] || exit 1\ncmp -s -- \"$r{n}\" \"$work/old{n}\" || fail 'Configuration changed. Refresh before saving.'\n"
+            );
+        }
+    }
+    s += &each(
+        "d@N@=$(dirname -- \"$r@N@\"); b@N@=$(basename -- \"$r@N@\")\ntmp@N@=$(mktemp \"$d@N@/.$b@N@.edgepane-new.XXXXXX\") || exit 1\nbak@N@=$(mktemp \"$d@N@/.$b@N@.edgepane-bak.XXXXXX\") || exit 1\ncp -p -- \"$r@N@\" \"$bak@N@\" || exit 1\ncp -p -- \"$r@N@\" \"$tmp@N@\" || exit 1\ncat \"$work/new@N@\" > \"$tmp@N@\" || exit 1",
+    );
+    s += "\nrollback() {\n    trap - EXIT HUP INT TERM PIPE\n    untemp\n    ok=1\n";
+    for n in 1..=files.len() {
+        s += &format!("    if [ \"$sw{n}\" = 1 ]; then mv -f -- \"$bak{n}\" \"$r{n}\" && bak{n}= || {{ ok=0; echo \"Rollback failed. Recovery copy: $bak{n}\" >&2; }}; fi\n");
+    }
+    s += "    if [ \"$ok\" = 1 ]; then\n        if [ \"$swapped\" = 1 ]; then echo 'The previous configuration was restored.' >&2; fi\n";
+    s += &format!("        if [ \"$applied\" = 1 ]; then ( {apply} ) >/dev/null 2>&1 || echo 'The service could not reload the previous configuration. Check it.' >&2; fi\n");
+    s += "        cleanup\n    else\n        rm -rf -- \"$work\"\n    fi\n    exit 1\n}\ntrap rollback EXIT\n";
+    for (i, f) in files.iter().enumerate() {
+        let n = i + 1;
+        s += &format!("swapped=1; sw{n}=1\nmv -f -- \"$tmp{n}\" \"$r{n}\" || exit 1\ntmp{n}=\n");
+        let _ = f;
+    }
+    for (i, f) in files.iter().enumerate() {
+        if let Some((target, link)) = &f.temp_link {
+            s += &format!(
+                "if [ -e {link} ] || [ -L {link} ]; then fail 'This website changed while it was being edited. Refresh and try again.'; fi\ntl{n}=1; ln -s -- {target} {link} || exit 1\n",
+                n = i + 1,
+                target = sq(target),
+                link = sq(link)
+            );
+        }
+    }
+    s += &format!("( {check} ) || fail 'Configuration validation failed.'\nuntemp\napplied=1\n( {apply} ) || fail 'Service action failed. Check the running service.'\ntrap - EXIT HUP INT TERM PIPE\ncleanup\nexit 0");
+    s
 }
+
+/// Save one or more files together: write each, let the server check the result, apply it, and put every old file back
+/// (and apply again) if any step fails.
+pub(super) async fn save_files(c: &crate::ssh::Conn, files: Vec<FileEdit>, check: Option<String>, apply: Option<String>, mode: &str) -> Res<ApplyResult> {
+    if files.is_empty() || files.len() > MAX_SAVE_FILES {
+        return Err("Too many configuration files to save together.".into());
+    }
+    let label = if files.len() == 1 { files[0].path.clone() } else { format!("{} and {} related file(s)", files[0].path, files.len() - 1) };
+    let script = checked_script(&files, check.as_deref(), apply.as_deref());
+    let mut data = Vec::new();
+    for f in &files {
+        data.extend_from_slice(f.content.as_bytes());
+        if let Some(old) = &f.expected {
+            data.extend_from_slice(old.as_bytes());
+        }
+    }
+    let result = c.run(&script, true, Some(data)).await?;
+    if result.code != Some(0) {
+        return Err(format!("Could not apply {label}.\n{}\n{}", result.stdout, result.stderr).trim().to_string());
+    }
+    let message = if apply.is_none() {
+        "Saved".to_string()
+    } else if result.stdout.contains(NOT_RUNNING) {
+        "Saved. The web server is not running, so the change takes effect when it starts.".to_string()
+    } else {
+        format!("Saved and {mode}ed")
+    };
+    Ok(ApplyResult { message })
+}
+
+/// Printed by an apply script that found its service stopped and left it that way.
+pub(super) const NOT_RUNNING: &str = "@@NOT_RUNNING";
 
 pub(super) async fn save_checked(c: &crate::ssh::Conn, path: &str, content: String, check: Option<String>, units: &[String], mode: &str, expected: Option<&str>) -> Res<ApplyResult> {
     let action = if mode == "none" || units.is_empty() { None } else { Some(unit_script(units, mode)?) };
-    let script = checked_script(path, content.len(), check.as_deref(), action.as_deref(), expected.is_some());
-    let mut data = content.into_bytes();
-    if let Some(old) = expected { data.extend_from_slice(old.as_bytes()); }
-    let result = c.run(&script, true, Some(data)).await?;
-    if result.code != Some(0) {
-        return Err(format!("Could not apply {path}.\n{}\n{}", result.stdout, result.stderr).trim().to_string());
+    let file = FileEdit { path: path.to_string(), content, expected: expected.map(str::to_string), temp_link: None };
+    save_files(c, vec![file], check, action, mode).await
+}
+
+#[cfg(test)]
+pub(super) mod shell_test {
+    use std::io::Write;
+    use std::path::Path;
+    use std::process::{Command, Stdio};
+
+    /// Whether scripts can be run here. A machine without `sh` skips the test, except Linux and macOS, where that is a failure.
+    pub fn have_sh() -> bool {
+        let ok = Command::new("sh").args(["-c", "true"]).output().map(|o| o.status.success()).unwrap_or(false);
+        assert!(ok || !cfg!(unix), "sh is required to run the script tests on this platform");
+        ok
     }
-    let message = if action.is_some() { format!("Saved and {mode}ed") } else { "Saved".into() };
-    Ok(ApplyResult { message })
+
+    /// Run `script` under `sh -c` in `dir`, feeding `stdin`. A machine without `flock` gets a stand-in that always succeeds.
+    pub fn run(dir: &Path, script: &str, stdin: &[u8]) -> (bool, String) {
+        let have_flock = Command::new("sh").args(["-c", "command -v flock"]).output().map(|o| o.status.success()).unwrap_or(false);
+        let script = if have_flock { script.to_string() } else { format!("flock() {{ return 0; }}\n{script}") };
+        let mut child = Command::new("sh")
+            .current_dir(dir)
+            .args(["-c", &script])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let _ = child.stdin.take().unwrap().write_all(stdin);
+        let out = child.wait_with_output().unwrap();
+        (out.status.success(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
+    }
+
+    /// `sh -n`: the script must at least parse.
+    pub fn parses(script: &str) {
+        let mut child = Command::new("sh").arg("-n").stdin(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        child.stdin.take().unwrap().write_all(script.as_bytes()).unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    }
 }
 
 #[cfg(test)]
 mod save_tests {
+    use super::shell_test::{have_sh, parses, run};
     use super::*;
+
+    fn edit(path: &str, content: &str, expected: Option<&str>) -> FileEdit {
+        FileEdit { path: path.into(), content: content.into(), expected: expected.map(str::to_string), temp_link: None }
+    }
+    fn stdin(files: &[FileEdit]) -> Vec<u8> {
+        let mut d = Vec::new();
+        for f in files {
+            d.extend_from_slice(f.content.as_bytes());
+            if let Some(o) = &f.expected {
+                d.extend_from_slice(o.as_bytes());
+            }
+        }
+        d
+    }
+    fn leftovers(dir: &std::path::Path) -> Vec<String> {
+        std::fs::read_dir(dir).unwrap().filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.starts_with('.')).collect()
+    }
 
     #[test]
     fn reload_never_escalates_to_a_restart() {
@@ -513,29 +638,144 @@ mod save_tests {
         assert!(!script.contains("restart"));
     }
 
-    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_save_script_parses_for_one_and_for_several_files() {
+        if !have_sh() {
+            return;
+        }
+        let one = [edit("/etc/nginx/sites-available/a", "x", Some("y"))];
+        parses(&checked_script(&one, Some("nginx -t"), Some("systemctl reload nginx")));
+        let mut three = vec![edit("/a", "1", None), edit("/b", "2", Some("3")), edit("/c", "4", None)];
+        three[2].temp_link = Some(("/etc/nginx/sites-available/c".into(), "/etc/nginx/sites-enabled/c".into()));
+        parses(&checked_script(&three, None, None));
+    }
+
     #[test]
     fn failed_validation_and_reload_restore_the_previous_configuration() {
-        use std::process::{Command, Stdio};
-        use std::io::Write;
+        if !have_sh() {
+            return;
+        }
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("test.conf");
         std::fs::write(&file, "old").unwrap();
-        let run = |check: &str, action: &str| {
-            let script = checked_script("test.conf", 3, Some(check), Some(action), false);
-            let mut child = Command::new("sh").current_dir(dir.path()).args(["-c", &script])
-                .stdin(Stdio::piped()).spawn().unwrap();
-            child.stdin.take().unwrap().write_all(b"new").unwrap();
-            child.wait().unwrap().success()
+        let attempt = |check: &str, action: &str| {
+            let files = [edit("test.conf", "new", None)];
+            run(dir.path(), &checked_script(&files, Some(check), Some(action)), &stdin(&files)).0
         };
-        assert!(!run("false", "touch reloaded"));
+        assert!(!attempt("false", "touch reloaded"));
         assert!(!dir.path().join("reloaded").exists());
         assert_eq!(std::fs::read(&file).unwrap(), b"old");
-        assert!(!run("true", "false"));
+        assert!(!attempt("true", "false"));
         assert_eq!(std::fs::read(&file).unwrap(), b"old");
-        assert!(run("grep -qx new test.conf", "touch reloaded"));
+        assert!(attempt("grep -qx new test.conf", "touch reloaded"));
         assert!(dir.path().join("reloaded").exists());
         assert_eq!(std::fs::read(&file).unwrap(), b"new");
+        assert!(leftovers(dir.path()).is_empty(), "{:?}", leftovers(dir.path()));
+    }
+
+    #[test]
+    fn a_rolled_back_save_applies_the_old_configuration_again() {
+        if !have_sh() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("test.conf"), "old").unwrap();
+        let files = [edit("test.conf", "new", None)];
+        // the reload fails, so the service may have half-applied the new file: it must be told to reload the old one
+        let (ok, _) = run(dir.path(), &checked_script(&files, Some("true"), Some("cat test.conf >> seen; false")), &stdin(&files));
+        assert!(!ok);
+        assert_eq!(std::fs::read_to_string(dir.path().join("seen")).unwrap(), "newold");
+        assert_eq!(std::fs::read(dir.path().join("test.conf")).unwrap(), b"old");
+        // a failed validation never reached the service, so there is nothing to undo there
+        let (ok, _) = run(dir.path(), &checked_script(&files, Some("false"), Some("echo again >> seen2")), &stdin(&files));
+        assert!(!ok && !dir.path().join("seen2").exists());
+    }
+
+    #[test]
+    fn the_file_is_swapped_in_whole_and_a_link_to_it_survives() {
+        if !have_sh() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("avail")).unwrap();
+        std::fs::create_dir(dir.path().join("enabled")).unwrap();
+        std::fs::write(dir.path().join("avail/site"), "old").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("../avail/site", dir.path().join("enabled/site")).unwrap();
+        #[cfg(not(unix))]
+        if !run(dir.path(), "ln -s ../avail/site enabled/site && [ -L enabled/site ] && [ \"$(readlink -f enabled/site)\" != \"$PWD/enabled/site\" ]", b"").0 {
+            return; // this shell cannot make real links
+        }
+        let files = [edit("enabled/site", "brand new", Some("old"))];
+        // while the check runs the file is already whole and the rollback copy is a dotfile no include pattern matches
+        let check = "grep -qx 'brand new' enabled/site && [ \"$(ls avail | wc -l)\" -eq 1 ] && [ \"$(ls -A avail | wc -l)\" -eq 2 ]";
+        let (ok, out) = run(dir.path(), &checked_script(&files, Some(check), None), &stdin(&files));
+        assert!(ok, "{out}");
+        assert_eq!(std::fs::read(dir.path().join("avail/site")).unwrap(), b"brand new");
+        assert!(std::fs::symlink_metadata(dir.path().join("enabled/site")).unwrap().file_type().is_symlink(), "the link must stay a link");
+        assert!(leftovers(&dir.path().join("avail")).is_empty());
+    }
+
+    #[test]
+    fn a_file_changed_since_it_was_read_is_refused() {
+        if !have_sh() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("test.conf"), "someone else edited this").unwrap();
+        let files = [edit("test.conf", "new", Some("old"))];
+        let (ok, out) = run(dir.path(), &checked_script(&files, None, None), &stdin(&files));
+        assert!(!ok && out.contains("changed"), "{out}");
+        assert_eq!(std::fs::read(dir.path().join("test.conf")).unwrap(), b"someone else edited this");
+    }
+
+    #[test]
+    fn related_files_are_saved_together_or_not_at_all() {
+        if !have_sh() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.conf"), "a-old").unwrap();
+        std::fs::write(dir.path().join("b.conf"), "b-old").unwrap();
+        let files = [edit("a.conf", "a-new", Some("a-old")), edit("b.conf", "b-new", Some("b-old"))];
+        let (ok, _) = run(dir.path(), &checked_script(&files, Some("grep -qx b-old b.conf"), None), &stdin(&files));
+        assert!(!ok, "the check only accepts the old second file");
+        assert_eq!(std::fs::read(dir.path().join("a.conf")).unwrap(), b"a-old");
+        assert_eq!(std::fs::read(dir.path().join("b.conf")).unwrap(), b"b-old");
+        assert!(leftovers(dir.path()).is_empty());
+        let (ok, out) = run(dir.path(), &checked_script(&files, Some("grep -qx a-new a.conf && grep -qx b-new b.conf"), None), &stdin(&files));
+        assert!(ok, "{out}");
+        assert_eq!(std::fs::read(dir.path().join("a.conf")).unwrap(), b"a-new");
+        assert_eq!(std::fs::read(dir.path().join("b.conf")).unwrap(), b"b-new");
+        assert!(leftovers(dir.path()).is_empty());
+    }
+
+    #[test]
+    fn a_disabled_site_is_linked_in_for_the_check_and_unlinked_after() {
+        if !have_sh() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("enabled")).unwrap();
+        std::fs::write(dir.path().join("off.conf"), "old").unwrap();
+        let mut files = vec![edit("off.conf", "new", Some("old"))];
+        files[0].temp_link = Some(("../off.conf".into(), "enabled/off.conf".into()));
+        let (ok, out) = run(dir.path(), &checked_script(&files, Some("grep -qx new enabled/off.conf"), None), &stdin(&files));
+        if !ok && out.contains("ln:") {
+            return; // this shell cannot make links
+        }
+        assert!(ok, "{out}");
+        assert!(!dir.path().join("enabled/off.conf").exists(), "the temporary link must be gone");
+        assert_eq!(std::fs::read(dir.path().join("off.conf")).unwrap(), b"new");
+        // a failed check also takes the link away and restores the file
+        let files2 = {
+            let mut f = vec![edit("off.conf", "newer", Some("new"))];
+            f[0].temp_link = Some(("../off.conf".into(), "enabled/off.conf".into()));
+            f
+        };
+        let (ok, _) = run(dir.path(), &checked_script(&files2, Some("false"), None), &stdin(&files2));
+        assert!(!ok && !dir.path().join("enabled/off.conf").exists());
+        assert_eq!(std::fs::read(dir.path().join("off.conf")).unwrap(), b"new");
     }
 }
 

@@ -1,9 +1,12 @@
+use super::configs::{save_files, FileEdit, NOT_RUNNING};
 use super::*;
 
 #[derive(Serialize, Default, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct Site {
     deployment_id: Option<String>,
+    /// another website's configuration (not this one's http/https pair) names the same deployment, so the link is not certain
+    deployment_ambiguous: bool,
     id: String,
     server: String,
     name: String,
@@ -15,7 +18,16 @@ pub struct Site {
     pub(super) ports: Vec<String>,
     pub(super) ssl: bool,
     pub(super) kind: String,
+    /// where the site's own `/` is forwarded to; none for a site that is not an app proxy
     pub(super) upstream: Option<String>,
+    /// how many different addresses the configuration forwards to. More than one means no single app is "the" upstream.
+    upstream_count: usize,
+    /// listens as the server that answers requests no other site claims
+    default_server: bool,
+    /// the file carries Certbot's HTTPS lines, so names added by hand would not get a certificate or its redirect
+    certbot: bool,
+    /// the other configuration files that answer to exactly the same addresses (an http/https pair): they are one website
+    siblings: Vec<String>,
     /// First certificate file the site's config points at.
     cert: Option<String>,
     /// the one address allowed to open the site (a free preview address), when it is limited
@@ -40,6 +52,8 @@ pub struct Sites {
     servers: Vec<WebServer>,
     tools: Vec<String>,
     sites: Vec<Site>,
+    /// configuration files that exist but could not be read, so any website in them is missing from `sites`
+    unreadable: Vec<String>,
 }
 
 fn unquote(s: &str) -> String {
@@ -83,112 +97,249 @@ mod log_tests {
     }
 }
 
-pub(super) fn parse_site(server: &str, text: &str) -> Option<Site> {
-    let mut s = Site { server: server.into(), ..Default::default() };
-    s.deployment_id = text.lines().find_map(|line| line.trim().strip_prefix("# edgepane-deployment: ")
-        .filter(|id| crate::sitedeploy::valid_site_id(id)).map(str::to_owned));
-    let mut seen = false;
-    let mut php = false;
+/// The deployment a configuration was written for: a comment among the lines before the first directive.
+fn deployment_marker(text: &str) -> Option<String> {
+    for line in text.lines() {
+        let t = line.trim();
+        if t.is_empty() {
+            continue;
+        }
+        let Some(comment) = t.strip_prefix('#') else { break };
+        if let Some(id) = comment.trim().strip_prefix("edgepane-deployment:") {
+            let id = id.trim();
+            if crate::sitedeploy::valid_site_id(id) {
+                return Some(id.to_string());
+            }
+        }
+    }
+    None
+}
+
+/// What reading a configuration found out that does not belong to one field of the site.
+#[derive(Default)]
+struct Scan {
+    seen: bool,
+    php: bool,
+    /// every different address the file forwards to
+    targets: Vec<String>,
+    /// the address the whole site (its `/`) is forwarded to
+    primary: Option<String>,
+}
+
+impl Scan {
+    fn proxy(&mut self, upstream: String, whole_site: bool) {
+        if !self.targets.contains(&upstream) {
+            self.targets.push(upstream.clone());
+        }
+        if whole_site && self.primary.is_none() {
+            self.primary = Some(upstream);
+        }
+    }
+}
+
+enum Nx {
+    Open(String),
+    Close,
+    Stmt(String),
+}
+
+/// Split nginx configuration (comments already removed) into statements and block boundaries, keeping quoted text whole.
+fn nginx_events(code: &str) -> Vec<Nx> {
+    let mut events = Vec::new();
+    let mut cur = String::new();
+    let mut quote: Option<char> = None;
+    for c in code.chars() {
+        match (quote, c) {
+            (Some(q), c) if c == q => {
+                quote = None;
+                cur.push(c);
+            }
+            (Some(_), c) => cur.push(c),
+            (None, '"' | '\'') => {
+                quote = Some(c);
+                cur.push(c);
+            }
+            (None, ';') => {
+                if !cur.trim().is_empty() {
+                    events.push(Nx::Stmt(std::mem::take(&mut cur)));
+                }
+                cur.clear();
+            }
+            (None, '{') => events.push(Nx::Open(std::mem::take(&mut cur))),
+            (None, '}') => {
+                if !cur.trim().is_empty() {
+                    events.push(Nx::Stmt(std::mem::take(&mut cur)));
+                }
+                cur.clear();
+                events.push(Nx::Close);
+            }
+            (None, c) => cur.push(c),
+        }
+    }
+    events
+}
+
+/// Whether `location <args>` covers the whole site: the plain `/` prefix, not an exact, regex or named location.
+fn is_root_location(args: &[&str]) -> bool {
+    match args {
+        [path] => *path == "/",
+        [modifier, path] => *modifier == "^~" && *path == "/",
+        _ => false,
+    }
+}
+
+fn parse_nginx(text: &str, s: &mut Site, sc: &mut Scan) {
+    let code = text.lines().map(|l| strip_comment(l, &['#'])).collect::<Vec<_>>().join("\n");
+    // one entry per open block: Some(covers the whole site) for a `location`, None for everything else
+    let mut stack: Vec<Option<bool>> = Vec::new();
+    for ev in nginx_events(&code) {
+        match ev {
+            Nx::Open(head) => {
+                let t: Vec<&str> = head.split_whitespace().collect();
+                stack.push(if t.first() == Some(&"location") { Some(is_root_location(&t[1..])) } else { None });
+            }
+            Nx::Close => {
+                stack.pop();
+            }
+            Nx::Stmt(stmt) => {
+                let l = stmt.trim();
+                let mut it = l.split_whitespace();
+                match it.next() {
+                    Some("server_name") => {
+                        sc.seen = true;
+                        for d in it {
+                            if d != "_" && !s.domains.iter().any(|x| x == d) {
+                                s.domains.push(d.into());
+                            }
+                        }
+                    }
+                    Some("listen") => {
+                        sc.seen = true;
+                        let toks: Vec<&str> = it.collect();
+                        if let Some(first) = toks.first() {
+                            let port = first.rsplit(':').next().unwrap_or(first);
+                            if port.chars().all(|c| c.is_ascii_digit()) && !port.is_empty() && !s.ports.iter().any(|p| p == port) {
+                                s.ports.push(port.into());
+                            }
+                        }
+                        if toks.contains(&"ssl") {
+                            s.ssl = true;
+                        }
+                        if toks.contains(&"default_server") {
+                            s.default_server = true;
+                        }
+                    }
+                    Some("root") if s.root.is_none() => s.root = it.next().map(unquote),
+                    Some("ssl_certificate") => {
+                        s.ssl = true;
+                        if s.cert.is_none() {
+                            s.cert = it.next().map(unquote);
+                        }
+                    }
+                    Some("fastcgi_pass") => sc.php = true,
+                    Some("proxy_pass") => {
+                        if let Some(target) = it.next().map(unquote) {
+                            // outside any location the directive covers the whole server
+                            let whole = stack.iter().rev().find_map(|b| *b).unwrap_or(true);
+                            sc.proxy(target, whole);
+                        }
+                    }
+                    Some("access_log") => add_site_log(s, l, "Access log"),
+                    Some("error_log") => add_site_log(s, l, "Error log"),
+                    _ => {}
+                }
+            }
+        }
+    }
+}
+
+fn parse_apache(text: &str, s: &mut Site, sc: &mut Scan) {
+    // the path of the `<Location>` block being read, if any
+    let mut location: Option<String> = None;
     for raw in text.lines() {
         let l = strip_comment(raw, &['#']);
         let l = l.trim();
         if l.is_empty() {
             continue;
         }
-        if server == "nginx" {
-            let l = l.trim_end_matches(';').trim();
-            let mut it = l.split_whitespace();
-            match it.next() {
-                Some("server_name") => {
-                    seen = true;
-                    for d in it {
-                        if d != "_" && !s.domains.iter().any(|x| x == d) {
-                            s.domains.push(d.into());
-                        }
-                    }
+        let lower = l.to_ascii_lowercase();
+        if lower.starts_with("<virtualhost") {
+            sc.seen = true;
+            let inner = l.trim_start_matches('<').trim_end_matches('>');
+            if let Some(port) = inner.split_whitespace().nth(1).and_then(|a| a.rsplit(':').next()) {
+                if port.chars().all(|c| c.is_ascii_digit()) && !port.is_empty() && !s.ports.iter().any(|p| p == port) {
+                    s.ports.push(port.into());
                 }
-                Some("listen") => {
-                    seen = true;
-                    let toks: Vec<&str> = it.collect();
-                    if let Some(first) = toks.first() {
-                        let port = first.rsplit(':').next().unwrap_or(first);
-                        if port.chars().all(|c| c.is_ascii_digit()) && !port.is_empty() && !s.ports.iter().any(|p| p == port) {
-                            s.ports.push(port.into());
-                        }
-                    }
-                    if toks.contains(&"ssl") {
-                        s.ssl = true;
-                    }
-                }
-                Some("root") if s.root.is_none() => s.root = it.next().map(unquote),
-                Some("ssl_certificate") => {
-                    s.ssl = true;
-                    if s.cert.is_none() {
-                        s.cert = it.next().map(unquote);
-                    }
-                }
-                Some("fastcgi_pass") => php = true,
-                Some("proxy_pass") => {
-                    s.kind = "proxy".into();
-                    s.upstream = it.next().map(unquote);
-                }
-                Some("access_log") => add_site_log(&mut s, l, "Access log"),
-                Some("error_log") => add_site_log(&mut s, l, "Error log"),
-                _ => {}
             }
-        } else {
-            let lower = l.to_ascii_lowercase();
-            if lower.starts_with("<virtualhost") {
-                seen = true;
-                let inner = l.trim_start_matches('<').trim_end_matches('>');
-                if let Some(port) = inner.split_whitespace().nth(1).and_then(|a| a.rsplit(':').next()) {
-                    if port.chars().all(|c| c.is_ascii_digit()) && !port.is_empty() && !s.ports.iter().any(|p| p == port) {
-                        s.ports.push(port.into());
+            continue;
+        }
+        if lower.starts_with("<location ") || lower.starts_with("<locationmatch") {
+            location = Some(if lower.starts_with("<location ") { unquote(l.trim_start_matches('<').trim_end_matches('>').split_whitespace().nth(1).unwrap_or("")) } else { "~".into() });
+            continue;
+        }
+        if lower.starts_with("</location") {
+            location = None;
+            continue;
+        }
+        let mut it = l.split_whitespace();
+        match it.next().map(|k| k.to_ascii_lowercase()).as_deref() {
+            Some("servername") | Some("serveralias") => {
+                for d in it {
+                    if !s.domains.iter().any(|x| x == d) {
+                        s.domains.push(d.into());
                     }
                 }
-                continue;
             }
-            let mut it = l.split_whitespace();
-            match it.next().map(|k| k.to_ascii_lowercase()).as_deref() {
-                Some("servername") | Some("serveralias") => {
-                    for d in it {
-                        if !s.domains.iter().any(|x| x == d) {
-                            s.domains.push(d.into());
-                        }
-                    }
+            Some("documentroot") if s.root.is_none() => s.root = it.next().map(unquote),
+            Some("sslcertificatefile") => {
+                if s.cert.is_none() {
+                    s.cert = it.next().map(unquote);
                 }
-                Some("documentroot") if s.root.is_none() => s.root = it.next().map(unquote),
-                Some("sslcertificatefile") => {
-                    if s.cert.is_none() {
-                        s.cert = it.next().map(unquote);
-                    }
-                }
-                Some("sslengine") if it.next().map(|v| v.eq_ignore_ascii_case("on")).unwrap_or(false) => s.ssl = true,
-                Some("customlog") => add_site_log(&mut s, l, "Access log"),
-                Some("errorlog") => add_site_log(&mut s, l, "Error log"),
-                Some("proxypass") => {
-                    let a: Vec<&str> = it.collect();
-                    if let Some(u) = a.get(1).or(a.first()) {
-                        if !u.starts_with('!') {
-                            s.kind = "proxy".into();
-                            s.upstream = Some(unquote(u));
-                        }
-                    }
-                }
-                Some("sethandler") => {
-                    if l.contains("proxy:") || l.contains("php") {
-                        php = true;
-                    }
-                }
-                _ => {}
             }
+            Some("sslengine") if it.next().map(|v| v.eq_ignore_ascii_case("on")).unwrap_or(false) => s.ssl = true,
+            Some("customlog") => add_site_log(s, l, "Access log"),
+            Some("errorlog") => add_site_log(s, l, "Error log"),
+            Some("proxypass") => {
+                let a: Vec<&str> = it.collect();
+                if let Some(u) = a.get(1).or(a.first()) {
+                    if !u.starts_with('!') {
+                        // `ProxyPass / url` or, inside `<Location />`, `ProxyPass url`
+                        let whole = if a.len() >= 2 { a[0] == "/" } else { location.as_deref() == Some("/") };
+                        sc.proxy(unquote(u), whole);
+                    }
+                }
+            }
+            Some("sethandler") => {
+                if l.contains("proxy:") || l.contains("php") {
+                    sc.php = true;
+                }
+            }
+            _ => {}
         }
     }
-    if !seen {
+}
+
+pub(super) fn parse_site(server: &str, text: &str) -> Option<Site> {
+    let mut s = Site { server: server.into(), ..Default::default() };
+    s.deployment_id = deployment_marker(text);
+    let lower = text.to_ascii_lowercase();
+    s.certbot = lower.contains("managed by certbot") || lower.contains("/etc/letsencrypt/");
+    let mut sc = Scan::default();
+    if server == "nginx" {
+        parse_nginx(text, &mut s, &mut sc);
+    } else {
+        parse_apache(text, &mut s, &mut sc);
+    }
+    if !sc.seen {
         return None;
     }
+    s.upstream_count = sc.targets.len();
+    if let Some(up) = sc.primary.take() {
+        s.kind = "proxy".into();
+        s.upstream = Some(up);
+    }
     if s.kind.is_empty() {
-        s.kind = if php || text.contains(".php") {
+        s.kind = if sc.php || text.contains(".php") {
             "php".into()
         } else if s.root.is_some() {
             "static".into()
@@ -199,10 +350,112 @@ pub(super) fn parse_site(server: &str, text: &str) -> Option<Site> {
     Some(s)
 }
 
-#[tauri::command]
-pub async fn sites_list(state: State<'_, AppState>, id: String) -> Res<Sites> {
-    let c = conn(&state, &id)?;
-    let script = r#"
+// ------------------------------------------------------------ names, groups and conflicts
+
+/// A host name as it is compared for conflicts: lower case, without the dot that can end a full name.
+fn norm_host(d: &str) -> String {
+    d.trim().trim_end_matches('.').to_ascii_lowercase()
+}
+
+/// The names a site answers to, normalised and sorted, so two files can be compared.
+fn host_set(domains: &[String]) -> Vec<String> {
+    let mut v: Vec<String> = domains.iter().map(|d| norm_host(d)).collect();
+    v.sort();
+    v.dedup();
+    v
+}
+
+/// A name EdgePane will write into a configuration: dot-separated labels of letters, digits and `-`, with an optional leading `*.`.
+fn valid_host(domain: &str) -> bool {
+    valid_domain(domain)
+        && !domain.split('.').enumerate().any(|(i, label)| {
+            !(i == 0 && label == "*" && domain.contains('.'))
+                && (label.is_empty() || label.len() > 63 || label.starts_with('-') || label.ends_with('-') || !label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
+        })
+}
+
+/// Fill in `siblings`: the other files of the same web server that answer to exactly the same addresses.
+/// An http/https pair (Certbot's `name.conf` and `name-le-ssl.conf`) is one website kept in two files.
+fn link_siblings(sites: &mut [Site]) {
+    let keys: Vec<(String, Vec<String>)> = sites.iter().map(|s| (s.server.clone(), host_set(&s.domains))).collect();
+    let found: Vec<Vec<String>> = (0..sites.len())
+        .map(|i| {
+            if keys[i].1.is_empty() {
+                return Vec::new();
+            }
+            (0..sites.len()).filter(|&j| j != i && keys[j] == keys[i]).map(|j| sites[j].file.clone()).collect()
+        })
+        .collect();
+    for (s, f) in sites.iter_mut().zip(found) {
+        s.siblings = f;
+    }
+}
+
+/// Flag a deployment named by a configuration that is not this site's own pair of files.
+fn mark_ambiguous(sites: &mut [Site]) {
+    let flags: Vec<bool> = sites
+        .iter()
+        .map(|s| match &s.deployment_id {
+            Some(id) => sites.iter().any(|o| o.file != s.file && o.deployment_id.as_ref() == Some(id) && !s.siblings.contains(&o.file)),
+            None => false,
+        })
+        .collect();
+    for (s, f) in sites.iter_mut().zip(flags) {
+        s.deployment_ambiguous = f;
+    }
+}
+
+/// The port of an address that points at this machine, such as `http://127.0.0.1:3000/`.
+fn local_port(upstream: &str) -> Option<u16> {
+    let rest = upstream.split_once("://").map(|(_, r)| r).unwrap_or(upstream);
+    let authority = rest.split(['/', '?', '#']).next()?;
+    let (host, port) = authority.rsplit_once(':')?;
+    if !["localhost", "127.0.0.1", "[::1]", "0.0.0.0"].contains(&host.to_ascii_lowercase().as_str()) {
+        return None;
+    }
+    port.parse().ok()
+}
+
+fn same_folder(a: &str, b: &str) -> bool {
+    a.trim_end_matches('/') == b.trim_end_matches('/')
+}
+
+/// A site among `others` that already serves this folder or forwards to this local port.
+fn route_conflict<'a>(others: impl Iterator<Item = &'a Site>, root: Option<&str>, upstream: Option<&str>) -> Option<String> {
+    for o in others {
+        if let (Some(r), Some(or)) = (root, o.root.as_deref()) {
+            if o.kind != "proxy" && same_folder(r, or) {
+                return Some(format!("The folder {r} is already served by {}. Add the address to that website instead.", o.file));
+            }
+        }
+        if let (Some(p), Some(op)) = (upstream.and_then(local_port), o.upstream.as_deref().and_then(local_port)) {
+            if p == op {
+                return Some(format!("Port {p} is already used by {}. Add the address to that website instead.", o.file));
+            }
+        }
+    }
+    None
+}
+
+/// The name from `wanted` that a site outside `skip` already answers to, with that site's file.
+fn name_conflict<'a>(sites: impl Iterator<Item = &'a Site>, wanted: &[String], skip: &[String]) -> Option<(String, String)> {
+    let wanted = host_set(wanted);
+    for s in sites {
+        if skip.contains(&s.file) {
+            continue;
+        }
+        if let Some(d) = s.domains.iter().map(|d| norm_host(d)).find(|d| wanted.contains(d)) {
+            return Some((d, s.file.clone()));
+        }
+    }
+    None
+}
+
+fn certbot_refusal() -> String {
+    "This website's HTTPS is managed by Certbot, which only knows the names it was given. A name added here would be refused with a certificate error or answer 404. Add the name with Certbot first (certbot --expand), then edit the configuration.".into()
+}
+
+const SITES_SCRIPT: &str = r#"
 for s in nginx apache2 httpd caddy; do
   command -v $s >/dev/null 2>&1 || [ -x /usr/sbin/$s ] || continue
   echo "@@SRV $s $(systemctl is-active $s 2>/dev/null)"
@@ -210,19 +463,22 @@ done
 for t in git certbot php composer node; do command -v $t >/dev/null 2>&1 && echo "@@TOOL $t"; done
 for f in /etc/nginx/sites-enabled/* /etc/nginx/conf.d/*.conf /etc/apache2/sites-enabled/* /etc/httpd/conf.d/*.conf; do
   [ -f "$f" ] || continue
-  echo "@@SITE on $f"; cat "$f" 2>/dev/null
+  echo "@@SITE on $f"; cat "$f" 2>/dev/null || echo "@@UNREADABLE $f"
 done
 for f in /etc/nginx/sites-available/* /etc/apache2/sites-available/*; do
   [ -f "$f" ] || continue
   e=$(echo "$f" | sed 's#sites-available#sites-enabled#')
   [ -e "$e" ] && continue
-  echo "@@SITE off $f"; cat "$f" 2>/dev/null
+  echo "@@SITE off $f"; cat "$f" 2>/dev/null || echo "@@UNREADABLE $f"
 done
+exit 0
 "#;
-    let out = c.run_ok(script, false).await?;
 
+/// Turn the output of `SITES_SCRIPT` into the list of websites.
+fn parse_sites_output(out: &str) -> Sites {
     let mut servers = Vec::new();
     let mut tools = Vec::new();
+    let mut unreadable = Vec::new();
     let mut blocks: Vec<(bool, String, String)> = Vec::new();
     for line in out.split('\n') {
         if let Some(r) = line.strip_prefix("@@SRV ") {
@@ -237,6 +493,8 @@ done
             }
         } else if let Some(r) = line.strip_prefix("@@TOOL ") {
             tools.push(r.trim().to_string());
+        } else if let Some(r) = line.strip_prefix("@@UNREADABLE ") {
+            unreadable.push(r.trim().to_string());
         } else if let Some(r) = line.strip_prefix("@@SITE ") {
             let (st, path) = r.split_once(' ').unwrap_or(("on", r));
             blocks.push((st == "on", path.trim().to_string(), String::new()));
@@ -248,19 +506,53 @@ done
 
     let mut sites = Vec::new();
     for (enabled, path, text) in blocks {
-        let server = if path.contains("nginx") { "nginx" } else { "apache" };
+        let server = if path.starts_with("/etc/nginx/") { "nginx" } else { "apache" };
         if let Some(mut s) = parse_site(server, &text) {
             let name = path.rsplit('/').next().unwrap_or(&path).to_string();
+            // Apache only loads files ending in .conf, however they got into the folder
+            let loaded = server != "apache" || name.ends_with(".conf");
             s.id = format!("{server}:{name}");
             s.name = name;
             s.file = path.clone();
-            s.enabled = enabled;
-            s.can_toggle = path.contains("sites-");
+            s.enabled = enabled && loaded;
+            s.can_toggle = path.contains("sites-") && loaded;
             s.access = access_of(&text);
             sites.push(s);
         }
     }
-    Ok(Sites { servers, tools, sites })
+    // the same file name can exist in sites-enabled and in conf.d; every id must still name one site
+    let ids: Vec<String> = sites.iter().map(|s| s.id.clone()).collect();
+    for s in sites.iter_mut() {
+        if ids.iter().filter(|i| **i == s.id).count() > 1 {
+            s.id = format!("{}:{}", s.server, s.file);
+        }
+    }
+    link_siblings(&mut sites);
+    mark_ambiguous(&mut sites);
+    Sites { servers, tools, sites, unreadable }
+}
+
+#[tauri::command]
+pub async fn sites_list(state: State<'_, AppState>, id: String) -> Res<Sites> {
+    let c = conn(&state, &id)?;
+    // Configuration files are often readable only by root; a site the app cannot read would be missing from the list
+    // and its addresses would look free. Ask as root, and as the login user when that is not possible.
+    let out = match c.run(SITES_SCRIPT, true, None).await {
+        Ok(o) if o.code == Some(0) => o.stdout,
+        _ => c.run_ok(SITES_SCRIPT, false).await?,
+    };
+    Ok(parse_sites_output(&out))
+}
+
+/// Refuse to go on when some configuration could not be read: an address in it would look free.
+fn require_readable(scan: &Sites) -> Res<()> {
+    if scan.unreadable.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "EdgePane cannot read {}, so it cannot tell whether this address is already in use. Connect as root or an account with sudo access and try again.",
+        scan.unreadable.join(", ")
+    ))
 }
 
 // Only files in the same layouts that sites_list discovers can be retired.
@@ -278,64 +570,131 @@ fn deletion_target(file: &str) -> Res<(&'static str, &'static str, &'static str)
     }
 }
 
-fn deletion_script(file: &str, content: &str) -> Res<String> {
-    let (_, service, test) = deletion_target(file)?;
-    let header = format!("set -eu\nf={}\nexpected={}\nservice={}\ncheck() {{ {}; }}\n", sq(file), sq(&b64(content)), service, test);
-    Ok(header + r#"
-fail() { echo "$1" >&2; exit 1; }
-config=$f
-link=
-active=yes
-case "$f" in
+fn fill(template: &str, pairs: &[(&str, &str)]) -> String {
+    pairs.iter().fold(template.to_string(), |s, (k, v)| s.replace(k, v))
+}
+
+/// Shell that makes the web server read its configuration again and proves it is still running afterwards. A stopped
+/// server is started only when `start` is set; otherwise it is left alone and the change takes effect when it next starts.
+/// `units` are the service names to try, in order.
+fn web_apply(units: &str, start: bool) -> String {
+    fill(
+        r#"svc=
+for u in @UNITS@; do if systemctl cat "$u" >/dev/null 2>&1; then svc=$u; break; fi; done
+[ -n "$svc" ] || { echo 'The web server service was not found.' >&2; exit 1; }
+if systemctl is-active -q "$svc"; then
+  systemctl reload "$svc" 2>&1 || { echo "$svc could not load the new configuration." >&2; exit 1; }
+elif @START@; then
+  systemctl start "$svc" 2>&1 || { echo "$svc could not be started." >&2; exit 1; }
+else
+  echo '@NR@'
+  exit 0
+fi
+up=; for i in 1 2 3 4 5; do if systemctl is-active -q "$svc"; then up=1; break; fi; sleep 1; done
+[ -n "$up" ] || { echo "$svc is not running after the change." >&2; exit 1; }"#,
+        &[("@UNITS@", units), ("@START@", if start { "true" } else { "false" }), ("@NR@", NOT_RUNNING)],
+    )
+}
+
+/// The service names a web server goes by (Debian and Red Hat families differ for Apache).
+fn service_units(server: &str) -> &'static str {
+    if server == "nginx" { "nginx" } else { "apache2 httpd" }
+}
+
+fn web_check(server: &str) -> Res<Option<String>> {
+    super::configs::check_cmd(server)
+}
+
+/// A website kept in several files is retired as one: all of them are moved aside together, each into its own archive
+/// folder sharing one group id, the web server is told once, and anything that fails puts every file back.
+/// Each entry is (file, the content the app showed the user); the first is the one the user chose.
+fn deletion_script_with(entries: &[(&str, &str)], backup_root: &str, check: &str, apply: &str) -> String {
+    let mut s = fill(
+        "set -eu\nbackup_root=@ROOT@\ncheck() { @CHECK@; }\napply_web() {\n@APPLY@\n}\nfail() { echo \"$1\" >&2; exit 1; }\numask 077\ngroup=$(head -c 8 /dev/urandom | od -An -tx1 | tr -d ' \\n')\napplied=0\n",
+        &[("@ROOT@", &sq(backup_root)), ("@CHECK@", check), ("@APPLY@", apply)],
+    );
+    let all_files = entries.iter().map(|(f, _)| sq(f)).collect::<Vec<_>>().join(" ");
+    let mut any_active = String::from("no");
+    for (i, (file, content)) in entries.iter().enumerate() {
+        let n = (i + 1).to_string();
+        s += &fill(
+            r#"f@N@=@FILE@
+expected@N@=@B64@
+config@N@=$f@N@
+link@N@=
+active@N@=yes
+backup@N@=
+case "$f@N@" in
   */sites-enabled/*)
-    available="${f%/*/*}/sites-available/${f##*/}"
-    if [ -L "$f" ]; then
-      [ "$(readlink -f -- "$f")" = "$available" ] || fail "This site uses a shared or custom link. Review its configuration first."
-      link=$f
-      config=$available
-    elif [ -e "$available" ]; then
+    available@N@="${f@N@%/*/*}/sites-available/${f@N@##*/}"
+    if [ -L "$f@N@" ]; then
+      [ "$(readlink -f -- "$f@N@")" = "$available@N@" ] || fail "This site uses a shared or custom link. Review its configuration first."
+      link@N@=$f@N@
+      config@N@=$available@N@
+    elif [ -e "$available@N@" ]; then
       fail "Two separate configurations have this name. Review them first."
     fi ;;
   */sites-available/*)
-    active=no
-    enabled="${f%/*/*}/sites-enabled/${f##*/}"
-    if [ -e "$enabled" ] || [ -L "$enabled" ]; then fail "Website status changed. Refresh and retry."; fi ;;
+    active@N@=no
+    enabled@N@="${f@N@%/*/*}/sites-enabled/${f@N@##*/}"
+    if [ -e "$enabled@N@" ] || [ -L "$enabled@N@" ]; then fail "Website status changed. Refresh and retry."; fi ;;
 esac
-[ -f "$config" ] && [ ! -L "$config" ] || fail "Expected a regular website configuration."
-[ "$(base64 < "$config" | tr -d '\n')" = "$expected" ] || fail "Configuration changed. Refresh and retry."
-for other in "${config%/*/*}"/sites-enabled/* "${config%/*/*}"/conf.d/*.conf; do
-  [ "$other" = "$f" ] && continue
-  if [ "$other" -ef "$config" ]; then fail "Another website uses this configuration."; fi
+[ -f "$config@N@" ] && [ ! -L "$config@N@" ] || fail "Expected a regular website configuration."
+[ "$(base64 < "$config@N@" | tr -d '\n')" = "$expected@N@" ] || fail "Configuration changed. Refresh and retry."
+for other in "${config@N@%/*/*}"/sites-enabled/* "${config@N@%/*/*}"/conf.d/*.conf; do
+  [ "$other" = "$f@N@" ] && continue
+  if [ "$other" -ef "$config@N@" ]; then fail "Another website uses this configuration."; fi
 done
-umask 077
-backup=$(mktemp -d "/etc/$service/.edgepane-site-XXXXXXXX")
-printf '%s\n' "$f" > "$backup/original"
-restore() {
-  trap - EXIT HUP INT TERM
-  if [ -f "$backup/config" ]; then mv -- "$backup/config" "$config"; fi
-  if [ -L "$backup/link" ]; then mv -- "$backup/link" "$link"; fi
-  echo "Deletion failed. Configuration restored." >&2
+"#,
+            &[("@N@", &n), ("@FILE@", &sq(file)), ("@B64@", &sq(&b64(content)))],
+        );
+        if !file.contains("/sites-available/") {
+            any_active = "yes".into();
+        }
+    }
+    s += "restore() {\n  trap - EXIT HUP INT TERM PIPE\n";
+    for n in 1..=entries.len() {
+        s += &fill(
+            "  if [ -n \"$backup@N@\" ]; then\n    if [ -f \"$backup@N@/config\" ]; then mv -- \"$backup@N@/config\" \"$config@N@\"; fi\n    if [ -L \"$backup@N@/link\" ]; then mv -- \"$backup@N@/link\" \"$link@N@\"; fi\n    rm -f -- \"$backup@N@/original\" \"$backup@N@/group\" \"$backup@N@/members\"\n    rmdir \"$backup@N@\" 2>/dev/null || true\n  fi\n",
+            &[("@N@", &n.to_string())],
+        );
+    }
+    s += "  if [ \"$applied\" = 1 ]; then ( apply_web ) >/dev/null 2>&1 || echo 'The web server could not reload the restored configuration. Check it.' >&2; fi\n  echo \"Deletion failed. Configuration restored.\" >&2\n}\ntrap restore EXIT\ntrap 'exit 1' HUP INT TERM PIPE\n";
+    for (i, _) in entries.iter().enumerate() {
+        s += &fill(
+            "backup@N@=$(mktemp -d \"$backup_root/.edgepane-site-XXXXXXXX\")\nprintf '%s\\n' \"$f@N@\" > \"$backup@N@/original\"\nprintf '%s\\n' \"$group\" > \"$backup@N@/group\"\nprintf '%s\\n' @ALL@ > \"$backup@N@/members\"\n",
+            &[("@N@", &(i + 1).to_string()), ("@ALL@", &all_files)],
+        );
+    }
+    for (i, _) in entries.iter().enumerate() {
+        s += &fill(
+            "if [ -n \"$link@N@\" ]; then mv -- \"$link@N@\" \"$backup@N@/link\"; fi\nmv -- \"$config@N@\" \"$backup@N@/config\"\n",
+            &[("@N@", &(i + 1).to_string())],
+        );
+    }
+    if any_active == "yes" {
+        s += "check >&2\napplied=1\n( apply_web ) >&2 || fail 'The web server could not reload without this website.'\n";
+    }
+    s += "trap - EXIT HUP INT TERM PIPE\necho \"$backup1/config\"\n";
+    s
 }
-trap restore EXIT
-trap 'exit 1' HUP INT TERM
-if [ -n "$link" ]; then mv -- "$link" "$backup/link"; fi
-mv -- "$config" "$backup/config"
-if [ "$active" = yes ]; then
-  check >&2
-  systemctl reload "$service"
-fi
-trap - EXIT HUP INT TERM
-echo "$backup/config"
-"#)
+
+fn deletion_script(entries: &[(&str, &str)]) -> Res<String> {
+    let (server, service, test) = deletion_target(entries.first().ok_or("Nothing to delete")?.0)?;
+    for (file, _) in entries {
+        if deletion_target(file)?.1 != service {
+            return Err("These configuration files belong to different web servers.".into());
+        }
+    }
+    Ok(deletion_script_with(entries, &format!("/etc/{service}"), test, &web_apply(service_units(server), false)))
 }
 
 fn add_alias(server: &str, content: &str, primary: &str, domain: &str) -> Res<String> {
-    if !valid_domain(domain) || domain.split('.').enumerate().any(|(i, label)| {
-        !(i == 0 && label == "*" && domain.contains('.')) &&
-        (label.is_empty() || label.len() > 63 || label.starts_with('-') || label.ends_with('-') ||
-         !label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
-    }) {
+    if !valid_host(domain) {
         return Err("Enter a valid domain name.".into());
+    }
+    if certbot_managed(content) {
+        return Err(certbot_refusal());
     }
     let nginx = server == "nginx";
     let mut result = String::new();
@@ -380,11 +739,18 @@ fn add_alias(server: &str, content: &str, primary: &str, domain: &str) -> Res<St
     Ok(result)
 }
 
+/// Certbot wrote HTTPS into this file (or points it at one of its certificates).
+fn certbot_managed(content: &str) -> bool {
+    let lower = content.to_ascii_lowercase();
+    lower.contains("managed by certbot") || lower.contains("/etc/letsencrypt/")
+}
+
 /// Rewrite only simple host lists shared by every listener. Preserve other directives and comments.
 fn edit_aliases(server: &str, content: &str, names: &[String], target: &str, action: &str) -> Res<String> {
     let mut next = names.to_vec();
     if !next.iter().all(|d| valid_domain(d)) { return Err("Use the editor for custom host patterns.".into()); }
-    let pos = next.iter().position(|d| d == target).ok_or("Domain no longer present")?;
+    let want = norm_host(target);
+    let pos = next.iter().position(|d| norm_host(d) == want).ok_or("Domain no longer present")?;
     if pos == 0 { return Err("Choose another primary domain first.".into()); }
     let chosen = next.remove(pos);
     match action {
@@ -429,30 +795,82 @@ fn edit_aliases(server: &str, content: &str, names: &[String], target: &str, act
     Ok(output)
 }
 
+/// The sites that make up one website: the one asked for and every file that answers to the same addresses.
+fn website<'a>(scan: &'a Sites, file: &str) -> Res<Vec<&'a Site>> {
+    let site = scan.sites.iter().find(|s| s.file == file).ok_or("Site changed. Refresh and try again.")?;
+    let mut group = vec![site];
+    for f in &site.siblings {
+        if let Some(o) = scan.sites.iter().find(|s| &s.file == f) {
+            group.push(o);
+        }
+    }
+    Ok(group)
+}
+
+/// How a file is edited: for a site that is switched off, the web server's own test does not read it, so link it in
+/// for the length of the check.
+fn file_edit(site: &Site, content: String, expected: String) -> FileEdit {
+    let temp_link = if !site.enabled && site.file.contains("/sites-available/") {
+        Some((site.file.clone(), site.file.replacen("/sites-available/", "/sites-enabled/", 1)))
+    } else {
+        None
+    };
+    FileEdit { path: site.file.clone(), content, expected: Some(expected), temp_link }
+}
+
+/// Save new text for every file of a website together, with the web server's check, and reload only when the site is on.
+async fn save_website(
+    state: &State<'_, AppState>,
+    id: &str,
+    c: &crate::ssh::Conn,
+    group: &[&Site],
+    texts: Vec<(String, String)>,
+    why: &str,
+) -> Res<ApplyResult> {
+    let server = group[0].server.as_str();
+    let mut files = Vec::new();
+    for (site, (old, new)) in group.iter().zip(texts) {
+        state.store.snap_put(&crate::store::meta(state, id).key, "file", &site.file, &old, why, true);
+        files.push(file_edit(site, new, old));
+    }
+    let apply = if group.iter().any(|s| s.enabled) { Some(web_apply(service_units(server), false)) } else { None };
+    save_files(c, files, web_check(server)?, apply, "reload").await
+}
+
 #[tauri::command]
 pub async fn site_add_domain(state: State<'_, AppState>, id: String, file: String, primary: String, domain: String, action: Option<String>) -> Res<ApplyResult> {
-    let (server, service, _) = deletion_target(&file)?;
-    let domain = domain.trim().trim_end_matches('.').to_ascii_lowercase();
+    let (server, _, _) = deletion_target(&file)?;
+    let domain = norm_host(&domain);
     let scan = sites_list(state.clone(), id.clone()).await?;
-    let site = scan.sites.iter().find(|s| s.file == file).ok_or("Site changed. Refresh and try again.")?;
+    let group = website(&scan, &file)?;
+    let site = group[0];
     if site.domains.first() != Some(&primary) {
         return Err("Primary address changed. Refresh and try again.".into());
     }
     let action = action.as_deref().unwrap_or("add");
-    if action == "add" && scan.sites.iter().any(|s| s.domains.iter().any(|d| d.trim_end_matches('.').eq_ignore_ascii_case(&domain))) {
-        return Err("This domain is already configured on this server.".into());
+    if action == "add" {
+        require_readable(&scan)?;
+        if scan.sites.iter().any(|s| s.domains.iter().any(|d| norm_host(d) == domain)) {
+            return Err("This domain is already configured on this server.".into());
+        }
     }
     let c = conn(&state, &id)?;
     if c.acting().is_some() { return Err("Reset the selected account before changing website routing.".into()); }
-    let old = read_conf_file(&c, &file).await?;
-    let updated = if action == "add" {
-        add_alias(server, &old, &primary, &domain)?
-    } else {
-        edit_aliases(server, &old, &site.domains, &domain, action)?
-    };
-    let units = if site.enabled { vec![service.to_string()] } else { vec![] };
-    state.store.snap_put(&crate::store::meta(&state, &id).key, "file", &file, &old, "before domain change", true);
-    let result = super::configs::save_checked(&c, &file, updated, super::configs::check_cmd(server)?, &units, "reload", Some(&old)).await;
+    let mut texts = Vec::new();
+    for member in &group {
+        let own_primary = member.domains.first().ok_or("This website has no address to edit.")?;
+        if norm_host(own_primary) != norm_host(&primary) {
+            return Err("The files of this website disagree about its primary address. Edit the configuration.".into());
+        }
+        let old = read_conf_file(&c, &member.file).await?;
+        let updated = if action == "add" {
+            add_alias(server, &old, own_primary, &domain)?
+        } else {
+            edit_aliases(server, &old, &member.domains, &domain, action)?
+        };
+        texts.push((old, updated));
+    }
+    let result = save_website(&state, &id, &c, &group, texts, "before domain change").await;
     crate::store::audit_for(&state, &id, "user", "websites", &format!("Domain {action}"), &file, result.is_ok(), &domain, None);
     result
 }
@@ -505,7 +923,7 @@ mod alias_tests {
 }
 
 #[tauri::command]
-pub async fn site_delete(state: State<'_, AppState>, id: String, file: String, domains: Vec<String>) -> Res<String> {
+pub async fn site_delete(state: State<'_, AppState>, id: String, file: String, domains: Vec<String>, siblings: Option<Vec<String>>) -> Res<String> {
     let (server, _, _) = deletion_target(&file)?;
     let c = conn(&state, &id)?;
     let content = read_conf_file(&c, &file).await?;
@@ -513,9 +931,35 @@ pub async fn site_delete(state: State<'_, AppState>, id: String, file: String, d
     if site.domains != domains {
         return Err("The website addresses changed. Refresh and review the site.".into());
     }
-    let result = c.run_ok(&deletion_script(&file, &content)?, true).await;
-    crate::store::audit_for(&state, &id, "user", "websites", "Delete website", &file, result.is_ok(), result.as_deref().unwrap_or("Deletion failed").trim(), None);
-    result.map(|path| path.trim().to_string())
+    // A website kept in several files (an http/https pair) is deleted whole: leaving one behind would keep serving it.
+    let scan = sites_list(state.clone(), id.clone()).await?;
+    let mut related: Vec<String> = scan.sites.iter().find(|s| s.file == file).map(|s| s.siblings.clone()).unwrap_or_default();
+    if let Some(shown) = siblings {
+        let (mut a, mut b) = (shown, related.clone());
+        a.sort();
+        b.sort();
+        if a != b {
+            return Err("The files that make up this website changed. Refresh and review the site.".into());
+        }
+    }
+    related.sort();
+    let mut entries = vec![(file.clone(), content)];
+    for f in &related {
+        let text = read_conf_file(&c, f).await?;
+        let other = parse_site(server, &text).ok_or("A related file is no longer a website configuration.")?;
+        if host_set(&other.domains) != host_set(&domains) {
+            return Err("The files that make up this website changed. Refresh and review the site.".into());
+        }
+        entries.push((f.clone(), text));
+    }
+    let pairs: Vec<(&str, &str)> = entries.iter().map(|(f, t)| (f.as_str(), t.as_str())).collect();
+    let result = c.run_ok(&deletion_script(&pairs)?, true).await;
+    let detail = match &result {
+        Ok(_) => entries.iter().map(|(f, _)| f.as_str()).collect::<Vec<_>>().join(", "),
+        Err(e) => e.trim().to_string(),
+    };
+    crate::store::audit_for(&state, &id, "user", "websites", "Delete website", &file, result.is_ok(), &detail, None);
+    result.map(|out| out.lines().last().unwrap_or("").trim().to_string())
 }
 
 #[tauri::command]
@@ -529,10 +973,15 @@ pub async fn site_open(app: AppHandle, domain: String, ssl: bool) -> Res<()> {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ArchivedSite {
     archive: String,
     original: String,
     domains: Vec<String>,
+    /// archives made by one deletion share a group: the files of one website
+    group: Option<String>,
+    /// every file the deleted website was kept in, this one included
+    members: Vec<String>,
 }
 
 fn archive_service(path: &str) -> Res<&'static str> {
@@ -544,62 +993,163 @@ fn archive_service(path: &str) -> Res<&'static str> {
     Err("Invalid website archive.".into())
 }
 
-#[tauri::command]
-pub async fn site_archives(state: State<'_, AppState>, id: String) -> Res<Vec<ArchivedSite>> {
-    let c = conn(&state, &id)?;
-    let output = c.run_ok(r#"for d in /etc/nginx/.edgepane-site-* /etc/apache2/.edgepane-site-* /etc/httpd/.edgepane-site-*; do
+const ARCHIVES_SCRIPT: &str = r#"for d in /etc/nginx/.edgepane-site-* /etc/apache2/.edgepane-site-* /etc/httpd/.edgepane-site-*; do
   [ -d "$d" ] && [ ! -L "$d" ] && [ -f "$d/config" ] && [ -f "$d/original" ] || continue
-  printf '%s|%s|' "$d" "$(cat "$d/original")"
+  printf '%s|%s|%s|%s|' "$d" "$(cat "$d/original")" "$(cat "$d/group" 2>/dev/null)" "$(tr '\n' ',' < "$d/members" 2>/dev/null)"
   base64 < "$d/config" | tr -d '\n'
   echo
-done"#, true).await?;
-    Ok(output.lines().filter_map(|line| {
-        let mut fields = line.splitn(3, '|');
+done"#;
+
+/// Every archive with the website parsed out of it.
+fn parse_archives(output: &str) -> Vec<(ArchivedSite, Site)> {
+    output.lines().filter_map(|line| {
+        let mut fields = line.splitn(5, '|');
         let archive = fields.next()?;
         let original = fields.next()?;
+        let group = fields.next()?;
+        let members = fields.next()?;
         let (server, service, _) = deletion_target(original).ok()?;
         if archive_service(archive).ok()? != service { return None; }
         let raw = base64::engine::general_purpose::STANDARD.decode(fields.next()?).ok()?;
         let site = parse_site(server, std::str::from_utf8(&raw).ok()?)?;
-        Some(ArchivedSite { archive: archive.into(), original: original.into(), domains: site.domains })
-    }).collect())
+        let group = Some(group.to_string()).filter(|g| g.len() == 16 && g.bytes().all(|b| b.is_ascii_hexdigit()));
+        let mut members: Vec<String> = members.split(',').filter(|m| !m.is_empty() && deletion_target(m).is_ok()).map(str::to_string).collect();
+        if group.is_none() || !members.iter().any(|m| m == original) {
+            members = vec![original.to_string()];
+        }
+        let entry = ArchivedSite { archive: archive.into(), original: original.into(), domains: site.domains.clone(), group, members };
+        Some((entry, site))
+    }).collect()
 }
 
 #[tauri::command]
-pub async fn site_restore(state: State<'_, AppState>, id: String, archive: String) -> Res<()> {
-    let service = archive_service(&archive)?;
-    let entry = site_archives(state.clone(), id.clone()).await?.into_iter()
-        .find(|a| a.archive == archive).ok_or("Archive unavailable. Refresh and try again.")?;
-    let (_, _, test) = deletion_target(&entry.original)?;
-    let sites = sites_list(state.clone(), id.clone()).await?;
-    if sites.sites.iter().any(|s| s.domains.iter().any(|d| entry.domains.iter().any(|v| v.eq_ignore_ascii_case(d)))) {
-        return Err("One of the archived domains is now in use.".into());
-    }
+pub async fn site_archives(state: State<'_, AppState>, id: String) -> Res<Vec<ArchivedSite>> {
     let c = conn(&state, &id)?;
-    let header = format!("set -eu\nd={}\nf={}\nservice={service}\ncheck() {{ {test}; }}\n", sq(&archive), sq(&entry.original));
-    let result = c.run_ok(&(header + r#"
+    let output = c.run_ok(ARCHIVES_SCRIPT, true).await?;
+    Ok(parse_archives(&output).into_iter().map(|(a, _)| a).collect())
+}
+
+/// Why an archived website cannot come back right now: something else already answers to its addresses, port or folder.
+/// The other files of the same website (restored one at a time) are not in the way.
+fn restore_conflict(current: &[Site], archived: &Site, entry: &ArchivedSite) -> Option<String> {
+    let mine = host_set(&archived.domains);
+    let ours = |s: &Site| entry.members.contains(&s.file) && s.file != entry.original && host_set(&s.domains) == mine;
+    let others: Vec<&Site> = current.iter().filter(|s| !ours(s)).collect();
+    if archived.domains.is_empty() {
+        // a site with no address answers whatever no other site claims, so only one can listen on a port
+        if let Some(o) = others.iter().find(|o| o.domains.is_empty() && (o.ports.is_empty() || archived.ports.is_empty() || o.ports.iter().any(|p| archived.ports.contains(p)))) {
+            return Some(format!("{} already answers requests that no address matches. Two such websites cannot share a port.", o.file));
+        }
+    } else if let Some((d, file)) = name_conflict(others.iter().copied(), &archived.domains, &[]) {
+        return Some(format!("The address {d} is now used by {file}."));
+    }
+    if archived.default_server {
+        if let Some(o) = others.iter().find(|o| o.default_server && o.ports.iter().any(|p| archived.ports.contains(p))) {
+            return Some(format!("{} is already the default website on the same port.", o.file));
+        }
+    }
+    route_conflict(others.iter().copied(), if archived.kind == "proxy" { None } else { archived.root.as_deref() }, if archived.kind == "proxy" { archived.upstream.as_deref() } else { None })
+}
+
+/// The files that decide which web server configurations may hold an address: everything the site list reads.
+const SITE_GLOBS: &str = "/etc/nginx/sites-enabled/* /etc/nginx/conf.d/*.conf /etc/nginx/sites-available/* /etc/apache2/sites-enabled/* /etc/apache2/sites-available/* /etc/httpd/conf.d/*.conf";
+
+/// Shell for bringing one archived website back. It repeats the address check against what is on disk right now (the
+/// list the app looked at can be stale), carries on from a restore that stopped halfway, and puts everything back if
+/// the web server refuses the result. `exempt` are the other files of the same website, which may already be live.
+fn restore_script(archive: &str, original: &str, domains: &[String], exempt: &[String], globs: &str, check: &str, apply: &str) -> String {
+    fill(
+        r##"set -eu
+d=@ARCHIVE@
+f=@ORIGINAL@
+domains=@DOMAINS@
+exempt=@EXEMPT@
+check() { @CHECK@; }
+apply_web() {
+@APPLY@
+}
+fail() { echo "$1" >&2; exit 1; }
 [ ! -L "$d" ] && [ ! -L "$d/config" ] && [ "$(cat "$d/original")" = "$f" ] || exit 1
 target=$f
 link=
 if [ -L "$d/link" ]; then
   case "$f" in */sites-enabled/*) target="${f%/*/*}/sites-available/${f##*/}"; link=$f ;; *) exit 1 ;; esac
 fi
-for path in "$target" "$f"; do
-  if [ -e "$path" ] || [ -L "$path" ]; then echo 'A configuration already exists at this location.' >&2; exit 1; fi
+ex=$(for p in $exempt; do readlink -f -- "$p" 2>/dev/null || true; done)
+for cfg in @GLOBS@; do
+  [ -f "$cfg" ] || continue
+  [ "$cfg" -ef "$d/config" ] && continue
+  rp=$(readlink -f -- "$cfg")
+  case "
+$ex
+" in *"
+$rp
+"*) continue ;; esac
+  names=$(sed 's/#.*$//' "$cfg" 2>/dev/null | awk '{ k=tolower($1); if (k=="server_name"||k=="servername"||k=="serveralias") for (i=2;i<=NF;i++) { n=$i; sub(/;$/,"",n); sub(/[.]$/,"",n); print tolower(n) } }') || names=
+  set -f
+  for dom in $domains; do
+    case "
+$names
+" in *"
+$dom
+"*) fail "The address $dom is now used by $cfg." ;; esac
+  done
+  set +f
 done
-ln -- "$d/config" "$target"
+if [ -e "$target" ] || [ -L "$target" ]; then
+  # a file that is the archived one (an earlier restore stopped after linking it) is finished, anything else is in the way
+  if [ -f "$target" ] && [ ! -L "$target" ] && [ "$target" -ef "$d/config" ]; then :; else fail 'A configuration already exists at this location.'; fi
+fi
+if [ -n "$link" ] && { [ -e "$link" ] || [ -L "$link" ]; }; then
+  if [ -L "$link" ] && [ "$(readlink "$link")" = "$target" ]; then :; else fail 'A configuration already exists at this location.'; fi
+fi
+applied=0
 undo() {
+  trap - EXIT HUP INT TERM PIPE
   if [ -n "$link" ] && [ -L "$link" ] && [ "$(readlink "$link")" = "$target" ]; then unlink "$link"; fi
-  if [ "$target" -ef "$d/config" ]; then unlink "$target"; fi
+  if [ -f "$target" ] && [ "$target" -ef "$d/config" ]; then unlink "$target"; fi
+  if [ "$applied" = 1 ]; then ( apply_web ) >/dev/null 2>&1 || echo 'The web server could not reload without this website. Check it.' >&2; fi
+  exit 1
 }
 trap undo EXIT
-trap 'exit 1' HUP INT TERM
-if [ -n "$link" ]; then ln -s -- "$target" "$link"; fi
-case "$f" in */sites-available/*) ;; *) check >&2; systemctl reload "$service" ;; esac
-trap - EXIT HUP INT TERM
-rm -f -- "$d/config" "$d/original" "$d/link"
+trap 'exit 1' HUP INT TERM PIPE
+if [ ! -e "$target" ]; then ln -- "$d/config" "$target"; fi
+if [ -n "$link" ] && [ ! -L "$link" ]; then ln -s -- "$target" "$link"; fi
+case "$f" in
+  */sites-available/*) ;;
+  *) check >&2; applied=1; ( apply_web ) >&2 ;;
+esac
+trap - EXIT HUP INT TERM PIPE
+rm -f -- "$d/config" "$d/original" "$d/link" "$d/group" "$d/members"
 rmdir "$d" || true
-"#), true).await;
+"##,
+        &[
+            ("@ARCHIVE@", &sq(archive)),
+            ("@ORIGINAL@", &sq(original)),
+            ("@DOMAINS@", &sq(&host_set(domains).join(" "))),
+            ("@EXEMPT@", &sq(&exempt.join(" "))),
+            ("@GLOBS@", globs),
+            ("@CHECK@", check),
+            ("@APPLY@", apply),
+        ],
+    )
+}
+
+#[tauri::command]
+pub async fn site_restore(state: State<'_, AppState>, id: String, archive: String) -> Res<()> {
+    archive_service(&archive)?;
+    let c = conn(&state, &id)?;
+    let archives = parse_archives(&c.run_ok(ARCHIVES_SCRIPT, true).await?);
+    let (entry, archived) = archives.into_iter().find(|(a, _)| a.archive == archive).ok_or("Archive unavailable. Refresh and try again.")?;
+    let (server, _, test) = deletion_target(&entry.original)?;
+    let sites = sites_list(state.clone(), id.clone()).await?;
+    require_readable(&sites)?;
+    if let Some(why) = restore_conflict(&sites.sites, &archived, &entry) {
+        return Err(why);
+    }
+    let exempt: Vec<String> = entry.members.iter().filter(|m| **m != entry.original).cloned().collect();
+    let script = restore_script(&archive, &entry.original, &entry.domains, &exempt, SITE_GLOBS, test, &web_apply(service_units(server), false));
+    let result = c.run_ok(&script, true).await;
     crate::store::audit_for(&state, &id, "user", "websites", "Restore website", &entry.original, result.is_ok(), &archive, None);
     result.map(|_| ())
 }
@@ -620,38 +1170,78 @@ mod deletion_tests {
     }
 }
 
+/// The shell for switching one or more websites (files in sites-available, linked from sites-enabled) on or off together.
+fn toggle_script(service: &str, server: &str, check: &str, names: &[String], enable: bool) -> String {
+    let mut s = fill(
+        "set -eu\nfail() { echo \"$1\" >&2; exit 1; }\ncheck() { @CHECK@; }\napply_web() {\n@APPLY@\n}\napplied=0\n",
+        &[("@CHECK@", check), ("@APPLY@", &web_apply(service_units(server), false))],
+    );
+    for (i, name) in names.iter().enumerate() {
+        s += &fill("done@N@=0\norig@N@=\na@N@=/etc/@S@/sites-available/@NAME@\ne@N@=/etc/@S@/sites-enabled/@NAME@\n", &[("@N@", &(i + 1).to_string()), ("@S@", service), ("@NAME@", &sq(name))]);
+    }
+    s += "undo() {\n  trap - EXIT HUP INT TERM PIPE\n";
+    for n in 1..=names.len() {
+        let back = if enable { "unlink \"$e@N@\"" } else { "ln -s -- \"$orig@N@\" \"$e@N@\"" };
+        s += &fill(&format!("  if [ \"$done@N@\" = 1 ]; then {back}; fi\n"), &[("@N@", &n.to_string())]);
+    }
+    s += "  if [ \"$applied\" = 1 ]; then ( apply_web ) >/dev/null 2>&1 || echo 'The web server could not reload the previous configuration. Check it.' >&2; fi\n  exit 1\n}\ntrap undo EXIT\ntrap 'exit 1' HUP INT TERM PIPE\n";
+    for n in 1..=names.len() {
+        let step = if enable {
+            r#"[ -f "$a@N@" ] || fail 'No available configuration.'
+if [ -L "$e@N@" ] && [ "$(readlink -f -- "$e@N@")" = "$(readlink -f -- "$a@N@")" ]; then :
+elif [ -e "$e@N@" ] || [ -L "$e@N@" ]; then fail 'A different configuration is already enabled under this name.'
+else ln -s -- "$a@N@" "$e@N@"; done@N@=1; fi
+"#
+        } else {
+            r#"if [ ! -e "$e@N@" ] && [ ! -L "$e@N@" ]; then :
+elif [ -L "$e@N@" ] && [ "$(readlink -f -- "$e@N@")" = "$(readlink -f -- "$a@N@")" ]; then orig@N@=$(readlink "$e@N@"); unlink "$e@N@"; done@N@=1
+else fail 'Review the custom configuration link first.'; fi
+"#
+        };
+        s += &fill(step, &[("@N@", &n.to_string())]);
+    }
+    s += "check 2>&1 || fail 'Configuration validation failed.'\napplied=1\n( apply_web ) || fail 'The web server could not load the new configuration.'\ntrap - EXIT HUP INT TERM PIPE\n";
+    s
+}
+
 #[tauri::command]
 pub async fn site_toggle(state: State<'_, AppState>, id: String, server: String, name: String, enable: bool) -> Res<String> {
-    if !safe_name(&name) || name.contains('/') {
+    if !safe_name(&name) || name.contains('/') || name.starts_with('.') {
         return Err("Invalid site name".into());
     }
-    let n = sq(&name);
     let (service, check) = match server.as_str() {
         "nginx" => ("nginx", "nginx -t"),
         "apache" => ("apache2", "apache2ctl configtest"),
         _ => return Err("Unsupported web server".into()),
     };
-    let script = format!(r#"set -eu
-a=/etc/{service}/sites-available/{n}
-e=/etc/{service}/sites-enabled/{n}
-[ -f "$a" ] || {{ echo 'No available configuration.' >&2; exit 1; }}
-if [ {enable} = true ]; then
-  ln -s "$a" "$e"
-  trap 'unlink "$e"' EXIT
-else
-  [ -L "$e" ] && [ "$(readlink -f "$e")" = "$a" ] || {{ echo 'Review the custom configuration link first.' >&2; exit 1; }}
-  original=$(readlink "$e")
-  unlink "$e"
-  trap 'ln -s -- "$original" "$e"' EXIT
-fi
-{check}
-systemctl reload {service}
-trap - EXIT
-"#);
+    if server == "apache" && !name.ends_with(".conf") {
+        return Err("Apache only loads configuration files whose names end in .conf. Rename the file first.".into());
+    }
+    let scan = sites_list(state.clone(), id.clone()).await?;
+    let available = format!("/etc/{service}/sites-available/{name}");
+    let linked = format!("/etc/{service}/sites-enabled/{name}");
+    let mut names = vec![name.clone()];
+    if let Some(site) = scan.sites.iter().find(|s| s.file == available || s.file == linked) {
+        // the files of one website are switched together; leaving one on would keep half of it live
+        let mut together = vec![site.file.clone()];
+        for f in &site.siblings {
+            if let Some(o) = scan.sites.iter().find(|s| &s.file == f && s.can_toggle && s.server == server) {
+                together.push(o.file.clone());
+                names.push(o.name.clone());
+            }
+        }
+        if enable {
+            if let Some((d, file)) = name_conflict(scan.sites.iter().filter(|s| s.enabled), &site.domains, &together) {
+                return Err(format!("The address {d} is already served by {file}. Turn that website off or remove the address first."));
+            }
+        }
+    }
+    let script = format!("{}exit 0\n", toggle_script(service, &server, check, &names, enable));
     let c = conn(&state, &id)?;
     let o = c.run(&script, true, None).await?;
     if o.code == Some(0) {
-        Ok(format!("{} {}", name, if enable { "enabled" } else { "disabled" }))
+        let note = if o.stdout.contains(NOT_RUNNING) { ". The web server is not running, so the change takes effect when it starts." } else { "" };
+        Ok(format!("{} {}{note}", name, if enable { "enabled" } else { "disabled" }))
     } else {
         Err(format!("{}{}", o.stdout, o.stderr).trim().to_string())
     }
@@ -775,9 +1365,13 @@ fn apply_access(server: &str, content: &str, ip: Option<&str>) -> Res<String> {
     let broken = "The access lines in this file are not in the form EdgePane writes. Edit the configuration by hand.";
     let mut kept = String::new();
     let mut skipping = false;
+    let mut begins = 0;
     for line in content.split_inclusive('\n') {
         match line.trim() {
-            ACCESS_BEGIN if !skipping => skipping = true,
+            ACCESS_BEGIN if !skipping => {
+                skipping = true;
+                begins += 1;
+            }
             ACCESS_END if skipping => skipping = false,
             ACCESS_BEGIN | ACCESS_END => return Err(broken.into()),
             _ if skipping => {}
@@ -786,6 +1380,9 @@ fn apply_access(server: &str, content: &str, ip: Option<&str>) -> Res<String> {
     }
     if skipping {
         return Err(broken.into());
+    }
+    if begins > 1 {
+        return Err("This file limits several sites separately, so removing or replacing the access lines could change the wrong one. Edit the configuration by hand.".into());
     }
     let block = access_block(server, ip);
     if block.is_empty() {
@@ -927,163 +1524,160 @@ pub async fn site_address(state: State<'_, AppState>, id: String, host: String) 
 /// server refuses it, before anything is reloaded.
 #[tauri::command]
 pub async fn site_access(state: State<'_, AppState>, id: String, file: String, primary: String, ip: Option<String>) -> Res<ApplyResult> {
-    let (server, service, _) = deletion_target(&file)?;
+    let (server, _, _) = deletion_target(&file)?;
     let ip = match ip.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
         Some(v) => Some(client_ip(v)?),
         None => None,
     };
     let scan = sites_list(state.clone(), id.clone()).await?;
-    let site = scan.sites.iter().find(|s| s.file == file).ok_or("Site changed. Refresh and try again.")?;
-    if site.domains.first() != Some(&primary) {
+    let group = website(&scan, &file)?;
+    if group[0].domains.first() != Some(&primary) {
         return Err("Primary address changed. Refresh and try again.".into());
     }
     let c = conn(&state, &id)?;
     if c.acting().is_some() {
         return Err("Reset the selected account before changing website access.".into());
     }
-    let old = read_conf_file(&c, &file).await?;
-    let updated = apply_access(server, &old, ip.as_deref())?;
-    let units = if site.enabled { vec![service.to_string()] } else { vec![] };
-    state.store.snap_put(&crate::store::meta(&state, &id).key, "file", &file, &old, "before access change", true);
-    let result = super::configs::save_checked(&c, &file, updated, super::configs::check_cmd(server)?, &units, "reload", Some(&old)).await;
+    // every file of the website gets the same rule, or the address would still open through the other one
+    let mut texts = Vec::new();
+    for member in &group {
+        let old = read_conf_file(&c, &member.file).await?;
+        let updated = apply_access(server, &old, ip.as_deref())?;
+        texts.push((old, updated));
+    }
+    let result = save_website(&state, &id, &c, &group, texts, "before access change").await;
     crate::store::audit_for(&state, &id, "user", "websites", "Website access changed", &file, result.is_ok(), ip.as_deref().unwrap_or("anyone"), None);
     result
 }
 
+/// Whether a deployment serves what this website's configuration forwards to or serves.
+fn deployment_route_matches(spec: &crate::sitedeploy::DeploySpec, kind: &str, port: Option<u16>, root: &str) -> bool {
+    let folder = std::path::PathBuf::from(crate::sitedeploy::work_dir(spec)).join(&spec.publish_dir);
+    match spec.serve.as_str() {
+        "process" | "container" => kind == "proxy" && port.is_some() && spec.port == port,
+        "static" => kind == "static" && folder == std::path::PathBuf::from(root),
+        "php-fpm" => kind == "php" && folder == std::path::PathBuf::from(root),
+        _ => false,
+    }
+}
+
+/// Tie a website that was set up by hand to a deployment: the configuration gets the marker EdgePane writes for sites
+/// it creates, so the link survives a change of port or publish folder. Nothing but a comment changes, so nothing is reloaded.
 #[tauri::command]
-pub async fn site_create(app: AppHandle, state: State<'_, AppState>, id: String, job: String, site: NewSite) -> Res<()> {
-    let name = site.name.trim().to_string();
-    if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || "-_".contains(c)) {
-        return Err("Name may only contain letters, numbers, - and _".into());
+pub async fn site_link_deployment(state: State<'_, AppState>, id: String, file: String, primary: String, deployment_id: String) -> Res<ApplyResult> {
+    let (server, _, _) = deletion_target(&file)?;
+    if !crate::sitedeploy::valid_site_id(&deployment_id) {
+        return Err("Invalid deployment reference".into());
     }
-    if !valid_domain(site.domain.trim()) {
-        return Err("Enter a valid domain, e.g. example.com".into());
-    }
-    if !["nginx", "apache"].contains(&site.server.as_str()) || !["static", "php", "proxy"].contains(&site.kind.as_str()) {
-        return Err("Unsupported server or site type".into());
-    }
-    let sub = deploy::check_subdir(site.subdir.as_deref().unwrap_or(""))?;
-    let repo = site.repo.clone().unwrap_or_default().trim().to_string();
-    if !repo.is_empty() {
-        deploy::check_repo(&repo)?;
-    }
-    let branch = site.branch.clone().unwrap_or_default().trim().to_string();
-    deploy::check_branch(&branch)?;
-    let node_app = match (&site.app, site.kind.as_str()) {
-        (None, _) => None,
-        (Some(a), "proxy") => {
-            if repo.is_empty() {
-                return Err("A Node app is deployed from a Git repository: enter its address".into());
-            }
-            let port = site.port.ok_or("Enter the port the app listens on")?;
-            Some(deploy::check_app(AppSpec { name: name.clone(), port: Some(port), ..a.clone() })?)
-        }
-        _ => return Err("Only an app proxy site can run an app".into()),
-    };
-    let existing = match site.root.as_deref().map(str::trim).filter(|r| !r.is_empty()) {
-        None => None,
-        Some(_) if site.kind == "proxy" => return Err("A site that forwards to a port has no folder of its own".into()),
-        Some(_) if site.app.is_some() || !repo.is_empty() => return Err("A folder that is already on the server cannot be cloned again".into()),
-        Some(r) => Some(existing_root(r)?),
-    };
-    let c = conn(&state, &id)?;
-
-    let dir = existing.clone().unwrap_or_else(|| format!("{PROJECTS_ROOT}/{name}"));
-    let root = if sub.is_empty() { dir.clone() } else { format!("{dir}/{sub}") };
-    let allow_ip = match site.allow_ip.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
-        Some(v) => Some(client_ip(v)?),
-        None => None,
-    };
-    let site = NewSite { domain: site.domain.trim().trim_end_matches('.').to_ascii_lowercase(), allow_ip, ..site };
-    if site.domain.is_empty() || site.kind == "proxy" && site.port.unwrap_or(0) == 0 {
-        return Err("Check the domain and application port.".into());
-    }
-    let mut conf = if site.server == "nginx" { nginx_conf(&site, &root) } else { apache_conf(&site, &root) };
-    if let Some(deployment) = &site.deployment_id {
-        if !crate::sitedeploy::valid_site_id(deployment) { return Err("Invalid deployment reference".into()); }
-        let deployments = crate::sitedeploy::deploy_status(state.clone(), id.clone()).await?;
-        let spec = deployments.iter().find(|d| &d.id == deployment).and_then(|d| d.spec.as_ref()).ok_or("Deployment unavailable. Refresh before connecting.")?;
-        let folder = std::path::PathBuf::from(crate::sitedeploy::work_dir(spec)).join(&spec.publish_dir);
-        let matches = match spec.serve.as_str() {
-            "process" | "container" => site.kind == "proxy" && site.port.is_some() && spec.port == site.port,
-            "static" => site.kind == "static" && folder == std::path::PathBuf::from(&root),
-            "php-fpm" => site.kind == "php" && folder == std::path::PathBuf::from(&root),
-            _ => false,
-        };
-        if !matches { return Err("Deployment routing changed. Refresh before connecting.".into()); }
-        conf = format!("# edgepane-deployment: {deployment}\n{conf}");
-    }
-
     let scan = sites_list(state.clone(), id.clone()).await?;
-    if scan.sites.iter().any(|s| s.domains.iter().any(|d| d.trim_end_matches('.').eq_ignore_ascii_case(site.domain.trim_end_matches('.')))) {
-        return Err("That domain is already configured on this server.".into());
+    require_readable(&scan)?;
+    let group = website(&scan, &file)?;
+    let site = group[0];
+    if site.domains.first() != Some(&primary) {
+        return Err("Primary address changed. Refresh and try again.".into());
     }
-    let mut s = String::from("set -e\n");
-    s += &format!("D={}\n", sq(&dir));
-    // A plain proxy site has no folder of its own (the app already lives somewhere), so only the others need it empty.
-    if existing.is_some() {
-        s += "[ -d \"$D\" ] || { echo \"$D does not exist\"; exit 1; }\n";
-    } else if site.kind != "proxy" || node_app.is_some() {
-        s += "if [ -e \"$D\" ] && [ -n \"$(ls -A \"$D\" 2>/dev/null)\" ]; then echo \"$D already exists and is not empty\"; exit 1; fi\n";
-        s += &format!("mkdir -p {PROJECTS_ROOT}\n");
+    if let Some(existing) = &site.deployment_id {
+        return Err(format!("This website is already tied to the deployment {existing}."));
     }
-    let nginx = site.server == "nginx";
-    let locate = if nginx {
-        "if [ -d /etc/nginx/sites-available ]; then C=/etc/nginx/sites-available/NAME; L=/etc/nginx/sites-enabled/NAME; else C=/etc/nginx/conf.d/NAME.conf; L=; fi
-"
+    let own: Vec<String> = group.iter().map(|s| s.file.clone()).collect();
+    if let Some(o) = scan.sites.iter().find(|s| s.deployment_id.as_deref() == Some(deployment_id.as_str()) && !own.contains(&s.file)) {
+        return Err(format!("The deployment {deployment_id} is already tied to {}.", o.file));
+    }
+    if site.upstream_count > 1 {
+        return Err("This website forwards to several addresses, so it is not clear which one the deployment serves. Edit the configuration.".into());
+    }
+    let deployments = crate::sitedeploy::deploy_status(state.clone(), id.clone()).await?;
+    let spec = deployments.iter().find(|d| d.id == deployment_id).and_then(|d| d.spec.as_ref()).ok_or("Deployment unavailable. Refresh before connecting.")?;
+    let port = site.upstream.as_deref().and_then(local_port);
+    if !deployment_route_matches(spec, &site.kind, port, site.root.as_deref().unwrap_or("")) {
+        return Err("This website does not serve what the deployment builds. Check its folder or port.".into());
+    }
+    let c = conn(&state, &id)?;
+    if c.acting().is_some() {
+        return Err("Reset the selected account before changing website routing.".into());
+    }
+    let mut files = Vec::new();
+    for member in &group {
+        let old = read_conf_file(&c, &member.file).await?;
+        state.store.snap_put(&crate::store::meta(&state, &id).key, "file", &member.file, &old, "before linking a deployment", true);
+        let new = format!("# edgepane-deployment: {deployment_id}\n{old}");
+        files.push(file_edit(member, new, old));
+    }
+    let result = save_files(&c, files, web_check(server)?, None, "reload").await;
+    crate::store::audit_for(&state, &id, "user", "websites", "Link deployment", &file, result.is_ok(), &deployment_id, None);
+    result
+}
+
+const LOCATE_NGINX: &str = "if [ -d /etc/nginx/sites-available ]; then C=/etc/nginx/sites-available/NAME; L=/etc/nginx/sites-enabled/NAME; else C=/etc/nginx/conf.d/NAME.conf; L=; fi\n";
+const LOCATE_APACHE: &str = "if [ -d /etc/apache2/sites-available ]; then C=/etc/apache2/sites-available/NAME.conf; L=1; else C=/etc/httpd/conf.d/NAME.conf; L=; fi\n";
+
+/// Shell that finds the user the web server runs as, so the site's files can be handed to it.
+fn web_user_snippet(nginx: bool) -> &'static str {
+    if nginx {
+        "U=$(ps -C nginx -o user= 2>/dev/null | grep -v '^root$' | head -n 1 | tr -d ' ') || true\n\
+         [ -n \"$U\" ] || U=$(sed -n 's/^[[:space:]]*user[[:space:]][[:space:]]*\\([A-Za-z0-9_.-]*\\).*/\\1/p' /etc/nginx/nginx.conf 2>/dev/null | head -n 1) || true\n"
     } else {
-        "if [ -d /etc/apache2/sites-available ]; then C=/etc/apache2/sites-available/NAME.conf; L=1; else C=/etc/httpd/conf.d/NAME.conf; L=; fi
-"
+        "U=$(ps -C apache2,httpd -o user= 2>/dev/null | grep -v '^root$' | head -n 1 | tr -d ' ') || true\n\
+         [ -n \"$U\" ] || U=$( (set +e; . /etc/apache2/envvars >/dev/null 2>&1; echo \"${APACHE_RUN_USER:-}\") ) || true\n\
+         [ -n \"$U\" ] || U=$(sed -n 's/^[[:space:]]*User[[:space:]][[:space:]]*\\([A-Za-z0-9_.-]*\\).*/\\1/p' /etc/httpd/conf/httpd.conf 2>/dev/null | head -n 1) || true\n"
+    }
+}
+
+/// The shell that creates a website. Everything that can be refused is checked before anything is written; whatever is
+/// written is removed again if a later step fails or the connection drops; the new file only appears under its final name
+/// once it is complete.
+fn create_script(site: &NewSite, name: &str, dir: &str, root: &str, existing: bool) -> String {
+    let nginx = site.server == "nginx";
+    let apply = web_apply(service_units(&site.server), true);
+    let mut s = String::from("set -e\numask 022\nfail() { echo \"$1\"; exit 1; }\n");
+    s += &format!("D={}\n", sq(dir));
+    s += if nginx {
+        "command -v nginx >/dev/null 2>&1 || [ -x /usr/sbin/nginx ] || fail 'nginx is not installed on this server. Install it first.'\n"
+    } else {
+        "command -v apache2ctl >/dev/null 2>&1 || command -v apachectl >/dev/null 2>&1 || command -v httpd >/dev/null 2>&1 || [ -x /usr/sbin/apache2 ] || fail 'Apache is not installed on this server. Install it first.'\n"
     };
-    if node_app.is_some() {
-        // a Node app takes a while to deploy: find out now whether the web server config can be written
-        s += &locate.replace("NAME", &name);
-        s += "[ -e \"$C\" ] && { echo \"$C already exists\"; exit 1; }\n";
-    }
-    if let Some(a) = &node_app {
-        let me = deploy::me(&id, &c).await?;
-        s += &deploy::node_app_job(&me.user, &dir, &repo, &branch, a, site.install_runtime.unwrap_or(false))?;
-    } else if site.kind != "proxy" && existing.is_none() {
-        if repo.is_empty() {
-            s += &format!(
-                "echo 'Creating site folder...'; mkdir -p \"$D\"; printf '<!doctype html><title>{name}</title><h1>{name}</h1><p>Your site is live.</p>' > \"$D/index.html\"\n"
-            );
-        } else {
-            s += &format!("echo 'Cloning repository...'; {}\n", deploy::clone_cmd(&repo, &branch, "\"$D\""));
-        }
-        s += "U=$(ps -eo user:20,args | awk '/(nginx: worker|apache2|httpd)/ && $1!=\"root\" {print $1; exit}'); [ -n \"$U\" ] && chown -R \"$U\" \"$D\" || true\n";
-    }
-    if existing.is_some() && site.kind != "proxy" {
-        s += &format!("test -d {} || {{ echo 'Publish folder missing. Build the project first.'; exit 1; }}\n", sq(&root));
-    }
+    s += &(if nginx { LOCATE_NGINX } else { LOCATE_APACHE }).replace("NAME", name);
+    s += "if [ -e \"$C\" ] || [ -L \"$C\" ]; then fail \"$C already exists\"; fi\n";
+    s += "case \"$C\" in\n  */sites-available/*)\n    enabled=\"${C%/*/*}/sites-enabled/${C##*/}\"\n    if [ -e \"$enabled\" ] || [ -L \"$enabled\" ]; then fail 'An enabled configuration already exists.'; fi ;;\n  *) enabled= ;;\nesac\n";
     if site.kind == "php" {
         s += "SOCK=$(ls /run/php/php*-fpm.sock 2>/dev/null | sort -V | tail -1); [ -z \"$SOCK\" ] && SOCK=/run/php-fpm/www.sock\n";
-        s += "[ -S \"$SOCK\" ] || { echo 'PHP-FPM socket not found. Install PHP (Packages) first.'; exit 1; }\n";
+        s += "[ -S \"$SOCK\" ] || fail 'PHP-FPM socket not found. Install PHP (Packages) first.'\n";
     }
-    s += &locate.replace("NAME", &name);
-    s += "[ -e \"$C\" ] && { echo \"$C already exists\"; exit 1; }\n";
-    s += r#"
-[ ! -L "$C" ] || exit 1
-case "$C" in
-  */sites-available/*)
-    enabled="${C%/*/*}/sites-enabled/${C##*/}"
-    if [ -e "$enabled" ] || [ -L "$enabled" ]; then echo 'An enabled configuration already exists.'; exit 1; fi ;;
-  *) enabled= ;;
-esac
-undo_create() {
-  if [ -n "$enabled" ] && [ -L "$enabled" ] && [ "$(readlink -f "$enabled")" = "$C" ]; then unlink "$enabled"; fi
-  rm -f -- "$C"
-}
-trap undo_create EXIT
-"#;
-    s += &format!("echo {} | base64 -d > \"$C\"\n", sq(&b64(&conf)));
+    // a web server that is not running has to be able to take port 80 when this site starts it
+    s += &fill(
+        "svc=\nfor u in @UNITS@; do if systemctl cat \"$u\" >/dev/null 2>&1; then svc=$u; break; fi; done\nif [ -n \"$svc\" ] && ! systemctl is-active -q \"$svc\"; then\n  B=$(ss -ltnp 2>/dev/null | awk '$4 ~ /:80$/ {print $NF; exit}')\n  [ -z \"$B\" ] || fail \"Port 80 is already used by $B, so $svc cannot start. Stop that program, or create the site on the web server that is running.\"\nfi\n",
+        &[("@UNITS@", service_units(&site.server))],
+    );
+    if existing {
+        s += "[ -d \"$D\" ] || fail \"$D does not exist\"\n";
+    } else if site.kind != "proxy" {
+        s += "if [ -e \"$D\" ] && [ -n \"$(ls -A \"$D\" 2>/dev/null)\" ]; then fail \"$D already exists and is not empty\"; fi\n";
+    }
+    s += "T=\ncreated=0\nreloaded=0\napply_web() {\n";
+    s += &apply;
+    s += "\n}\nundo_create() {\n  trap - EXIT HUP INT TERM PIPE\n  if [ -n \"$T\" ]; then rm -f -- \"$T\"; fi\n  if [ -n \"$enabled\" ] && [ -L \"$enabled\" ] && [ \"$(readlink -f \"$enabled\")\" = \"$(readlink -f \"$C\")\" ]; then unlink \"$enabled\"; fi\n  rm -f -- \"$C\"\n  if [ \"$created\" = 1 ]; then rm -rf -- \"$D\"; fi\n  if [ \"$reloaded\" = 1 ]; then ( apply_web ) >/dev/null 2>&1 || true; fi\n  exit 1\n}\ntrap undo_create EXIT\ntrap 'exit 1' HUP INT TERM PIPE\n";
+    if !existing && site.kind != "proxy" {
+        s += &format!("mkdir -p {PROJECTS_ROOT}\n");
+        s += "if [ ! -e \"$D\" ]; then mkdir \"$D\"; created=1; fi\n";
+        s += &format!(
+            "echo 'Creating site folder...'; mkdir -p {r}; printf '<!doctype html><title>{name}</title><h1>{name}</h1><p>Your site is live.</p>' > {r}/index.html\n",
+            r = sq(root)
+        );
+        s += web_user_snippet(nginx);
+        s += "if [ -n \"$U\" ] && [ \"$U\" != root ] && id -u \"$U\" >/dev/null 2>&1; then chown -R \"$U\" \"$D\"; fi\n";
+    }
+    if site.kind != "proxy" {
+        s += &format!("[ -d {} ] || fail 'The site folder is missing. Build the project first.'\n", sq(root));
+    }
+    s += "T=\"$(dirname \"$C\")/.$(basename \"$C\").edgepane-new\"\n";
+    s += "echo '@B64@' | base64 -d > \"$T\"\n";
     if site.kind == "php" {
-        s += "sed -i \"s#__SOCK__#$SOCK#\" \"$C\"\n";
+        s += "sed -i \"s#__SOCK__#$SOCK#\" \"$T\"\n";
     }
+    s += "mv -- \"$T\" \"$C\"\nT=\n";
     if nginx {
-        s += &format!("[ -n \"$L\" ] && ln -sf \"$C\" \"$L\"\n");
-        s += "echo 'Testing nginx configuration...'\nif ! nginx -t 2>&1; then rm -f \"$C\" \"$L\"; exit 1; fi\n";
-        s += "systemctl reload nginx 2>/dev/null || systemctl start nginx\n";
+        s += "if [ -n \"$L\" ]; then ln -sf \"$C\" \"$L\"; fi\n";
+        s += "echo 'Testing nginx configuration...'\nnginx -t 2>&1\n";
     } else {
         if site.kind == "proxy" {
             s += "a2enmod proxy proxy_http >/dev/null 2>&1 || true\n";
@@ -1094,12 +1688,80 @@ trap undo_create EXIT
         if site.kind == "php" {
             s += "a2enmod proxy proxy_fcgi >/dev/null 2>&1 || true\n";
         }
-        s += &format!("[ \"$L\" = 1 ] && a2ensite {name}.conf >/dev/null\n");
-        s += "(apache2ctl configtest || apachectl configtest) 2>&1\n";
-        s += "systemctl reload apache2 2>/dev/null || systemctl reload httpd 2>/dev/null || systemctl start apache2 2>/dev/null || systemctl start httpd\n";
+        s += &format!("if [ \"$L\" = 1 ]; then a2ensite {} >/dev/null; fi\n", sq(&format!("{name}.conf")));
+        s += "echo 'Testing Apache configuration...'\n(apache2ctl configtest || apachectl configtest) 2>&1\n";
     }
-    s += "trap - EXIT\n";
+    s += "reloaded=1\n( apply_web )\ntrap - EXIT HUP INT TERM PIPE\n";
     s += &format!("echo; echo 'Done. {} is configured at {}'\n", name, site.domain);
+    s
+}
+
+#[tauri::command]
+pub async fn site_create(app: AppHandle, state: State<'_, AppState>, id: String, job: String, site: NewSite) -> Res<()> {
+    let name = site.name.trim().to_string();
+    if name.is_empty() || name.starts_with('-') || !name.chars().all(|c| c.is_ascii_alphanumeric() || "-_".contains(c)) {
+        return Err("Name may only contain letters, numbers, - and _, and cannot start with -".into());
+    }
+    let domain = site.domain.trim().trim_end_matches('.').to_ascii_lowercase();
+    if !valid_host(&domain) {
+        return Err("Enter a valid domain, e.g. example.com".into());
+    }
+    if !["nginx", "apache"].contains(&site.server.as_str()) || !["static", "php", "proxy"].contains(&site.kind.as_str()) {
+        return Err("Unsupported server or site type".into());
+    }
+    // Cloning a repository or starting an app from here ran as the SSH login user (often root). That is the job of the
+    // Websites deploy flow, which builds as the site's own account.
+    if !site.repo.as_deref().unwrap_or("").trim().is_empty() || site.app.is_some() {
+        return Err("Deploying from a Git repository, or running an app, is not done from this form any more. Use Deploy from Git in Websites, which builds the site as its own account, then connect its address.".into());
+    }
+    let _ = (&site.branch, site.install_runtime);
+    let sub = deploy::check_subdir(site.subdir.as_deref().unwrap_or(""))?;
+    let existing = match site.root.as_deref().map(str::trim).filter(|r| !r.is_empty()) {
+        None => None,
+        Some(_) if site.kind == "proxy" => return Err("A site that forwards to a port has no folder of its own".into()),
+        Some(r) => Some(existing_root(r)?),
+    };
+    let c = conn(&state, &id)?;
+
+    let dir = existing.clone().unwrap_or_else(|| format!("{PROJECTS_ROOT}/{name}"));
+    let root = if sub.is_empty() { dir.clone() } else { format!("{dir}/{sub}") };
+    let allow_ip = match site.allow_ip.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+        Some(v) => Some(client_ip(v)?),
+        None => None,
+    };
+    let site = NewSite { domain, allow_ip, ..site };
+    if site.kind == "proxy" && site.port.unwrap_or(0) == 0 {
+        return Err("Check the domain and application port.".into());
+    }
+    let mut conf = if site.server == "nginx" { nginx_conf(&site, &root) } else { apache_conf(&site, &root) };
+    if let Some(deployment) = &site.deployment_id {
+        if !crate::sitedeploy::valid_site_id(deployment) { return Err("Invalid deployment reference".into()); }
+        let deployments = crate::sitedeploy::deploy_status(state.clone(), id.clone()).await?;
+        let spec = deployments.iter().find(|d| &d.id == deployment).and_then(|d| d.spec.as_ref()).ok_or("Deployment unavailable. Refresh before connecting.")?;
+        if !deployment_route_matches(spec, &site.kind, site.port, &root) { return Err("Deployment routing changed. Refresh before connecting.".into()); }
+        conf = format!("# edgepane-deployment: {deployment}\n{conf}");
+    }
+
+    // Everything that can be refused is refused before the server is touched.
+    let scan = sites_list(state.clone(), id.clone()).await?;
+    require_readable(&scan)?;
+    if let Some((d, file)) = name_conflict(scan.sites.iter(), std::slice::from_ref(&site.domain), &[]) {
+        return Err(format!("{d} is already configured on this server ({file})."));
+    }
+    let own_upstream = format!("http://127.0.0.1:{}/", site.port.unwrap_or(0));
+    if let Some(why) = route_conflict(
+        scan.sites.iter(),
+        if site.kind == "proxy" { None } else { Some(root.as_str()) },
+        if site.kind == "proxy" { Some(own_upstream.as_str()) } else { None },
+    ) {
+        return Err(why);
+    }
+    if let Some(deployment) = &site.deployment_id {
+        if let Some(o) = scan.sites.iter().find(|s| s.deployment_id.as_ref() == Some(deployment)) {
+            return Err(format!("The deployment {deployment} is already connected to {}.", o.file));
+        }
+    }
+    let s = create_script(&site, &name, &dir, &root, existing.is_some()).replace("@B64@", &b64(&conf));
 
     tokio::spawn(async move { c.run_job(&app, &job, &s, true).await });
     Ok(())
@@ -1226,5 +1888,454 @@ mod free_address_tests {
         std::io::Write::write_all(child.stdin.as_mut().unwrap(), ADDRESS_PROBE.as_bytes()).unwrap();
         let out = child.wait_with_output().unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    }
+}
+
+#[cfg(test)]
+mod website_tests {
+    use super::super::configs::shell_test::{have_sh, parses, run};
+    use super::*;
+
+    fn site(server: &str, text: &str) -> Site {
+        parse_site(server, text).unwrap()
+    }
+    fn named(server: &str, file: &str, text: &str) -> Site {
+        let mut s = site(server, text);
+        s.file = file.into();
+        s.name = file.rsplit('/').next().unwrap().into();
+        s.id = format!("{server}:{}", s.name);
+        s.enabled = true;
+        s
+    }
+    fn new_site(server: &str, kind: &str) -> NewSite {
+        serde_json::from_value(serde_json::json!({ "server": server, "name": "shop", "domain": "shop.test", "kind": kind, "port": 3000 })).unwrap()
+    }
+
+    #[test]
+    fn a_site_forwards_to_what_its_root_location_forwards_to() {
+        let t = "server {\n server_name a.test;\n location / { proxy_pass http://127.0.0.1:3000; }\n location /api { proxy_pass http://127.0.0.1:4000; }\n}\n";
+        let s = site("nginx", t);
+        assert_eq!((s.kind.as_str(), s.upstream.as_deref(), s.upstream_count), ("proxy", Some("http://127.0.0.1:3000"), 2));
+        // the order of the locations does not matter
+        let t = "server {\n server_name a.test;\n location /api {\n  proxy_pass http://127.0.0.1:4000;\n }\n location / {\n  proxy_pass http://127.0.0.1:3000;\n }\n}\n";
+        let s = site("nginx", t);
+        assert_eq!((s.upstream.as_deref(), s.upstream_count), (Some("http://127.0.0.1:3000"), 2));
+    }
+
+    #[test]
+    fn a_folder_with_one_proxied_location_is_not_a_proxy_site() {
+        let t = "server {\n server_name a.test;\n root /var/www/a;\n location /api { proxy_pass http://127.0.0.1:4000; }\n}\n";
+        let s = site("nginx", t);
+        assert_eq!((s.kind.as_str(), s.upstream.as_deref(), s.upstream_count), ("static", None, 1));
+        assert_eq!(s.root.as_deref(), Some("/var/www/a"));
+        // a regex or exact location does not cover the site either
+        let s = site("nginx", "server {\n server_name a.test;\n location = /ping { proxy_pass http://127.0.0.1:5000; }\n location ~ ^/x { proxy_pass http://127.0.0.1:5001; }\n}\n");
+        assert_eq!((s.kind.as_str(), s.upstream.as_deref(), s.upstream_count), ("other", None, 2));
+    }
+
+    #[test]
+    fn several_server_blocks_in_one_file_are_merged_and_counted() {
+        let pair = "server {\n listen 80;\n server_name a.test;\n return 301 https://$host$request_uri;\n}\nserver {\n listen 443 ssl;\n server_name a.test;\n location / { proxy_pass http://127.0.0.1:3000; }\n}\n";
+        let s = site("nginx", pair);
+        assert_eq!((s.ports.as_slice(), s.domains.as_slice(), s.upstream_count, s.kind.as_str()), (["80".to_string(), "443".to_string()].as_slice(), ["a.test".to_string()].as_slice(), 1, "proxy"));
+        let two = "server {\n server_name a.test;\n location / { proxy_pass http://127.0.0.1:3000; }\n}\nserver {\n server_name b.test;\n location / { proxy_pass http://127.0.0.1:4000; }\n}\n";
+        let s = site("nginx", two);
+        assert_eq!((s.upstream.as_deref(), s.upstream_count), (Some("http://127.0.0.1:3000"), 2));
+        assert_eq!(s.domains, ["a.test", "b.test"]);
+    }
+
+    #[test]
+    fn apache_forwarding_is_read_the_same_way() {
+        let t = "<VirtualHost *:80>\n ServerName a.test\n ProxyPass /static !\n ProxyPass /api http://127.0.0.1:4000/\n ProxyPass / http://127.0.0.1:3000/\n</VirtualHost>\n";
+        let s = site("apache", t);
+        assert_eq!((s.kind.as_str(), s.upstream.as_deref(), s.upstream_count), ("proxy", Some("http://127.0.0.1:3000/"), 2));
+        let t = "<VirtualHost *:80>\n ServerName a.test\n DocumentRoot /var/www/a\n ProxyPass /api http://127.0.0.1:4000/\n</VirtualHost>\n";
+        let s = site("apache", t);
+        assert_eq!((s.kind.as_str(), s.upstream.as_deref(), s.upstream_count), ("static", None, 1));
+        let t = "<VirtualHost *:80>\n ServerName a.test\n <Location \"/\">\n  ProxyPass http://127.0.0.1:3000/\n </Location>\n</VirtualHost>\n";
+        assert_eq!(site("apache", t).upstream.as_deref(), Some("http://127.0.0.1:3000/"));
+    }
+
+    #[test]
+    fn the_deployment_comment_counts_only_at_the_top_of_the_file() {
+        let top = "# edgepane-deployment: shop\nserver {\n server_name a.test;\n}\n";
+        assert_eq!(site("nginx", top).deployment_id.as_deref(), Some("shop"));
+        let inside = "server {\n server_name a.test;\n # edgepane-deployment: shop\n}\n";
+        assert_eq!(site("nginx", inside).deployment_id, None);
+        let bad = "# edgepane-deployment: ../etc\nserver {\n server_name a.test;\n}\n";
+        assert_eq!(site("nginx", bad).deployment_id, None);
+    }
+
+    #[test]
+    fn a_deployment_named_by_two_unrelated_files_is_flagged_but_a_pair_is_not() {
+        let mk = |d: &str| format!("# edgepane-deployment: shop\nserver {{\n server_name {d};\n}}\n");
+        let mut sites = vec![named("nginx", "/etc/nginx/conf.d/a.conf", &mk("a.test")), named("nginx", "/etc/nginx/conf.d/b.conf", &mk("b.test"))];
+        link_siblings(&mut sites);
+        mark_ambiguous(&mut sites);
+        assert!(sites.iter().all(|s| s.deployment_ambiguous));
+        let mut pair = vec![named("nginx", "/etc/nginx/conf.d/a.conf", &mk("a.test")), named("nginx", "/etc/nginx/conf.d/a-ssl.conf", &mk("A.test."))];
+        link_siblings(&mut pair);
+        mark_ambiguous(&mut pair);
+        assert!(pair.iter().all(|s| !s.deployment_ambiguous));
+        assert_eq!(pair[0].siblings, ["/etc/nginx/conf.d/a-ssl.conf"]);
+    }
+
+    #[test]
+    fn files_with_the_same_addresses_are_siblings_and_others_are_not() {
+        let plain = "<VirtualHost *:80>\n ServerName shop.test\n ServerAlias www.shop.test\n</VirtualHost>\n";
+        let ssl = "<IfModule mod_ssl.c>\n<VirtualHost *:443>\n ServerName shop.test\n ServerAlias www.shop.test\n SSLCertificateFile /etc/letsencrypt/live/shop.test/fullchain.pem\n</VirtualHost>\n</IfModule>\n";
+        let other = "<VirtualHost *:80>\n ServerName shop.test\n</VirtualHost>\n";
+        let mut sites = vec![
+            named("apache", "/etc/apache2/sites-available/shop.conf", plain),
+            named("apache", "/etc/apache2/sites-available/shop-le-ssl.conf", ssl),
+            named("apache", "/etc/apache2/sites-available/other.conf", other),
+            named("nginx", "/etc/nginx/conf.d/shop.conf", "server {\n server_name shop.test www.shop.test;\n}\n"),
+        ];
+        link_siblings(&mut sites);
+        assert_eq!(sites[0].siblings, ["/etc/apache2/sites-available/shop-le-ssl.conf"]);
+        assert_eq!(sites[1].siblings, ["/etc/apache2/sites-available/shop.conf"]);
+        assert!(sites[2].siblings.is_empty() && sites[3].siblings.is_empty(), "a different address set or another server is not a sibling");
+        assert!(sites[1].certbot);
+    }
+
+    #[test]
+    fn the_list_output_is_read_with_unreadable_files_noted() {
+        let out = "@@SRV nginx active\n@@TOOL git\n@@SITE on /etc/nginx/sites-enabled/a\nserver {\n server_name a.test;\n}\n@@SITE on /etc/nginx/conf.d/a\n@@UNREADABLE /etc/nginx/conf.d/a\n@@SITE on /etc/apache2/sites-enabled/nginx-proxy.conf\n<VirtualHost *:80>\n ServerName p.test\n</VirtualHost>\n@@SITE on /etc/apache2/sites-enabled/old\n<VirtualHost *:80>\n ServerName old.test\n</VirtualHost>\n";
+        let scan = parse_sites_output(out);
+        assert_eq!(scan.unreadable, ["/etc/nginx/conf.d/a"]);
+        assert!(require_readable(&scan).is_err());
+        let by_file = |f: &str| scan.sites.iter().find(|s| s.file == f).unwrap();
+        // the server comes from the folder, not from a word in the file name
+        assert_eq!(by_file("/etc/apache2/sites-enabled/nginx-proxy.conf").server, "apache");
+        // Apache ignores a file whose name does not end in .conf
+        let old = by_file("/etc/apache2/sites-enabled/old");
+        assert!(!old.enabled && !old.can_toggle);
+        assert!(by_file("/etc/apache2/sites-enabled/nginx-proxy.conf").enabled);
+    }
+
+    #[test]
+    fn two_files_with_one_name_still_get_distinct_ids() {
+        let block = "server {\n server_name a.test;\n}\n";
+        let out = format!("@@SITE on /etc/nginx/sites-enabled/a\n{block}@@SITE on /etc/nginx/conf.d/a\n{block}@@SITE on /etc/nginx/sites-enabled/b\n{block}");
+        let scan = parse_sites_output(&out);
+        let mut ids: Vec<&str> = scan.sites.iter().map(|s| s.id.as_str()).collect();
+        let n = ids.len();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), n);
+        assert_eq!(scan.sites.iter().find(|s| s.file.ends_with("/b")).unwrap().id, "nginx:b");
+    }
+
+    #[test]
+    fn certbot_managed_files_refuse_a_new_name_but_plain_ones_take_it() {
+        let nginx = "server {\n server_name shop.test;\n listen 443 ssl; # managed by Certbot\n}\nserver {\n if ($host = shop.test) { return 301 https://$host$request_uri; } # managed by Certbot\n server_name shop.test;\n return 404; # managed by Certbot\n}\n";
+        assert!(add_alias("nginx", nginx, "shop.test", "extra.test").unwrap_err().contains("Certbot"));
+        let apache = "<VirtualHost *:443>\n ServerName shop.test\n Include /etc/letsencrypt/options-ssl-apache.conf\n</VirtualHost>\n";
+        assert!(add_alias("apache", apache, "shop.test", "extra.test").is_err());
+        assert!(add_alias("nginx", "server {\n server_name shop.test;\n}\n", "shop.test", "extra.test").is_ok());
+        // removing a name is still allowed
+        let names = vec!["shop.test".to_string(), "x.test".to_string()];
+        assert!(edit_aliases("nginx", "server {\n server_name shop.test x.test; # managed by Certbot\n}\n", &names, "x.test", "remove").is_ok());
+    }
+
+    #[test]
+    fn alias_names_compare_without_case_or_a_final_dot() {
+        let names = vec!["shop.test".to_string(), "Other.test".to_string()];
+        let cfg = "server {\n server_name shop.test Other.test;\n}\n";
+        let out = edit_aliases("nginx", cfg, &names, "other.TEST.", "remove").unwrap();
+        assert_eq!(site("nginx", &out).domains, ["shop.test"]);
+    }
+
+    #[test]
+    fn new_site_names_are_real_host_names() {
+        for good in ["example.com", "shop.203-0-113-7.sslip.io", "*.example.com", "localhost"] {
+            assert!(valid_host(good), "{good}");
+        }
+        for bad in ["*", "_", "a..b", "*.*", "foo.*", "-a.test", "a-.test", "a b.test", "a_b.test", "", ".", "a;b"] {
+            assert!(!valid_host(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_name_folder_or_port_that_another_site_has_is_a_conflict() {
+        let a = named("nginx", "/etc/nginx/conf.d/a.conf", "server {\n server_name a.test;\n root /var/www/a/;\n}\n");
+        let p = named("nginx", "/etc/nginx/conf.d/p.conf", "server {\n server_name p.test;\n location / { proxy_pass http://localhost:3000/; }\n}\n");
+        let all = [a, p];
+        assert_eq!(name_conflict(all.iter(), &["A.test.".into()], &[]).unwrap().1, "/etc/nginx/conf.d/a.conf");
+        assert!(name_conflict(all.iter(), &["A.test".into()], &["/etc/nginx/conf.d/a.conf".into()]).is_none());
+        assert!(route_conflict(all.iter(), Some("/var/www/a"), None).unwrap().contains("a.conf"));
+        assert!(route_conflict(all.iter(), None, Some("http://127.0.0.1:3000/")).unwrap().contains("p.conf"));
+        assert!(route_conflict(all.iter(), Some("/var/www/b"), Some("http://127.0.0.1:3001/")).is_none());
+        // a remote upstream is not a port on this machine
+        assert!(route_conflict(all.iter(), None, Some("http://backend:3000")).is_none());
+    }
+
+    #[test]
+    fn access_lines_are_only_changed_when_it_is_clear_which_site_they_belong_to() {
+        let vhost = |name: &str, ip: Option<&str>| format!("<VirtualHost *:80>\n    ServerName {name}\n{}</VirtualHost>\n", access_block("apache", ip));
+        let two_blocks = format!("{}{}", vhost("a.test", Some("198.51.100.4")), vhost("b.test", Some("198.51.100.9")));
+        assert!(apply_access("apache", &two_blocks, None).is_err(), "removing must not strip both sites' lines");
+        assert!(apply_access("apache", &two_blocks, Some("198.51.100.7")).is_err());
+        // one limited site next to an unlimited one: removing the only block is clear, adding to a two-site file is not
+        let mixed = format!("{}{}", vhost("a.test", Some("198.51.100.4")), vhost("b.test", None));
+        assert_eq!(apply_access("apache", &mixed, None).unwrap(), format!("{}{}", vhost("a.test", None), vhost("b.test", None)));
+        assert!(apply_access("apache", &mixed, Some("198.51.100.7")).is_err());
+        assert_eq!(access_of(&two_blocks).as_deref(), Some("198.51.100.4"));
+    }
+
+    #[test]
+    fn archived_halves_of_one_website_do_not_block_each_other() {
+        let (a_file, b_file) = ("/etc/apache2/sites-available/shop.conf", "/etc/apache2/sites-available/shop-le-ssl.conf");
+        let plain = "<VirtualHost *:80>\n ServerName Shop.test.\n</VirtualHost>\n";
+        let ssl = "<VirtualHost *:443>\n ServerName shop.test\n</VirtualHost>\n";
+        let live_a = named("apache", a_file, plain);
+        let archived_b = site("apache", ssl);
+        let entry = ArchivedSite { archive: "/etc/apache2/.edgepane-site-AAAAAAAA".into(), original: b_file.into(), domains: archived_b.domains.clone(), group: Some("0123456789abcdef".into()), members: vec![a_file.into(), b_file.into()] };
+        assert_eq!(restore_conflict(std::slice::from_ref(&live_a), &archived_b, &entry), None);
+        // the same archive without a group is an ordinary conflict, even though the final dot differs
+        let alone = ArchivedSite { members: vec![b_file.into()], group: None, ..entry };
+        assert!(restore_conflict(std::slice::from_ref(&live_a), &archived_b, &alone).unwrap().contains("shop.test"));
+        // a file that merely has the same name but other addresses is not the same website
+        let imposter = named("apache", a_file, "<VirtualHost *:80>\n ServerName shop.test other.test\n</VirtualHost>\n");
+        let grouped = ArchivedSite { members: vec![a_file.into(), b_file.into()], group: Some("0123456789abcdef".into()), ..alone };
+        assert!(restore_conflict(std::slice::from_ref(&imposter), &archived_b, &grouped).is_some());
+    }
+
+    #[test]
+    fn an_archived_site_without_addresses_conflicts_with_another_one_on_its_port() {
+        let archived = site("nginx", "server {\n listen 80 default_server;\n root /var/www/x;\n}\n");
+        let entry = ArchivedSite { archive: String::new(), original: "/etc/nginx/conf.d/x.conf".into(), domains: vec![], group: None, members: vec![] };
+        let other = named("nginx", "/etc/nginx/conf.d/y.conf", "server {\n listen 80 default_server;\n root /var/www/y;\n}\n");
+        assert!(restore_conflict(std::slice::from_ref(&other), &archived, &entry).unwrap().contains("y.conf"));
+        let named_site = named("nginx", "/etc/nginx/conf.d/z.conf", "server {\n listen 80;\n server_name z.test;\n root /var/www/z;\n}\n");
+        assert_eq!(restore_conflict(std::slice::from_ref(&named_site), &archived, &entry), None);
+    }
+
+    #[test]
+    fn archive_listings_carry_the_group_and_ignore_damaged_lines() {
+        let cfg = base64::engine::general_purpose::STANDARD.encode("server {\n server_name shop.test;\n}\n");
+        let good = format!("/etc/nginx/.edgepane-site-AAAAAAAA|/etc/nginx/conf.d/shop.conf|0123456789abcdef|/etc/nginx/conf.d/shop.conf,/etc/nginx/conf.d/shop-ssl.conf,|{cfg}");
+        let old = format!("/etc/nginx/.edgepane-site-BBBBBBBB|/etc/nginx/conf.d/old.conf|||{cfg}");
+        let evil = format!("/etc/nginx/.edgepane-site-CCCCCCCC|/etc/nginx/conf.d/x.conf|zzzz|/etc/passwd,|{cfg}");
+        let wrong_service = format!("/etc/httpd/.edgepane-site-DDDDDDDD|/etc/nginx/conf.d/shop.conf|||{cfg}");
+        let parsed = parse_archives(&format!("{good}\n{old}\n{evil}\n{wrong_service}\nnonsense\n"));
+        let entries: Vec<&ArchivedSite> = parsed.iter().map(|(a, _)| a).collect();
+        assert_eq!(entries.len(), 3);
+        assert_eq!(entries[0].group.as_deref(), Some("0123456789abcdef"));
+        assert_eq!(entries[0].members.len(), 2);
+        assert_eq!((entries[1].group.clone(), entries[1].members.clone()), (None, vec!["/etc/nginx/conf.d/old.conf".to_string()]));
+        assert_eq!((entries[2].group.clone(), entries[2].members.clone()), (None, vec!["/etc/nginx/conf.d/x.conf".to_string()]));
+    }
+
+    #[test]
+    fn creating_a_site_checks_before_it_writes_and_undoes_what_it_wrote() {
+        for (server, kind) in [("nginx", "static"), ("nginx", "php"), ("nginx", "proxy"), ("apache", "static"), ("apache", "php"), ("apache", "proxy")] {
+            let s = new_site(server, kind);
+            let script = create_script(&s, "shop", "/var/www/edgepane/shop", "/var/www/edgepane/shop/public", false);
+            if have_sh() {
+                parses(&script);
+            }
+            let at = |needle: &str| script.find(needle).unwrap_or_else(|| panic!("{server} {kind}: missing {needle}"));
+            // every refusal comes before the first thing that changes the machine
+            if kind != "proxy" {
+                assert!(at("already exists and is not empty") < at("mkdir -p /var/www/edgepane"), "{server} {kind}");
+                assert!(at("mkdir -p '/var/www/edgepane/shop/public'") > at("trap undo_create EXIT"));
+                assert!(at("[ -d '/var/www/edgepane/shop/public' ]") < at("base64 -d"));
+            }
+            if kind == "php" {
+                assert!(at("PHP-FPM socket not found") < at("trap undo_create EXIT"));
+            }
+            assert!(at("already exists\"") < at("trap undo_create EXIT"));
+            assert!(at("trap 'exit 1' HUP INT TERM PIPE") > 0);
+            // the finished file appears under its real name in one rename
+            assert!(at("edgepane-new") < at("mv -- \"$T\" \"$C\""));
+            assert!(at("mv -- \"$T\" \"$C\"") < at("reloaded=1"));
+            assert!(script.contains("rm -rf -- \"$D\""), "a folder this run made must go with a failed run");
+            assert!(!script.contains("systemctl reload nginx 2>/dev/null || systemctl start"), "a failed reload is not success");
+        }
+        let blank = create_script(&new_site("nginx", "static"), "shop", "/var/www/edgepane/shop", "/var/www/edgepane/shop/public", false);
+        assert!(blank.contains("mkdir -p '/var/www/edgepane/shop/public'; printf") && blank.contains("'/var/www/edgepane/shop/public'/index.html"), "the page goes into the served folder");
+        let linked = create_script(&new_site("nginx", "static"), "shop", "/srv/shop", "/srv/shop/dist", true);
+        assert!(!linked.contains("rm -rf") || !linked.contains("created=1"), "a folder that was already there is never removed");
+    }
+
+    #[test]
+    fn the_web_server_is_reloaded_and_proved_running_or_the_step_fails() {
+        let apply = web_apply("nginx", false);
+        assert!(apply.contains("systemctl is-active -q") && apply.contains("systemctl reload") && !apply.contains("|| systemctl start"));
+        assert!(apply.contains(NOT_RUNNING));
+        assert!(web_apply("apache2 httpd", true).contains("systemctl start"));
+        if have_sh() {
+            parses(&apply);
+            parses(&web_apply("apache2 httpd", true));
+        }
+    }
+
+    #[test]
+    fn switching_sites_on_and_off_parses_and_undoes_itself() {
+        if !have_sh() {
+            return;
+        }
+        let names = vec!["shop.conf".to_string(), "shop-le-ssl.conf".to_string()];
+        for enable in [true, false] {
+            let script = toggle_script("apache2", "apache", "apache2ctl configtest", &names, enable);
+            parses(&format!("{script}exit 0\n"));
+            assert!(script.contains("undo()") && script.contains("shop-le-ssl.conf"));
+        }
+    }
+
+    fn root_of(dir: &std::path::Path) -> String {
+        let (ok, out) = run(dir, "pwd", b"");
+        assert!(ok);
+        out.trim().to_string()
+    }
+
+    #[test]
+    fn deleting_a_site_in_two_files_archives_both_together_and_a_failure_puts_both_back() {
+        if !have_sh() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("etc/nginx/conf.d")).unwrap();
+        let root = root_of(dir.path());
+        let (http, https) = ("server {\n listen 80;\n server_name shop.test;\n}\n", "server {\n listen 443 ssl;\n server_name shop.test;\n}\n");
+        std::fs::write(dir.path().join("etc/nginx/conf.d/shop.conf"), http).unwrap();
+        std::fs::write(dir.path().join("etc/nginx/conf.d/shop-ssl.conf"), https).unwrap();
+        let f1 = format!("{root}/etc/nginx/conf.d/shop.conf");
+        let f2 = format!("{root}/etc/nginx/conf.d/shop-ssl.conf");
+        let entries = [(f1.as_str(), http), (f2.as_str(), https)];
+        let backups = format!("{root}/etc/nginx");
+        let hidden = |d: &std::path::Path| std::fs::read_dir(d.join("etc/nginx")).unwrap().filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.starts_with(".edgepane-site-")).collect::<Vec<_>>();
+
+        parses(&deletion_script_with(&entries, &backups, "nginx -t", &web_apply("nginx", false)));
+
+        // the web server refuses the result: both files come back and no archive is left behind
+        let (ok, out) = run(dir.path(), &deletion_script_with(&entries, &backups, "false", "true"), b"");
+        assert!(!ok, "{out}");
+        assert_eq!(std::fs::read_to_string(dir.path().join("etc/nginx/conf.d/shop.conf")).unwrap(), http);
+        assert_eq!(std::fs::read_to_string(dir.path().join("etc/nginx/conf.d/shop-ssl.conf")).unwrap(), https);
+        assert!(hidden(dir.path()).is_empty(), "{:?}", hidden(dir.path()));
+
+        // a file that changed since the user looked is refused before anything moves
+        let stale = [(f1.as_str(), "server { server_name other.test; }\n"), (f2.as_str(), https)];
+        let (ok, out) = run(dir.path(), &deletion_script_with(&stale, &backups, "true", "true"), b"");
+        assert!(!ok && out.contains("Configuration changed"), "{out}");
+        assert!(hidden(dir.path()).is_empty());
+
+        let (ok, out) = run(dir.path(), &deletion_script_with(&entries, &backups, "true", "true"), b"");
+        assert!(ok, "{out}");
+        assert!(!dir.path().join("etc/nginx/conf.d/shop.conf").exists() && !dir.path().join("etc/nginx/conf.d/shop-ssl.conf").exists());
+        let archives = hidden(dir.path());
+        assert_eq!(archives.len(), 2);
+        let read = |a: &str, f: &str| std::fs::read_to_string(dir.path().join("etc/nginx").join(a).join(f)).unwrap();
+        let groups: Vec<String> = archives.iter().map(|a| read(a, "group").trim().to_string()).collect();
+        assert_eq!(groups[0], groups[1]);
+        assert!(groups[0].len() == 16 && groups[0].bytes().all(|b| b.is_ascii_hexdigit()), "{groups:?}");
+        for a in &archives {
+            let members = read(a, "members");
+            assert!(members.contains(&f1) && members.contains(&f2));
+            assert!(read(a, "original").trim() == f1 || read(a, "original").trim() == f2);
+        }
+        let first = out.lines().last().unwrap();
+        assert!(first.ends_with("/config") && first.contains(".edgepane-site-"), "{out}");
+    }
+
+    struct Restore {
+        dir: tempfile::TempDir,
+        root: String,
+    }
+
+    impl Restore {
+        /// An archived half of a two-file website (`shop-ssl.conf`) whose other half is `shop.conf`.
+        fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::create_dir_all(dir.path().join("etc/nginx/conf.d")).unwrap();
+            std::fs::create_dir_all(dir.path().join("etc/nginx/.edgepane-site-AAAAAAAA")).unwrap();
+            let root = root_of(dir.path());
+            let a = dir.path().join("etc/nginx/.edgepane-site-AAAAAAAA");
+            std::fs::write(a.join("config"), "server {\n listen 443 ssl;\n server_name shop.test;\n}\n").unwrap();
+            std::fs::write(a.join("original"), format!("{root}/etc/nginx/conf.d/shop-ssl.conf\n")).unwrap();
+            std::fs::write(a.join("group"), "0123456789abcdef\n").unwrap();
+            std::fs::write(a.join("members"), format!("{root}/etc/nginx/conf.d/shop.conf\n{root}/etc/nginx/conf.d/shop-ssl.conf\n")).unwrap();
+            Restore { dir, root }
+        }
+        fn live(&self, name: &str, text: &str) {
+            std::fs::write(self.dir.path().join("etc/nginx/conf.d").join(name), text).unwrap();
+        }
+        fn run(&self, exempt: &[String]) -> (bool, String) {
+            let r = &self.root;
+            let script = restore_script(&format!("{r}/etc/nginx/.edgepane-site-AAAAAAAA"), &format!("{r}/etc/nginx/conf.d/shop-ssl.conf"), &["shop.test".into()], exempt, &format!("{r}/etc/nginx/conf.d/*.conf"), "true", "true");
+            run(self.dir.path(), &script, b"")
+        }
+        fn archived(&self) -> bool {
+            self.dir.path().join("etc/nginx/.edgepane-site-AAAAAAAA").exists()
+        }
+        fn target(&self) -> std::path::PathBuf {
+            self.dir.path().join("etc/nginx/conf.d/shop-ssl.conf")
+        }
+    }
+
+    #[test]
+    fn the_restore_script_parses() {
+        if !have_sh() {
+            return;
+        }
+        parses(&restore_script("/etc/nginx/.edgepane-site-AAAAAAAA", "/etc/nginx/sites-enabled/shop", &["shop.test".into(), "*.shop.test".into()], &["/etc/nginx/sites-enabled/shop-ssl".into()], SITE_GLOBS, "nginx -t", &web_apply("nginx", false)));
+    }
+
+    #[test]
+    fn restore_refuses_an_occupied_location_and_leaves_the_archive_alone() {
+        if !have_sh() {
+            return;
+        }
+        let t = Restore::new();
+        t.live("shop-ssl.conf", "server { listen 443; server_name else.test; }\n");
+        let (ok, out) = t.run(&[]);
+        assert!(!ok && out.contains("already exists"), "{out}");
+        assert!(t.archived(), "nothing may be lost when a restore is refused");
+        assert_eq!(std::fs::read_to_string(t.target()).unwrap(), "server { listen 443; server_name else.test; }\n");
+    }
+
+    #[test]
+    fn restore_checks_the_addresses_again_on_the_server() {
+        if !have_sh() {
+            return;
+        }
+        let t = Restore::new();
+        // somebody added this address after the app last looked
+        t.live("newcomer.conf", "server {\n  server_name Shop.test.;\n}\n");
+        let (ok, out) = t.run(&[]);
+        assert!(!ok && out.contains("shop.test is now used by"), "{out}");
+        assert!(t.archived() && !t.target().exists());
+        // the other half of the same website is expected to be there
+        let t = Restore::new();
+        t.live("shop.conf", "server {\n  listen 80;\n  server_name shop.test;\n}\n");
+        let (ok, out) = t.run(&[format!("{}/etc/nginx/conf.d/shop.conf", t.root)]);
+        assert!(ok, "{out}");
+        assert!(!t.archived() && t.target().exists());
+    }
+
+    #[test]
+    fn restore_puts_the_file_back_and_clears_the_archive() {
+        if !have_sh() {
+            return;
+        }
+        let t = Restore::new();
+        let (ok, out) = t.run(&[]);
+        assert!(ok, "{out}");
+        assert!(std::fs::read_to_string(t.target()).unwrap().contains("listen 443"));
+        assert!(!t.archived());
+    }
+
+    #[test]
+    fn a_restore_that_stopped_after_linking_is_finished_not_refused() {
+        if !have_sh() {
+            return;
+        }
+        let t = Restore::new();
+        std::fs::hard_link(t.dir.path().join("etc/nginx/.edgepane-site-AAAAAAAA/config"), t.target()).unwrap();
+        let (ok, out) = t.run(&[]);
+        assert!(ok, "{out}");
+        assert!(!t.archived() && t.target().exists());
     }
 }

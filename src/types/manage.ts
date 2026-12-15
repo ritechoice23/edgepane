@@ -4,6 +4,8 @@ export type SiteKind = "static" | "php" | "proxy";
 
 export interface Site {
   deploymentId?: string | null;
+  /** another website's configuration (not this one's http/https pair) names the same deployment, so the link is not certain */
+  deploymentAmbiguous?: boolean;
   id: string;
   server: string;
   name: string;
@@ -15,7 +17,16 @@ export interface Site {
   ports: string[];
   ssl: boolean;
   kind: string;
+  /** where the site's own `/` is forwarded to; null when it is not an app proxy */
   upstream: string | null;
+  /** how many different addresses the configuration forwards to; more than one means no single app is "the" upstream */
+  upstreamCount?: number;
+  /** listens as the server that answers requests no other site claims */
+  defaultServer?: boolean;
+  /** the file carries Certbot's HTTPS lines: names added by hand would not get a certificate */
+  certbot?: boolean;
+  /** the other configuration files that answer to exactly the same addresses (an http/https pair): one website kept in several files */
+  siblings?: string[];
   /** First certificate file the site's config points at. */
   cert: string | null;
   logs?: { file: string; label: string }[];
@@ -32,6 +43,8 @@ export interface Sites {
   servers: WebServer[];
   tools: string[];
   sites: Site[];
+  /** configuration files that exist but could not be read, so a website in them is missing from `sites` */
+  unreadable?: string[];
 }
 
 export interface NewSite {
@@ -246,4 +259,14 @@ export interface TimeInfo {
   synced: boolean;
   /** the time zone and clock can be changed from here */
   canSet: boolean;
+}
+
+/** A website that was deleted and can be restored. Archives made by one deletion share a `group`: they are the files of one website. */
+export interface ArchivedSite {
+  archive: string;
+  original: string;
+  domains: string[];
+  group?: string | null;
+  /** every file the deleted website was kept in, this one included */
+  members?: string[];
 }
