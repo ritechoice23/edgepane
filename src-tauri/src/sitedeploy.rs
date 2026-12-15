@@ -322,6 +322,23 @@ pub fn unit_name(s: &DeploySpec) -> String {
     if s.unit.is_empty() { format!("edgepane-{}.service", s.id) } else { s.unit.clone() }
 }
 
+/// The folders (relative to the site folder) a build rewrites in place, which a deploy keeps a copy of while it runs:
+/// the publish folder, and for anything but a static site the usual build output and dependency folders.
+fn output_dirs(s: &DeploySpec) -> String {
+    let mut v: Vec<&str> = Vec::new();
+    if !s.publish_dir.is_empty() {
+        v.push(&s.publish_dir);
+    }
+    if s.serve != "static" {
+        for d in [".next", "dist", "build", "vendor"] {
+            if !v.contains(&d) {
+                v.push(d);
+            }
+        }
+    }
+    v.join(" ")
+}
+
 fn managed_unit(s: &DeploySpec) -> bool {
     s.supervisor == "systemd" && s.unit.is_empty()
 }
@@ -387,6 +404,9 @@ AUTO_ROLLBACK=@AR@
 UNIT=@UNIT@
 PM2N=@PM2@
 STAGES=@STAGES@
+OUTS=@OUTS@
+SNAP_LINK=@SNAPLINK@
+QUEUE=""
 @PRELUDE@
 now() { date +%s; }
 say() { printf '%s\n' "$*"; }
@@ -447,9 +467,67 @@ busy() {
   if [ -n "$p" ] && kill -0 "$p" 2>/dev/null; then echo "Another deploy is already running."; else echo "$1"; fi
 }
 
+# A start that finds the locks taken. A queued start (`queue`) leaves one waiting deploy behind instead: the first
+# queued start takes the queue lock and starts a detached waiter, every later one finds the lock taken and is merged
+# with that waiter, so requests never pile up.
+enqueue() {
+  exec 6>"$ST/queue.lock" || { echo "Could not queue the deploy."; exit 1; }
+  if ! flock -n 6; then say "A deploy is already waiting for the running one to finish. This request is part of it."; exit 0; fi
+  # the waiter keeps the queue lock (it inherits it) but must not hold the deploy locks
+  rm -f "$ST/queued"
+  if command -v setsid >/dev/null 2>&1; then
+    EDGEPANE_QWAIT=1 setsid sh "$SELF" queue-wait </dev/null >/dev/null 2>&1 7>&- 8>&- 9>&- &
+  else
+    EDGEPANE_QWAIT=1 nohup sh "$SELF" queue-wait </dev/null >/dev/null 2>&1 7>&- 8>&- 9>&- &
+  fi
+  # the waiter writes its own process id; leave only when it has (it is then in its own session and cannot be taken
+  # down with this one)
+  i=0
+  while [ ! -s "$ST/queued" ] && [ "$i" -lt 50 ]; do sleep 0.2 2>/dev/null || sleep 1; i=$((i+1)); done
+  say "A deploy is already running. This one is queued and starts when it ends."
+  exit 0
+}
+lock_busy() {
+  [ "$QUEUE" = 1 ] && enqueue
+  busy "$1"
+  exit 3
+}
+
+# the detached waiter: once nothing holds the locks, start an ordinary deploy. When another start wins the race, wait again.
+queue_wait() {
+  echo $$ > "$ST/queued.new" && mv -f "$ST/queued.new" "$ST/queued"
+  trap 'rm -f "$ST/queued"; exit 0' TERM HUP INT
+  end=$(( $(now) + ${EDGEPANE_QUEUE_MAX:-7200} ))
+  while [ "$(now)" -lt "$end" ]; do
+    if flock -n "$ST" true 2>/dev/null && flock -n "$ST/env.lock" true 2>/dev/null && flock -n "$ST/lock" true 2>/dev/null; then
+      rm -f "$ST/queued"
+      exec 6>&-
+      sh "$SELF" run </dev/null >/dev/null 2>&1
+      [ $? -eq 3 ] || exit 0
+      exec 6>"$ST/queue.lock"
+      flock -n 6 || exit 0
+      echo $$ > "$ST/queued"
+    fi
+    sleep "${EDGEPANE_QUEUE_GAP:-2}"
+  done
+  rm -f "$ST/queued"
+  exit 0
+}
+
 if [ -z "$EDGEPANE_WORKER" ]; then
   mkdir -p "$ST" 2>/dev/null
   case "${1:-run}" in
+    queue) QUEUE=1; set -- run ;;
+    queue-wait) [ -n "$EDGEPANE_QWAIT" ] || exit 1; queue_wait ;;
+    unqueue)
+      p=$(cat "$ST/queued" 2>/dev/null)
+      if [ -z "$p" ] || ! kill -0 "$p" 2>/dev/null; then rm -f "$ST/queued"; say "No deploy is queued."; exit 0; fi
+      case "$(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null)" in *run.sh*|"") ;; *) rm -f "$ST/queued"; say "No deploy is queued."; exit 0 ;; esac
+      kill -TERM "$p" 2>/dev/null
+      rm -f "$ST/queued"
+      say "The queued deploy was removed."
+      exit 0
+      ;;
     cancel)
       p=$(cat "$ST/runner.pid" 2>/dev/null)
       if [ -z "$p" ] || ! kill -0 "$p" 2>/dev/null; then say "No deploy is running."; exit 0; fi
@@ -469,12 +547,12 @@ if [ -z "$EDGEPANE_WORKER" ]; then
   command -v flock >/dev/null || { echo "Install flock before deploying."; exit 1; }
   if [ -z "$EDGEPANE_ENV_CHANGE" ]; then
     exec 7<"$ST" || exit 1
-    flock -n 7 || { busy "Configuration is being updated."; exit 3; }
+    flock -n 7 || lock_busy "Configuration is being updated."
     exec 8>"$ST/env.lock" || exit 1
-    flock -n 8 || { busy "Another deployment or environment change is in progress."; exit 3; }
+    flock -n 8 || lock_busy "Another deployment or environment change is in progress."
   fi
   exec 9>"$ST/lock" || exit 1
-  flock -n 9 || { busy "Another deploy is already running."; exit 3; }
+  flock -n 9 || lock_busy "Another deploy is already running."
   # the locks are inherited by the detached deploy, which keeps them until it ends. The output goes to a file; it is
   # masked on its way out and again when the deploy ends, so no secret is kept in a log.
   ( umask 077; [ -f "$ST/raw.log" ] && mv -f "$ST/raw.log" "$ST/prev.raw"; : > "$ST/raw.log" ) || exit 1
@@ -547,6 +625,7 @@ finish() {
   rc=$?
   trap - EXIT
   rm -f "$ST/runner.pid"
+  snap_drop
   if [ -f "$ST/raw.log" ]; then
     ( umask 077; mask < "$ST/raw.log" > "$ST/run.log" )
     # the log is kept only when the run recorded a result, so a poller that finds nothing new does not replace the
@@ -614,6 +693,58 @@ restore_artifacts() {
   return 0
 }
 
+# ---- the output folders, as they were. A build rewrites them in place (dist emptied, vendor replaced, .next rewritten),
+# so before the checkout changes a copy is kept next to the repository (hard links, so nothing is copied twice; a real
+# copy for a static site, whose files a tool may rewrite in place). A failed deploy puts the copy back and restarts,
+# which is quicker and safer than a rebuild that can fail for the same reason. One copy at most; when it cannot be
+# made the deploy goes on without it.
+SNAP=""
+snap_dir() { g=$(git rev-parse --absolute-git-dir 2>/dev/null) && printf '%s/edgepane-prev-out' "$g"; }
+snap_drop() { [ -n "$SNAP" ] && rm -rf "$SNAP" 2>/dev/null; SNAP=""; return 0; }
+snap_make() {
+  SNAP=""
+  [ -n "$OUTS" ] || return 0
+  d=$(snap_dir) || return 0
+  rm -rf "$d" 2>/dev/null
+  mkdir -p "$d" 2>/dev/null || { say "Warning: no copy of the current output could be kept, so a failed deploy is rebuilt instead of restored."; return 0; }
+  : > "$d/list"
+  n=0
+  for o in $OUTS; do
+    [ -d "$APP/$o" ] && [ ! -L "$APP/$o" ] || continue
+    n=$((n+1))
+    copied=""
+    if [ "$SNAP_LINK" = 1 ] && cp -al "$APP/$o" "$d/$n" 2>/dev/null; then copied=1
+    else
+      rm -rf "$d/$n" 2>/dev/null
+      cp -a "$APP/$o" "$d/$n" 2>/dev/null && copied=1
+    fi
+    if [ -z "$copied" ]; then
+      rm -rf "$d" 2>/dev/null
+      say "Warning: no copy of the current output could be kept (is the disk full?), so a failed deploy is rebuilt instead of restored."
+      return 0
+    fi
+    printf '%s %s\n' "$n" "$o" >> "$d/list"
+  done
+  if [ "$n" -eq 0 ]; then rm -rf "$d" 2>/dev/null; return 0; fi
+  SNAP=$d
+  say "==> kept a copy of the current output ($n folder(s))"
+}
+# snap_restore: move the kept folders back in place of what the build left
+snap_restore() {
+  [ -n "$SNAP" ] && [ -s "$SNAP/list" ] || return 1
+  say "==> putting the previous output back"
+  bad=0
+  while read -r n o; do
+    [ -d "$SNAP/$n" ] || continue
+    t="$APP/$o"
+    rm -rf "$t.ep-old" 2>/dev/null
+    if [ -e "$t" ] && ! mv "$t" "$t.ep-old"; then bad=1; continue; fi
+    if ! mv "$SNAP/$n" "$t"; then [ -e "$t.ep-old" ] && mv "$t.ep-old" "$t"; bad=1; continue; fi
+    rm -rf "$t.ep-old" 2>/dev/null
+  done < "$SNAP/list"
+  return "$bad"
+}
+
 fetch_remote() {
   if [ -s "$ST/cred" ]; then set -- -c credential.helper= -c "credential.helper=store --file=$ST/cred"; else set --; fi
   if [ -z "$GIT_SSH_COMMAND" ] && [ -z "$(git config --get core.sshCommand 2>/dev/null)" ]; then
@@ -659,6 +790,12 @@ if [ -f "$ST/inflight" ]; then
   PREV=$i_prev; TRIG=$i_mode
   record fail "$PREV" "Interrupted: the deploy stopped before it finished"
   PREV=$SAVE_PREV; TRIG=$SAVE_TRIG
+  # the build it killed may have left the output half written: put the kept copy back
+  SNAP=$(snap_dir)
+  if [ -n "$SNAP" ] && [ -s "$SNAP/list" ]; then
+    if snap_restore; then say "The output the stopped deploy was replacing was put back."; else say "Warning: the output of the stopped deploy could not be fully put back."; fi
+  fi
+  snap_drop
   if [ -f "$ST/prev.raw" ]; then ( umask 077; mask < "$ST/prev.raw" > "$ST/prev.log" ); keep_log "$ST/prev.log"; rm -f "$ST/prev.log"; fi
   BEFORE=$(cat "$ST/last.log-id" 2>/dev/null)
 fi
@@ -799,6 +936,16 @@ build_and_start() {
   return 0
 }
 
+# the kept output goes back in place and the app restarts on it (no rebuild); false when there is nothing to put back or
+# the app does not come up on it
+quick_back() {
+  [ -n "$SNAP" ] || return 1
+  snap_restore || return 1
+  { restart_app && health; } || return 1
+  say "The previous output is running again."
+  return 0
+}
+
 # the build failed: go back to what was running, and say what happened
 fail_flow() {
   if [ "$FAILED" = interrupted ]; then WHY="Stopped"; say "The deploy was stopped."; else WHY="$FAILED failed"; say "The $FAILED step failed."; fi
@@ -813,7 +960,7 @@ fail_flow() {
       if restore_artifacts && git reset --keep "$PREV" >/dev/null 2>&1; then
         NEW=$PREV
         printf '%s\n' "$PREV" > "$ST/pinned"
-        if build_and_start; then
+        if quick_back || build_and_start; then
           snapshot_wt
           record fail "$PREV" "Going back to $(short "$TARGET") failed ($FAILED). The version that was running is running again."
           exit 1
@@ -823,6 +970,8 @@ fail_flow() {
       record fail "$(head_sha)" "Going back to $(short "$TARGET") failed ($FAILED), and going back failed too."
       exit 1
     fi
+    # the same commit failed to build again: the output the build spoiled is put back
+    if [ "$CUR" = "$PREV" ] && quick_back; then WHY="$WHY. The previous output is running."; fi
     snapshot_wt
     record fail "$CUR" "$WHY"
     exit 1
@@ -832,7 +981,7 @@ fail_flow() {
     PHASE=revert
     say "Going back to $(short "$PREV")..."
     NEW=$PREV
-    if restore_artifacts && git reset --keep "$PREV" >/dev/null 2>&1 && build_and_start; then
+    if restore_artifacts && git reset --keep "$PREV" >/dev/null 2>&1 && { quick_back || build_and_start; }; then
       snapshot_wt
       record rolledback "$PREV" "$WHY. The previous version is running."
       exit 1
@@ -841,6 +990,7 @@ fail_flow() {
     record fail "$(head_sha)" "$WHY and going back failed too."
     exit 1
   fi
+  if [ "$CUR" = "$PREV" ] && quick_back; then WHY="$WHY. The previous output is running."; fi
   snapshot_wt
   record fail "$CUR" "$WHY"
   exit 1
@@ -913,6 +1063,7 @@ esac
 PHASE=build
 printf '%s|%s|%s\n' "$PREV" "$TARGET" "$MODE" > "$ST/inflight"
 rm -f "$ST/poll.status"
+snap_make
 if [ "$MODE" = rollback ]; then
   # auto-deploy stays paused even if the rollback fails
   printf '%s\n' "$TARGET" > "$ST/pinned"
@@ -937,6 +1088,7 @@ if build_and_start; then
   touch "$ST/verified"
   rm -f "$ST/bad.sha"
   snapshot_wt
+  snap_drop
   if runstage after_deploy; then
     record ok "$NEW" "Deployed"
   else
@@ -970,6 +1122,8 @@ pub fn run_script(s: &DeploySpec) -> String {
             ("MANAGED", if managed_unit(s) { "1".into() } else { "0".into() }),
             ("EXPIRE", (s.log_retention.clamp(10, 100) + 1).to_string()),
             ("STAGES", sq(&deploy_stages(s))),
+            ("OUTS", sq(&output_dirs(s))),
+            ("SNAPLINK", sq(if s.serve == "static" { "0" } else { "1" })),
             ("PRELUDE", prelude(&s.owner)),
         ],
     )
@@ -1300,6 +1454,8 @@ pub struct DeployInfo {
     pub service: String,
     /// a deploy is running on the server right now (it can be cancelled)
     pub running: bool,
+    /// one more deploy is waiting for the running one to end (see `deploy_queue`)
+    pub queued: bool,
     /// the first deploy was confirmed by a person, or the site deployed before that was required
     pub trusted: bool,
     /// why the site's owner account is more powerful than a website account should be; empty when it is fine
@@ -1346,6 +1502,8 @@ for d in "$B"/*/; do
   { [ -f "${d}trusted" ] || [ -e "${d}last.status" ]; } && echo "@@X|1"
   rp=$(cat "${d}runner.pid" 2>/dev/null)
   if [ -n "$rp" ] && tr '\0' ' ' < "/proc/$rp/cmdline" 2>/dev/null | grep -q 'run.sh'; then echo "@@N|1"; fi
+  qp=$(cat "${d}queued" 2>/dev/null)
+  if [ -n "$qp" ] && tr '\0' ' ' < "/proc/$qp/cmdline" 2>/dev/null | grep -q 'run.sh'; then echo "@@Z|1"; fi
   [ -f "${d}poll.status" ] && echo "@@W|$(cat "${d}poll.status")"
   ow=$(stat -c %U "$d" 2>/dev/null)
   if [ -n "$ow" ]; then wp=$(owner_problem "$ow"); [ -n "$wp" ] && echo "@@O|$wp"; fi
@@ -1406,6 +1564,7 @@ pub fn parse_status(out: &str) -> Vec<DeployInfo> {
             "V" => cur.verified = true,
             "X" => cur.trusted = true,
             "N" => cur.running = true,
+            "Z" => cur.queued = true,
             "O" => cur.owner_warning = val.trim().into(),
             "W" => {
                 let f = pipe_fields(val, 2);
@@ -1767,6 +1926,13 @@ pub async fn deploy_cancel(state: State<'_, AppState>, id: String, site: String,
 #[tauri::command]
 pub async fn deploy_follow(app: AppHandle, state: State<'_, AppState>, id: String, job: String, site: String, owner: String) -> Res<()> {
     run_mode(app, &state, id, job, site, owner, "follow", "Followed a deploy", false).await
+}
+
+/// Deploy now, or when the running deploy ends: when one is running, exactly one more waits for it (a second request is
+/// merged with the first, so requests never pile up). Needs a runner that knows `queue`.
+#[tauri::command]
+pub async fn deploy_queue(app: AppHandle, state: State<'_, AppState>, id: String, job: String, site: String, owner: String) -> Res<()> {
+    run_mode(app, &state, id, job, site, owner, "queue", "Queued a deploy", true).await
 }
 
 /// Put an earlier commit back, and pause auto-deploy until the next deploy by hand.
@@ -2297,7 +2463,7 @@ mod tests {
     fn the_scripts_parse_as_shell() {
         assert!(check_spec(DeploySpec { owner: "root".into(), ..spec() }).is_err());
         let runner = run_script(&spec());
-        assert!(runner.find("flock -n 9").unwrap() < runner.find("setsid sh").unwrap());
+        assert!(runner.find("flock -n 9").unwrap() < runner.find("EDGEPANE_WORKER=1 setsid sh").unwrap());
         assert!(runner.contains("Waiting for a successful manual deployment"));
         assert!(runner.contains("output-$stamp.log"));
         assert!(!runner.contains("health check was skipped"));
@@ -2390,18 +2556,55 @@ mod tests {
     /// A local repository, a clone of it that plays the site, and a state folder: the generated `run.sh` runs against
     /// them. Needs sh, git and flock (and setsid and pkill for the cancel test): on Windows these tests are ignored, on
     /// Linux and macOS a missing tool fails them.
+    ///
+    /// On Windows, `EDGEPANE_TEST_WSL=1 cargo test --bin edgepane -- --ignored --test-threads=2 <filter>` runs them with the
+    /// Linux shell of the default WSL distribution, in a folder `/tmp/ep-test-*` there that is removed afterwards (no
+    /// sudo needed; the folder is reached from here as \\wsl.localhost\<distro>\tmp\ep-test-*).
     struct Rig {
-        _tmp: tempfile::TempDir,
+        _tmp: Option<tempfile::TempDir>,
+        /// the folder as the shell sees it
         root: String,
+        /// the same folder as this program sees it (it differs only when the shell is inside WSL)
+        host: String,
         st: String,
         spec: DeploySpec,
     }
 
+    fn wsl() -> bool {
+        cfg!(windows) && std::env::var_os("EDGEPANE_TEST_WSL").is_some()
+    }
+
+    static RIGS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+    /// `sh ARGS` in `cwd` (a path the shell understands), through WSL when asked to.
+    fn sh_command(cwd: &str, args: &[&str]) -> std::process::Command {
+        if wsl() {
+            let mut c = std::process::Command::new("wsl.exe");
+            // `-e`, not `--`: the latter runs the command in a login shell that ends everything the command left behind
+            // (the detached deploy and the queue waiter) when it exits, which a real SSH session does not
+            c.arg("--cd").arg(cwd).args(["-e", "sh"]).args(args);
+            c
+        } else {
+            let mut c = std::process::Command::new("sh");
+            c.args(args).current_dir(cwd);
+            c
+        }
+    }
+
     fn have(c: &str) -> bool {
-        std::process::Command::new("sh").arg("-c").arg(format!("command -v {c}")).output().map(|o| o.status.success()).unwrap_or(false)
+        let cwd = if wsl() { "/tmp".to_string() } else { std::env::temp_dir().to_string_lossy().to_string() };
+        sh_command(&cwd, &["-c", &format!("command -v {c}")]).output().map(|o| o.status.success()).unwrap_or(false)
     }
 
     const GIT: &str = "git -c user.email=t@t -c user.name=t";
+
+    impl Drop for Rig {
+        fn drop(&mut self) {
+            if wsl() && self.root.starts_with("/tmp/ep-test-") {
+                let _ = std::process::Command::new("wsl.exe").args(["-e", "rm", "-rf", "--", &self.root]).output();
+            }
+        }
+    }
 
     impl Rig {
         fn new(stage: &str, tweak: impl FnOnce(&mut DeploySpec)) -> Option<Rig> {
@@ -2410,31 +2613,71 @@ mod tests {
                 eprintln!("skipped: missing sh, git or flock");
                 return None;
             }
-            let tmp = tempfile::tempdir().unwrap();
-            let root = tmp.path().to_str().unwrap().replace('\\', "/");
+            let (tmp, root, host) = if wsl() {
+                let distro = String::from_utf8_lossy(&std::process::Command::new("wsl.exe").args(["-e", "sh", "-c", "printf %s \"$WSL_DISTRO_NAME\""]).output().unwrap().stdout).trim().to_string();
+                let root = format!("/tmp/ep-test-{}-{}", std::process::id(), RIGS.fetch_add(1, std::sync::atomic::Ordering::SeqCst));
+                let o = std::process::Command::new("wsl.exe").args(["-e", "mkdir", "-p", &root]).output().unwrap();
+                assert!(o.status.success(), "could not make {root} in WSL");
+                let host = format!("//wsl.localhost/{distro}{root}");
+                (None, root, host)
+            } else {
+                let tmp = tempfile::tempdir().unwrap();
+                let root = tmp.path().to_str().unwrap().replace('\\', "/");
+                (Some(tmp), root.clone(), root)
+            };
             let st = format!("{root}/state");
             let mut spec = DeploySpec { id: "e2e".into(), dir: format!("{root}/site"), owner: "x".into(), branch: "main".into(), serve: "static".into(), supervisor: "none".into(), runtime: String::new(), version: String::new(), port: None, ..spec() };
             tweak(&mut spec);
-            let rig = Rig { _tmp: tmp, root: root.clone(), st: st.clone(), spec };
+            let rig = Rig { _tmp: tmp, root: root.clone(), host, st: st.clone(), spec };
             let (c, o) = rig.sh(&format!("set -e\ngit init -q -b main origin_work\ncd origin_work\necho v1 > f.txt\necho ok > build.flag\necho lock1 > lock.txt\n{GIT} add -A\n{GIT} commit -qm one\ncd ..\ngit clone -q origin_work site\ngit -C site remote set-url origin {root}/origin_work\nmkdir -p state"));
             assert_eq!(c, 0, "{o}");
             rig.stage(stage);
             rig.install_runner();
             Some(rig)
         }
+        /// a file in the rig, by path from its root
+        fn put(&self, rel: &str, text: &str) {
+            let p = format!("{}/{rel}", self.host);
+            if let Some(dir) = std::path::Path::new(&p).parent() {
+                std::fs::create_dir_all(dir).unwrap();
+            }
+            std::fs::write(p, text).unwrap();
+        }
+        /// whether a file of the state folder exists
+        fn exists(&self, rel: &str) -> bool {
+            std::path::Path::new(&format!("{}/state/{rel}", self.host)).exists()
+        }
         fn install_runner(&self) {
             let script = run_script(&self.spec).replace(&format!("ST='{BASE}/e2e'"), &format!("ST='{}'", self.st));
-            std::fs::write(format!("{}/run.sh", self.root), script).unwrap();
+            self.put("run.sh", &script);
         }
         fn stage(&self, text: &str) {
-            std::fs::write(format!("{}/stage-build.sh", self.st), text).unwrap();
+            self.put("state/stage-build.sh", text);
+        }
+        /// a command that runs `sh run.sh ARGS` here (not started yet)
+        fn command(&self, args: &str) -> std::process::Command {
+            self.script_command(&format!("sh {}/run.sh {args}", self.root))
+        }
+        fn script_command(&self, script: &str) -> std::process::Command {
+            if wsl() {
+                // wsl.exe re-quotes its arguments, so the script goes in as a file
+                let n = RIGS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                self.put(&format!("_s{n}.sh"), script);
+                sh_command(&self.root, &[&format!("./_s{n}.sh")])
+            } else {
+                sh_command(&self.root, &["-c", script])
+            }
         }
         fn sh(&self, script: &str) -> (i32, String) {
-            let o = std::process::Command::new("sh").arg("-c").arg(script).current_dir(&self.root).output().unwrap();
+            let o = self.script_command(script).output().unwrap();
             (o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stdout).to_string() + &String::from_utf8_lossy(&o.stderr))
         }
         fn run(&self, args: &str) -> (i32, String) {
             self.sh(&format!("sh {}/run.sh {args}", self.root))
+        }
+        /// start `run.sh ARGS` and leave it running: its output is thrown away
+        fn start(&self, args: &str) -> std::process::Child {
+            self.command(args).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().unwrap()
         }
         fn commit(&self, change: &str, msg: &str) -> String {
             let (c, o) = self.sh(&format!("set -e\ncd origin_work\n{change}\n{GIT} add -A\n{GIT} commit -qm {msg}\ngit rev-parse HEAD"));
@@ -2442,16 +2685,16 @@ mod tests {
             o.trim().to_string()
         }
         fn read(&self, rel: &str) -> String {
-            std::fs::read_to_string(format!("{}/{rel}", self.st)).unwrap_or_default()
+            std::fs::read_to_string(format!("{}/state/{rel}", self.host)).unwrap_or_default()
         }
         fn site(&self, rel: &str) -> String {
-            std::fs::read_to_string(format!("{}/site/{rel}", self.root)).unwrap_or_default().trim().to_string()
+            std::fs::read_to_string(format!("{}/site/{rel}", self.host)).unwrap_or_default().trim().to_string()
         }
         fn head(&self) -> String {
             self.sh("git -C site rev-parse HEAD").1.trim().to_string()
         }
         fn wait_for(&self, what: &str, mut f: impl FnMut() -> bool) {
-            for _ in 0..200 {
+            for _ in 0..300 {
                 if f() {
                     return;
                 }
@@ -2462,7 +2705,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(not(unix), ignore = "needs sh, git and flock")]
+    #[cfg_attr(not(unix), ignore = "needs sh, git and flock; on Windows run with EDGEPANE_TEST_WSL=1 and --ignored")]
     fn a_deploy_runs_end_to_end_and_goes_back_when_the_build_fails() {
         let Some(r) = Rig::new("test -f build.flag\necho built\necho \"lock-$EDGEPANE_SHA\" > lock.txt\n", |_| {}) else { return };
         let (c, o) = r.run("run");
@@ -2470,7 +2713,7 @@ mod tests {
         assert!(o.contains("Already at the latest commit") && o.contains("built"), "{o}");
         assert!(r.read("last.status").contains("|ok|"));
         assert!(r.read("last.log").contains("built"), "the output of the deploy is kept");
-        assert!(!std::path::Path::new(&format!("{}/raw.log", r.st)).exists(), "the unmasked output is not kept");
+        assert!(!r.exists("raw.log"), "the unmasked output is not kept");
 
         // the build rewrote a tracked file: the next deploy is not stopped by it, even when the new commit changes it too
         r.commit("echo v2 > f.txt\necho from-repo > lock.txt", "two");
@@ -2479,7 +2722,7 @@ mod tests {
         assert!(o.contains("Updating"), "{o}");
         assert_eq!(r.site("f.txt"), "v2");
         // a person's edit still stops it
-        std::fs::write(format!("{}/site/f.txt", r.root), "mine").unwrap();
+        r.put("site/f.txt", "mine");
         r.commit("echo v3 > g.txt", "three");
         let (c, o) = r.run("run");
         assert_ne!(c, 0);
@@ -2504,7 +2747,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(not(unix), ignore = "needs sh, git and flock")]
+    #[cfg_attr(not(unix), ignore = "needs sh, git and flock; on Windows run with EDGEPANE_TEST_WSL=1 and --ignored")]
     fn when_going_back_fails_too_it_says_so_and_names_the_real_commit() {
         let Some(r) = Rig::new("n=$(cat count 2>/dev/null || echo 0)\necho $((n+1)) > count\n[ \"$n\" = 0 ]\n", |_| {}) else { return };
         assert_eq!(r.run("run").0, 0);
@@ -2517,7 +2760,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(not(unix), ignore = "needs sh, git and flock")]
+    #[cfg_attr(not(unix), ignore = "needs sh, git and flock; on Windows run with EDGEPANE_TEST_WSL=1 and --ignored")]
     fn a_manual_rollback_works_and_a_failed_one_keeps_auto_deploy_paused() {
         let Some(r) = Rig::new("echo built\n", |_| {}) else { return };
         assert_eq!(r.run("run").0, 0);
@@ -2531,22 +2774,22 @@ mod tests {
         // a rollback whose build fails puts the running version back and stays pinned
         assert_eq!(r.run("run").0, 0);
         r.stage("[ \"$EDGEPANE_SHA\" = \"$(cat ../first)\" ] && exit 1\necho built\n");
-        std::fs::write(format!("{}/first", r.root), &first).unwrap();
+        r.put("first", &first);
         let (c, o) = r.run(&format!("rollback {first}"));
         assert_ne!(c, 0, "{o}");
         assert_eq!(r.site("f.txt"), "v2");
         assert!(r.read("last.status").starts_with(&format!("{}|fail|{second}|", r.read("last.status").split('|').next().unwrap())), "{}", r.read("last.status"));
-        assert!(std::path::Path::new(&format!("{}/pinned", r.st)).exists());
+        assert!(r.exists("pinned"));
         assert!(r.run("auto").1.contains("paused after a rollback"));
         assert!(r.run("rollback deadbeef").1.contains("not in this repository"));
     }
 
     #[test]
-    #[cfg_attr(not(unix), ignore = "needs sh, git and flock")]
+    #[cfg_attr(not(unix), ignore = "needs sh, git and flock; on Windows run with EDGEPANE_TEST_WSL=1 and --ignored")]
     fn a_dropped_connection_does_not_stop_a_deploy() {
         let Some(r) = Rig::new("sleep 4\necho built-slow\n", |_| {}) else { return };
-        let mut outer = std::process::Command::new("sh").arg(format!("{}/run.sh", r.root)).arg("run").stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().unwrap();
-        r.wait_for("the deploy to start", || std::path::Path::new(&format!("{}/runner.pid", r.st)).exists());
+        let mut outer = r.start("run");
+        r.wait_for("the deploy to start", || r.exists("runner.pid"));
         outer.kill().unwrap();
         let _ = outer.wait();
         let (c, o) = r.run("run");
@@ -2557,7 +2800,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(not(unix), ignore = "needs sh, git and flock")]
+    #[cfg_attr(not(unix), ignore = "needs sh, git and flock; on Windows run with EDGEPANE_TEST_WSL=1 and --ignored")]
     fn cancelling_is_a_failed_build_and_a_killed_deploy_is_recorded_by_the_next_run() {
         if !have("pkill") {
             assert!(!cfg!(unix), "pkill is needed");
@@ -2568,8 +2811,8 @@ mod tests {
         let first = r.head();
         let second = r.commit("echo v2 > f.txt", "two");
         r.stage(&format!("[ \"$EDGEPANE_SHA\" = \"{second}\" ] && sleep 30\necho built\n"));
-        let root = r.root.clone();
-        let outer = std::thread::spawn(move || std::process::Command::new("sh").arg(format!("{root}/run.sh")).arg("run").output().unwrap());
+        let mut cmd = r.command("run");
+        let outer = std::thread::spawn(move || cmd.output().unwrap());
         r.wait_for("the build", || r.read("inflight").contains(&second) && r.read("raw.log").contains("==> build"));
         assert!(r.run("cancel").1.contains("Stopping"));
         let out = outer.join().unwrap();
@@ -2577,18 +2820,17 @@ mod tests {
         assert!(r.read("last.status").contains("|rolledback|"), "{}", r.read("last.status"));
         assert_eq!(r.head(), first);
         assert!(r.read("last.log").contains("stopped"));
-        assert!(!std::path::Path::new(&format!("{}/inflight", r.st)).exists());
+        assert!(!r.exists("inflight"));
 
         // killed outright: nothing records the result, so the next run does, and the poller stops retrying the commit
         r.stage("sleep 30\n");
-        std::fs::remove_file(format!("{}/bad.sha", r.st)).ok();
-        let root = r.root.clone();
-        let mut outer = std::process::Command::new("sh").arg(format!("{root}/run.sh")).arg("run").stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().unwrap();
+        r.sh("rm -f state/bad.sha");
+        let mut outer = r.start("run");
         r.wait_for("the build", || r.read("raw.log").contains("==> build"));
         let pid = r.read("runner.pid").trim().to_string();
         r.sh(&format!("pkill -KILL -s {pid}"));
         let _ = outer.wait();
-        assert!(std::path::Path::new(&format!("{}/inflight", r.st)).exists());
+        assert!(r.exists("inflight"));
         r.stage("echo built\n");
         let (_, o) = r.run("auto");
         assert!(r.read("last.status").contains("|fail|") && r.read("last.status").contains("Interrupted"), "{}\n{o}", r.read("last.status"));
@@ -2597,7 +2839,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(not(unix), ignore = "needs sh, git and flock")]
+    #[cfg_attr(not(unix), ignore = "needs sh, git and flock; on Windows run with EDGEPANE_TEST_WSL=1 and --ignored")]
     fn the_poller_does_not_record_what_stopped_it_before_anything_changed() {
         let Some(r) = Rig::new("echo built\n", |_| {}) else { return };
         assert_eq!(r.run("run").0, 0);
@@ -2614,10 +2856,10 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(not(unix), ignore = "needs sh, git and flock")]
+    #[cfg_attr(not(unix), ignore = "needs sh, git and flock; on Windows run with EDGEPANE_TEST_WSL=1 and --ignored")]
     fn secrets_are_hidden_in_the_stream_and_in_the_kept_log() {
         let Some(r) = Rig::new("echo \"pw hunter22secret mail abc12345 env production short ab\"\n", |_| {}) else { return };
-        std::fs::write(format!("{}/env", r.st), "DB_PASS=hunter22secret\nMAIL_PASS=abc12345\nNODE_ENV=production\nSHORT=ab\n").unwrap();
+        r.put("state/env", "DB_PASS=hunter22secret\nMAIL_PASS=abc12345\nNODE_ENV=production\nSHORT=ab\n");
         let (c, o) = r.run("run");
         assert_eq!(c, 0, "{o}");
         for text in [o, r.read("last.log")] {
@@ -2627,9 +2869,13 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(not(unix), ignore = "needs sh, git and flock")]
+    #[cfg_attr(not(unix), ignore = "needs sh, git and flock; on Windows run with EDGEPANE_TEST_WSL=1 and --ignored")]
     fn the_health_check_needs_the_app_to_keep_answering() {
         use std::io::{Read, Write};
+        if wsl() {
+            eprintln!("skipped under WSL: the test server here is not reachable from there");
+            return;
+        }
         let Some(r) = Rig::new("echo built\n", |s| s.health_url = "http://127.0.0.1:1/up".into()) else { return };
         if !have("curl") {
             assert!(!cfg!(unix), "curl is needed");
@@ -2647,7 +2893,7 @@ mod tests {
                 let _ = write!(s, "HTTP/1.1 {n} X\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
             }
         });
-        std::fs::write(format!("{}/health.url", r.st), format!("http://127.0.0.1:{port}/up?token=tok123456")).unwrap();
+        r.put("state/health.url", &format!("http://127.0.0.1:{port}/up?token=tok123456"));
         let fast = "EDGEPANE_HC_N=3 EDGEPANE_HC_GAP=1 EDGEPANE_HC_MAX=8";
         let (c, o) = r.sh(&format!("{fast} sh {}/run.sh run", r.root));
         assert_eq!(c, 0, "{o}");
@@ -2659,7 +2905,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(not(unix), ignore = "needs sh, git and flock")]
+    #[cfg_attr(not(unix), ignore = "needs sh, git and flock; on Windows run with EDGEPANE_TEST_WSL=1 and --ignored")]
     fn the_runtime_version_is_read_the_way_each_tool_reports_it() {
         for (tool, body, version, ok) in [
             ("go", "echo 'go version go1.22.1 linux/amd64'", "1.22", true),
@@ -2670,12 +2916,250 @@ mod tests {
                 s.runtime = tool.into();
                 s.version = version.into();
             }) else { return };
-            std::fs::create_dir_all(format!("{}/bin", r.root)).unwrap();
-            std::fs::write(format!("{}/bin/{tool}", r.root), format!("#!/bin/sh\n{body}\n")).unwrap();
+            r.put(&format!("bin/{tool}"), &format!("#!/bin/sh\n{body}\n"));
             let (c, o) = r.sh(&format!("chmod +x bin/{tool}; PATH={}/bin:$PATH sh {}/run.sh run", r.root, r.root));
             assert_eq!(c == 0, ok, "{tool} {version}: {o}");
         }
     }
+
+    // ------------------------------------------------------------ the output folders, the queue and a killed runner
+
+    #[test]
+    fn the_folders_a_deploy_keeps_a_copy_of() {
+        let s = |serve: &str, publish: &str| DeploySpec { serve: serve.into(), publish_dir: publish.into(), ..spec() };
+        assert_eq!(output_dirs(&s("static", "dist")), "dist");
+        assert_eq!(output_dirs(&s("static", "")), "", "a static site at the top has no output folder to keep");
+        assert_eq!(output_dirs(&s("process", "")), ".next dist build vendor");
+        assert_eq!(output_dirs(&s("php-fpm", "public")), "public .next dist build vendor");
+        assert_eq!(output_dirs(&s("process", "dist")), "dist .next build vendor", "no folder twice");
+        let r = run_script(&s("static", "dist"));
+        assert!(r.contains("OUTS='dist'\nSNAP_LINK='0'\n"), "a static site gets a real copy");
+        assert!(run_script(&s("process", "")).contains("SNAP_LINK='1'\n"));
+    }
+
+    #[test]
+    fn status_shows_a_queued_deploy() {
+        let v = parse_status("@@D|shop\n@@N|1\n@@Z|1\n");
+        assert!(v[0].running && v[0].queued);
+        assert!(!parse_status("@@D|shop\n@@N|1\n")[0].queued);
+        assert!(STATUS_SCRIPT.contains("@@Z|1"));
+    }
+
+    const GOOD_BUILD: &str = "echo \"seen:$(ls \"$(git rev-parse --absolute-git-dir)\" | grep -c edgepane-prev-out)\"\nrm -rf dist\nmkdir dist\necho \"built-$EDGEPANE_SHA\" > dist/index.html\nmkdir dist/sub\necho a > dist/sub/a.txt\ntest -f build.flag\n";
+
+    impl Rig {
+        fn queue(&self) -> (i32, String) {
+            self.sh(&format!("EDGEPANE_QUEUE_GAP=1 sh {}/run.sh queue", self.root))
+        }
+        fn rows(&self) -> usize {
+            self.read("history.log").lines().count()
+        }
+        fn snapshot_left(&self) -> bool {
+            self.sh("ls -a site/.git").1.contains("edgepane-prev-out")
+        }
+    }
+
+    #[test]
+    #[cfg_attr(not(unix), ignore = "needs sh, git and flock; on Windows run with EDGEPANE_TEST_WSL=1 and --ignored")]
+    fn a_failed_build_puts_the_previous_output_back_and_a_good_deploy_keeps_no_copy() {
+        for serve in ["static", "process"] {
+            let Some(r) = Rig::new(GOOD_BUILD, |s| {
+                s.serve = serve.into();
+                if serve == "static" {
+                    s.publish_dir = "dist".into();
+                }
+            }) else { return };
+            let (c, o) = r.run("run");
+            assert_eq!(c, 0, "{serve}: {o}");
+            assert!(o.contains("seen:0") && !o.contains("kept a copy"), "there is nothing to keep on the first deploy: {o}");
+            assert!(!r.snapshot_left());
+
+            // a good deploy: a copy is kept while it builds, and is gone afterwards
+            r.commit("echo v2 > f.txt", "two");
+            let (c, o) = r.run("run");
+            assert_eq!(c, 0, "{serve}: {o}");
+            assert!(o.contains("kept a copy") && o.contains("seen:1"), "{serve}: {o}");
+            assert!(!r.snapshot_left(), "{serve}: the copy is deleted after a good deploy");
+            let second = r.head();
+            assert_eq!(r.site("dist/index.html"), format!("built-{second}"));
+
+            // a build that empties the output and then fails: the output comes back at once, without a rebuild
+            r.stage("rm -rf dist\nmkdir dist\necho half > dist/index.html\ntest -f build.flag\n");
+            let bad = r.commit("rm build.flag\necho v3 > f.txt", "three");
+            let (c, o) = r.run("run");
+            assert_ne!(c, 0, "{serve}: {o}");
+            assert!(o.contains("putting the previous output back") && o.contains("The previous output is running again"), "{serve}: {o}");
+            assert_eq!(o.matches("==> build").count(), 1, "{serve}: it is not built a second time: {o}");
+            assert_eq!(r.head(), second);
+            assert_eq!(r.site("dist/index.html"), format!("built-{second}"), "{serve}");
+            assert_eq!(r.site("dist/sub/a.txt"), "a", "{serve}: the whole folder is back");
+            assert!(r.read("last.status").contains("|rolledback|") && r.read("bad.sha").trim() == bad, "{serve}");
+            assert!(!r.snapshot_left(), "{serve}: the copy is deleted after a failed deploy too");
+            assert!(!r.sh("ls site").1.contains("ep-old"), "{serve}");
+
+            // the same commit built again and failing: the output it spoiled is put back
+            r.sh("git -C origin_work reset -q --hard HEAD~1");
+            r.stage("rm -rf dist\nmkdir dist\nexit 1\n");
+            let (c, o) = r.run("run");
+            assert_ne!(c, 0, "{serve}: {o}");
+            assert!(o.contains("Already at the latest commit") && o.contains("The previous output is running again"), "{serve}: {o}");
+            assert_eq!(r.site("dist/index.html"), format!("built-{second}"), "{serve}");
+            assert!(r.read("last.status").contains("|fail|") && r.read("last.status").contains("previous output is running"), "{serve}: {}", r.read("last.status"));
+        }
+    }
+
+    #[test]
+    #[cfg_attr(not(unix), ignore = "needs sh, git and flock; on Windows run with EDGEPANE_TEST_WSL=1 and --ignored")]
+    fn a_copy_that_cannot_be_made_never_fails_the_deploy() {
+        let Some(r) = Rig::new(GOOD_BUILD, |s| s.publish_dir = "dist".into()) else { return };
+        assert_eq!(r.run("run").0, 0);
+        r.put("fakebin/cp", "#!/bin/sh\nexit 1\n");
+        r.sh("chmod +x fakebin/cp");
+        let fake = format!("PATH={}/fakebin:$PATH sh {}/run.sh run", r.root, r.root);
+        r.commit("echo v2 > f.txt", "two");
+        let (c, o) = r.sh(&fake);
+        assert_eq!(c, 0, "{o}");
+        assert!(o.contains("Warning: no copy of the current output"), "{o}");
+        let second = r.head();
+        // and when that deploy then fails, the old way back (a rebuild of the previous commit) still works
+        r.commit("rm build.flag", "three");
+        let (c, o) = r.sh(&fake);
+        assert_ne!(c, 0, "{o}");
+        assert!(o.contains("Warning: no copy") && o.contains("Going back"), "{o}");
+        assert_eq!(o.matches("==> build").count(), 2, "rebuilt: {o}");
+        assert!(r.read("last.status").contains("|rolledback|"));
+        assert_eq!(r.site("dist/index.html"), format!("built-{second}"));
+    }
+
+    #[test]
+    #[cfg_attr(not(unix), ignore = "needs sh, git and flock; on Windows run with EDGEPANE_TEST_WSL=1 and --ignored")]
+    fn a_queued_start_waits_for_the_running_deploy_and_two_waiting_are_one() {
+        let Some(r) = Rig::new("n=$(cat ../n 2>/dev/null || echo 0)\necho $((n+1)) > ../n\nsleep 4\necho built-$EDGEPANE_SHA\n", |_| {}) else { return };
+        // nothing is running: queueing is an ordinary deploy
+        let (c, o) = r.queue();
+        assert_eq!(c, 0, "{o}");
+        assert!(o.contains("Done.") && !r.exists("queued"), "{o}");
+        assert_eq!(r.rows(), 1);
+
+        let mut first = r.start("run");
+        r.wait_for("the build", || r.read("raw.log").contains("==> build"));
+        let second = r.commit("echo v2 > f.txt", "two");
+        let (c, o) = r.queue();
+        assert_eq!(c, 0, "{o}");
+        assert!(o.contains("queued"), "{o}");
+        assert!(r.exists("queued"));
+        // a second request is part of the first
+        let (c, o) = r.queue();
+        assert_eq!(c, 0, "{o}");
+        assert!(o.contains("already waiting"), "{o}");
+        // the poller never queues: it finds the lock taken and leaves
+        assert_eq!(r.run("auto").0, 3);
+        assert_eq!(r.rows(), 1, "nothing was recorded for the waiting requests");
+        let _ = first.wait();
+        r.wait_for("the queued deploy", || r.rows() == 3 && r.read("last.status").contains(&second));
+        assert!(r.read("last.status").contains("|ok|"));
+        assert_eq!(r.site("f.txt"), "v2");
+        assert!(!r.exists("queued"));
+        std::thread::sleep(std::time::Duration::from_secs(4));
+        assert_eq!(r.rows(), 3, "two waiting requests ran once");
+        assert_eq!(r.sh("cat n").1.trim(), "3");
+
+        // a request that comes while the queued one runs waits for that one in turn
+        r.commit("echo v3 > f.txt", "three");
+        let mut again = r.start("run");
+        r.wait_for("the build", || r.read("raw.log").contains("==> build"));
+        assert!(r.queue().1.contains("queued"));
+        let _ = again.wait();
+        r.wait_for("the next one", || r.rows() == 5);
+    }
+
+    #[test]
+    #[cfg_attr(not(unix), ignore = "needs sh, git and flock; on Windows run with EDGEPANE_TEST_WSL=1 and --ignored")]
+    fn a_queued_deploy_can_be_taken_back() {
+        let Some(r) = Rig::new("sleep 3\necho built\n", |_| {}) else { return };
+        let mut first = r.start("run");
+        r.wait_for("the build", || r.read("raw.log").contains("==> build"));
+        assert!(r.queue().1.contains("queued"));
+        assert!(r.exists("queued"));
+        let (c, o) = r.run("unqueue");
+        assert_eq!(c, 0, "{o}");
+        assert!(o.contains("removed"), "{o}");
+        assert!(!r.exists("queued"));
+        let _ = first.wait();
+        std::thread::sleep(std::time::Duration::from_secs(4));
+        assert_eq!(r.rows(), 1, "the removed request did not run");
+        assert!(r.run("unqueue").1.contains("No deploy is queued"));
+        // and a new request can queue again
+        let mut next = r.start("run");
+        r.wait_for("the build", || r.read("raw.log").contains("==> build"));
+        assert!(r.queue().1.contains("queued"));
+        let _ = next.wait();
+        r.wait_for("it to run", || r.rows() == 3);
+    }
+
+    #[test]
+    #[cfg_attr(not(unix), ignore = "needs sh, git and flock; on Windows run with EDGEPANE_TEST_WSL=1 and --ignored")]
+    fn cancelling_the_running_deploy_lets_the_queued_one_go_ahead() {
+        if !have("pkill") {
+            assert!(!cfg!(unix), "pkill is needed");
+            return;
+        }
+        let Some(r) = Rig::new("if [ ! -f ../ran ]; then touch ../ran; sleep 60; fi\necho built\n", |_| {}) else { return };
+        let mut first = r.start("run");
+        r.wait_for("the build", || r.read("raw.log").contains("==> build"));
+        assert!(r.queue().1.contains("queued"));
+        assert!(r.run("cancel").1.contains("Stopping"));
+        let _ = first.wait();
+        r.wait_for("the queued deploy", || r.rows() == 2 && r.read("last.status").contains("|ok|"));
+        let history = r.read("history.log");
+        assert!(history.lines().next().unwrap().contains("|fail|"), "the cancelled one is recorded as stopped: {history}");
+        assert!(!r.exists("queued"));
+    }
+
+    #[test]
+    #[cfg_attr(not(unix), ignore = "needs sh, git and flock; on Windows run with EDGEPANE_TEST_WSL=1 and --ignored")]
+    fn a_runner_killed_with_everything_leaves_the_next_deploy_able_to_lock_and_recover() {
+        if !have("pkill") {
+            assert!(!cfg!(unix), "pkill is needed");
+            return;
+        }
+        let Some(r) = Rig::new(GOOD_BUILD, |s| s.publish_dir = "dist".into()) else { return };
+        assert_eq!(r.run("run").0, 0);
+        let first = r.head();
+        let second = r.commit("echo v2 > f.txt", "two");
+        // the build empties the output and is killed, with the starter and everything else of the runner, half way
+        r.stage("rm -rf dist\nmkdir dist\necho half > dist/index.html\nsleep 60\n");
+        let mut outer = r.start("run");
+        r.wait_for("the half written output", || r.read("raw.log").contains("==> build") && r.site("dist/index.html") == "half");
+        let pid = r.read("runner.pid").trim().to_string();
+        r.sh(&format!("pkill -KILL -s {pid}; pkill -KILL -f '{}/[r]un.sh'; true", r.root));
+        let _ = outer.wait();
+        r.wait_for("the lock to be free", || r.sh("flock -n state/lock true").0 == 0);
+        assert!(r.exists("inflight"), "nothing recorded the result");
+        assert_eq!(r.site("dist/index.html"), "half");
+
+        // the next deploy can take the locks, records what happened, and puts the output back before it builds
+        r.stage("echo \"before:$(cat dist/index.html)\"\n");
+        let (c, o) = r.run("run");
+        assert_eq!(c, 0, "{o}");
+        assert!(o.contains("did not finish") && o.contains("was put back"), "{o}");
+        assert!(o.contains(&format!("before:built-{first}")), "the output of the version that was running was put back before anything else ran: {o}");
+        let history = r.read("history.log");
+        assert!(history.contains("|fail|") && history.lines().last().unwrap().contains("|ok|"), "{history}");
+        assert!(!r.exists("inflight") && !r.snapshot_left());
+        assert_eq!(r.head(), second);
+    }
+
+    /// `EDGEPANE_DUMP_RUNNER=/path/run.sh EDGEPANE_DUMP_ST=/path/state` writes the runner generated for a systemd site (id
+    /// ep-test-sys, account ep-test-svc, adopted unit ep-test-app.service on port 18099), so it can be tried by hand
+    /// against a real service. Without the variables this does nothing.
+    #[test]
+    fn dump_the_runner_when_asked() {
+        let (Some(out), Some(st)) = (std::env::var_os("EDGEPANE_DUMP_RUNNER"), std::env::var("EDGEPANE_DUMP_ST").ok()) else { return };
+        let s = DeploySpec { id: "ep-test-sys".into(), dir: "/home/ep-test-svc/site".into(), owner: "ep-test-svc".into(), branch: "main".into(), serve: "process".into(), supervisor: "systemd".into(), unit: "ep-test-app.service".into(), port: Some(18099), health_url: "http://127.0.0.1:18099/".into(), publish_dir: "dist".into(), ..spec() };
+        std::fs::write(out, run_script(&s).replace(&format!("ST='{BASE}/ep-test-sys'"), &format!("ST='{st}'"))).unwrap();
+    }
+
     #[test]
     fn a_site_inside_the_repository_runs_from_its_own_folder() {
         let s = check_spec(DeploySpec { app_dir: " /apps/web/ ".into(), ..spec() }).unwrap();
@@ -2691,7 +3175,7 @@ mod tests {
 
     /// The stages of a site that lives in a sub-folder run there, while Git works at the top of the repository.
     #[test]
-    #[cfg_attr(not(unix), ignore = "needs sh, git and flock")]
+    #[cfg_attr(not(unix), ignore = "needs sh, git and flock; on Windows run with EDGEPANE_TEST_WSL=1 and --ignored")]
     fn a_deploy_runs_its_stages_in_the_site_folder() {
         let have = |c: &str| std::process::Command::new("sh").arg("-c").arg(format!("command -v {c}")).output().map(|o| o.status.success()).unwrap_or(false);
         if !have("git") || !have("flock") || !have("setsid") {
