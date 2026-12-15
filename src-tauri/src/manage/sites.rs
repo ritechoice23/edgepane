@@ -1057,7 +1057,7 @@ const SITE_GLOBS: &str = "/etc/nginx/sites-enabled/* /etc/nginx/conf.d/*.conf /e
 /// Shell for bringing one archived website back. It repeats the address check against what is on disk right now (the
 /// list the app looked at can be stale), carries on from a restore that stopped halfway, and puts everything back if
 /// the web server refuses the result. `exempt` are the other files of the same website, which may already be live.
-fn restore_script(archive: &str, original: &str, domains: &[String], exempt: &[String], globs: &str, check: &str, apply: &str) -> String {
+fn restore_script(archive: &str, original: &str, domains: &[String], exempt: &[String], globs: &str, check: &str, apply: &str, stage: &str) -> String {
     fill(
         r##"set -eu
 d=@ARCHIVE@
@@ -1068,6 +1068,7 @@ check() { @CHECK@; }
 apply_web() {
 @APPLY@
 }
+@STAGE@
 fail() { echo "$1" >&2; exit 1; }
 [ ! -L "$d" ] && [ ! -L "$d/config" ] && [ "$(cat "$d/original")" = "$f" ] || exit 1
 target=$f
@@ -1103,6 +1104,15 @@ fi
 if [ -n "$link" ] && { [ -e "$link" ] || [ -L "$link" ]; }; then
   if [ -L "$link" ] && [ "$(readlink "$link")" = "$target" ]; then :; else fail 'A configuration already exists at this location.'; fi
 fi
+case "$f" in
+  */sites-available/*) ;;
+  *)
+    # the archived file is proved good while it is still outside every include path
+    if [ ! -e "$target" ]; then
+      stage_rc=0; stage_test "$d/config" || stage_rc=$?
+      [ "$stage_rc" != 1 ] || fail 'The web server rejects this configuration, so it was not restored.'
+    fi ;;
+esac
 applied=0
 undo() {
   trap - EXIT HUP INT TERM PIPE
@@ -1131,6 +1141,7 @@ rmdir "$d" || true
             ("@GLOBS@", globs),
             ("@CHECK@", check),
             ("@APPLY@", apply),
+            ("@STAGE@", stage),
         ],
     )
 }
@@ -1148,7 +1159,7 @@ pub async fn site_restore(state: State<'_, AppState>, id: String, archive: Strin
         return Err(why);
     }
     let exempt: Vec<String> = entry.members.iter().filter(|m| **m != entry.original).cloned().collect();
-    let script = restore_script(&archive, &entry.original, &entry.domains, &exempt, SITE_GLOBS, test, &web_apply(service_units(server), false));
+    let script = restore_script(&archive, &entry.original, &entry.domains, &exempt, SITE_GLOBS, test, &web_apply(service_units(server), false), super::configs::stage_fn(server));
     let result = c.run_ok(&script, true).await;
     crate::store::audit_for(&state, &id, "user", "websites", "Restore website", &entry.original, result.is_ok(), &archive, None);
     result.map(|_| ())
@@ -1173,11 +1184,22 @@ mod deletion_tests {
 /// The shell for switching one or more websites (files in sites-available, linked from sites-enabled) on or off together.
 fn toggle_script(service: &str, server: &str, check: &str, names: &[String], enable: bool) -> String {
     let mut s = fill(
-        "set -eu\nfail() { echo \"$1\" >&2; exit 1; }\ncheck() { @CHECK@; }\napply_web() {\n@APPLY@\n}\napplied=0\n",
-        &[("@CHECK@", check), ("@APPLY@", &web_apply(service_units(server), false))],
+        "set -eu\nfail() { echo \"$1\" >&2; exit 1; }\ncheck() { @CHECK@; }\napply_web() {\n@APPLY@\n}\napplied=0\n@STAGE@",
+        &[("@CHECK@", check), ("@APPLY@", &web_apply(service_units(server), false)), ("@STAGE@", super::configs::stage_fn(server))],
     );
     for (i, name) in names.iter().enumerate() {
         s += &fill("done@N@=0\norig@N@=\na@N@=/etc/@S@/sites-available/@NAME@\ne@N@=/etc/@S@/sites-enabled/@NAME@\n", &[("@N@", &(i + 1).to_string()), ("@S@", service), ("@NAME@", &sq(name))]);
+    }
+    if enable {
+        // files that are about to go live are proved good first, from where they are, before any link is made
+        s += "set --\n";
+        for n in 1..=names.len() {
+            s += &fill(
+                "[ -f \"$a@N@\" ] || fail 'No available configuration.'\nif [ -L \"$e@N@\" ] && [ \"$(readlink -f -- \"$e@N@\")\" = \"$(readlink -f -- \"$a@N@\")\" ]; then :; elif [ -e \"$e@N@\" ] || [ -L \"$e@N@\" ]; then fail 'A different configuration is already enabled under this name.'; else set -- \"$@\" \"$a@N@\"; fi\n",
+                &[("@N@", &n.to_string())],
+            );
+        }
+        s += "if [ \"$#\" -gt 0 ]; then stage_rc=0; stage_test \"$@\" || stage_rc=$?; [ \"$stage_rc\" != 1 ] || fail 'Configuration validation failed.'; fi\n";
     }
     s += "undo() {\n  trap - EXIT HUP INT TERM PIPE\n";
     for n in 1..=names.len() {
@@ -1630,6 +1652,7 @@ fn create_script(site: &NewSite, name: &str, dir: &str, root: &str, existing: bo
     let nginx = site.server == "nginx";
     let apply = web_apply(service_units(&site.server), true);
     let mut s = String::from("set -e\numask 022\nfail() { echo \"$1\"; exit 1; }\n");
+    s += super::configs::stage_fn(&site.server);
     s += &format!("D={}\n", sq(dir));
     s += if nginx {
         "command -v nginx >/dev/null 2>&1 || [ -x /usr/sbin/nginx ] || fail 'nginx is not installed on this server. Install it first.'\n"
@@ -1674,11 +1697,8 @@ fn create_script(site: &NewSite, name: &str, dir: &str, root: &str, existing: bo
     if site.kind == "php" {
         s += "sed -i \"s#__SOCK__#$SOCK#\" \"$T\"\n";
     }
-    s += "mv -- \"$T\" \"$C\"\nT=\n";
-    if nginx {
-        s += "if [ -n \"$L\" ]; then ln -sf \"$C\" \"$L\"; fi\n";
-        s += "echo 'Testing nginx configuration...'\nnginx -t 2>&1\n";
-    } else {
+    if !nginx {
+        // the modules the site needs are stock files, so they go in first; the test below needs them
         if site.kind == "proxy" {
             s += "a2enmod proxy proxy_http >/dev/null 2>&1 || true\n";
         }
@@ -1688,8 +1708,18 @@ fn create_script(site: &NewSite, name: &str, dir: &str, root: &str, existing: bo
         if site.kind == "php" {
             s += "a2enmod proxy proxy_fcgi >/dev/null 2>&1 || true\n";
         }
+    }
+    // The new file is proved good while it is still a dotfile no include pattern matches. Only a file that passed is
+    // renamed into place; a kill (which cannot be caught) before that point leaves nothing live. When the server's layout
+    // cannot be staged (stage_test returns 2), it is put in place and tested there as before, and taken out if it fails.
+    s += &format!("echo 'Testing {} configuration...'\nstage_rc=0; stage_test \"$T\" || stage_rc=$?\n[ \"$stage_rc\" != 1 ] || fail 'The web server rejected the new configuration.'\n", if nginx { "nginx" } else { "Apache" });
+    s += "mv -- \"$T\" \"$C\"\nT=\n";
+    if nginx {
+        s += "if [ -n \"$L\" ]; then ln -sf \"$C\" \"$L\"; fi\n";
+        s += "nginx -t 2>&1\n";
+    } else {
         s += &format!("if [ \"$L\" = 1 ]; then a2ensite {} >/dev/null; fi\n", sq(&format!("{name}.conf")));
-        s += "echo 'Testing Apache configuration...'\n(apache2ctl configtest || apachectl configtest) 2>&1\n";
+        s += "(apache2ctl configtest || apachectl configtest) 2>&1\n";
     }
     s += "reloaded=1\n( apply_web )\ntrap - EXIT HUP INT TERM PIPE\n";
     s += &format!("echo; echo 'Done. {} is configured at {}'\n", name, site.domain);
@@ -2264,7 +2294,7 @@ mod website_tests {
         }
         fn run(&self, exempt: &[String]) -> (bool, String) {
             let r = &self.root;
-            let script = restore_script(&format!("{r}/etc/nginx/.edgepane-site-AAAAAAAA"), &format!("{r}/etc/nginx/conf.d/shop-ssl.conf"), &["shop.test".into()], exempt, &format!("{r}/etc/nginx/conf.d/*.conf"), "true", "true");
+            let script = restore_script(&format!("{r}/etc/nginx/.edgepane-site-AAAAAAAA"), &format!("{r}/etc/nginx/conf.d/shop-ssl.conf"), &["shop.test".into()], exempt, &format!("{r}/etc/nginx/conf.d/*.conf"), "true", "true", "");
             run(self.dir.path(), &script, b"")
         }
         fn archived(&self) -> bool {
@@ -2280,7 +2310,7 @@ mod website_tests {
         if !have_sh() {
             return;
         }
-        parses(&restore_script("/etc/nginx/.edgepane-site-AAAAAAAA", "/etc/nginx/sites-enabled/shop", &["shop.test".into(), "*.shop.test".into()], &["/etc/nginx/sites-enabled/shop-ssl".into()], SITE_GLOBS, "nginx -t", &web_apply("nginx", false)));
+        parses(&restore_script("/etc/nginx/.edgepane-site-AAAAAAAA", "/etc/nginx/sites-enabled/shop", &["shop.test".into(), "*.shop.test".into()], &["/etc/nginx/sites-enabled/shop-ssl".into()], SITE_GLOBS, "nginx -t", &web_apply("nginx", false), super::configs::stage_fn("nginx")));
     }
 
     #[test]
@@ -2337,5 +2367,653 @@ mod website_tests {
         let (ok, out) = t.run(&[]);
         assert!(ok, "{out}");
         assert!(!t.archived() && t.target().exists());
+    }
+}
+
+
+/// The generated scripts and configurations run against REAL nginx and Apache.
+///
+/// `#[ignore]` and gated again by `EDGEPANE_TEST_REAL_SERVERS=1`, because they change `/etc/nginx` and `/etc/apache2`
+/// (only files named `ep-test*`, removed afterwards) and use port 80. They need root and nginx and Apache installed:
+/// natively on a Linux machine or CI container, or on Windows through the default WSL distribution (`wsl.exe -u root`).
+/// Without systemd, a small `systemctl` stand-in drives the servers directly. They serialise themselves; run with
+/// `EDGEPANE_TEST_REAL_SERVERS=1 cargo test --bin edgepane real_ -- --ignored --test-threads=1`.
+#[cfg(test)]
+mod real_server_tests {
+    use super::configs::{checked_script, save_payload, stage_fn, FileEdit};
+    use super::*;
+    use std::process::{Command, Stdio};
+    use std::sync::{Mutex, MutexGuard};
+
+    static SERIAL: Mutex<()> = Mutex::new(());
+    static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+    /// The ports the servers listen on. Port 80 and 443 unless a machine already uses them (WSL with mirrored networking
+    /// shares them with Windows): `EDGEPANE_TEST_HTTP_PORT` and `EDGEPANE_TEST_HTTPS_PORT` move the suite's own servers.
+    fn port() -> u16 {
+        std::env::var("EDGEPANE_TEST_HTTP_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(80)
+    }
+    fn tls_port() -> u16 {
+        std::env::var("EDGEPANE_TEST_HTTPS_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(443)
+    }
+    fn on_port(conf: String) -> String {
+        if port() == 80 {
+            return conf;
+        }
+        let p = port();
+        conf.replace("listen 80;", &format!("listen {p};")).replace("listen [::]:80;", &format!("listen [::]:{p};")).replace("<VirtualHost *:80>", &format!("<VirtualHost *:{p}>"))
+    }
+
+    fn gate() -> Option<MutexGuard<'static, ()>> {
+        if std::env::var_os("EDGEPANE_TEST_REAL_SERVERS").is_none() {
+            eprintln!("skipped: set EDGEPANE_TEST_REAL_SERVERS=1 (needs root, nginx and Apache)");
+            return None;
+        }
+        let guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        // these tests use the Debian layout (sites-available and sites-enabled); Red Hat family machines are skipped
+        let (debian, _) = exec("[ -d /etc/nginx/sites-available ] && [ -d /etc/apache2/sites-available ] && command -v curl >/dev/null", b"", false);
+        if !debian {
+            eprintln!("skipped: needs nginx and apache2 with the Debian sites-available layout, and curl");
+            return None;
+        }
+        Some(guard)
+    }
+
+    /// Stands in for systemd where there is none (CI containers): just enough of `systemctl` for web_apply.
+    const PRELUDE: &str = r##"if [ ! -d /run/systemd/system ]; then
+mkdir -p /tmp/ep-test-ws-bin
+cat > /tmp/ep-test-ws-bin/systemctl <<'SHIM'
+#!/bin/sh
+sub=$1; shift
+while [ $# -gt 0 ] && [ "${1#-}" != "$1" ]; do shift; done
+unit=${1:-}
+ctl=apachectl; command -v apache2ctl >/dev/null 2>&1 && ctl=apache2ctl
+case "$sub:$unit" in
+  cat:nginx) command -v nginx >/dev/null 2>&1 ;;
+  cat:apache2) command -v apache2ctl >/dev/null 2>&1 ;;
+  cat:httpd) command -v httpd >/dev/null 2>&1 ;;
+  is-active:nginx) pgrep -x nginx >/dev/null ;;
+  is-active:apache2|is-active:httpd) pgrep -x "$unit" >/dev/null ;;
+  reload:nginx) nginx -s reload ;;
+  start:nginx) nginx ;;
+  stop:nginx) nginx -s stop; for i in 1 2 3 4 5 6 7 8 9 10; do pgrep -x nginx >/dev/null || break; sleep 0.3; done; true ;;
+  reload:apache2|reload:httpd) $ctl graceful ;;
+  start:apache2|start:httpd) $ctl start ;;
+  stop:apache2|stop:httpd) $ctl stop; for i in 1 2 3 4 5 6 7 8 9 10; do pgrep -x "$unit" >/dev/null || break; sleep 0.3; done; true ;;
+  *) exit 1 ;;
+esac
+SHIM
+chmod +x /tmp/ep-test-ws-bin/systemctl
+export PATH=/tmp/ep-test-ws-bin:$PATH
+fi
+mkdir -p /tmp/ep-test-ws-run
+"##;
+
+    /// Run `script` (as root, when `need_root`) feeding `stdin`; returns success and stdout plus stderr.
+    fn exec(script: &str, stdin: &[u8], need_root: bool) -> (bool, String) {
+        use std::io::Write;
+        let full = format!("{PRELUDE}\n{script}");
+        let n = CALLS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let mut cmd;
+        let mut file = None;
+        if cfg!(windows) {
+            let f = std::env::temp_dir().join(format!("ep-test-{}-{n}.sh", std::process::id()));
+            std::fs::write(&f, full.replace("\r\n", "\n")).unwrap();
+            let p = f.to_string_lossy().replace('\\', "/");
+            let wsl = format!("/mnt/{}{}", p[..1].to_lowercase(), &p[2..]);
+            assert!(!wsl.contains(' '), "the temp directory must not contain spaces: {wsl}");
+            cmd = Command::new("wsl.exe");
+            cmd.args(["-u", "root", "-e", "sh", "-c", &format!("mkdir -p /tmp/ep-test-ws-run && cp {wsl} /tmp/ep-test-ws-run/s{n}.sh && sh /tmp/ep-test-ws-run/s{n}.sh; rc=$?; rm -f /tmp/ep-test-ws-run/s{n}.sh; exit $rc")]);
+            file = Some(f);
+        } else {
+            if need_root {
+                let id = Command::new("id").arg("-u").output().unwrap();
+                assert_eq!(String::from_utf8_lossy(&id.stdout).trim(), "0", "the real-server tests must run as root");
+            }
+            cmd = Command::new("sh");
+            cmd.args(["-c", &full]);
+        }
+        let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        let mut input = child.stdin.take().unwrap();
+        let data = stdin.to_vec();
+        let writer = std::thread::spawn(move || {
+            let _ = input.write_all(&data);
+        });
+        let out = child.wait_with_output().unwrap();
+        let _ = writer.join();
+        if let Some(f) = file {
+            let _ = std::fs::remove_file(f);
+        }
+        (out.status.success(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
+    }
+
+    fn root(script: &str, stdin: &[u8]) -> (bool, String) {
+        exec(script, stdin, true)
+    }
+
+    fn ok(script: &str) -> String {
+        let (good, out) = root(script, b"");
+        assert!(good, "{script}\n--> {out}");
+        out
+    }
+
+    struct Srv {
+        server: &'static str,
+        svc: &'static str,
+        dir: &'static str,
+        ext: &'static str,
+    }
+    const NGINX: Srv = Srv { server: "nginx", svc: "nginx", dir: "/etc/nginx", ext: "" };
+    const APACHE: Srv = Srv { server: "apache", svc: "apache2", dir: "/etc/apache2", ext: ".conf" };
+
+    impl Srv {
+        fn available(&self, name: &str) -> String {
+            format!("{}/sites-available/{name}{}", self.dir, self.ext)
+        }
+        fn enabled(&self, name: &str) -> String {
+            format!("{}/sites-enabled/{name}{}", self.dir, self.ext)
+        }
+        fn check(&self) -> &'static str {
+            if self.server == "nginx" { "nginx -t" } else { "apache2ctl configtest" }
+        }
+        /// The check the app passes to a save.
+        fn save_check(&self) -> String {
+            web_check(self.server).unwrap().unwrap()
+        }
+        fn apply(&self) -> String {
+            web_apply(service_units(self.server), false)
+        }
+        /// Stop both servers and delete everything this suite may have left (only names starting ep-test).
+        fn clean(&self) {
+            self.wipe();
+            self.prepare();
+        }
+        /// Off port 80 the distribution's own default sites and `Listen` lines are put aside (and put back by `restore`).
+        fn prepare(&self) {
+            if port() == 80 {
+                return;
+            }
+            ok(&format!(
+                r#"mkdir -p /etc/nginx/ep-test-ws-aside /etc/apache2/ep-test-ws-aside
+[ -L /etc/nginx/sites-enabled/default ] && mv /etc/nginx/sites-enabled/default /etc/nginx/ep-test-ws-aside/default
+[ -L /etc/apache2/sites-enabled/000-default.conf ] && mv /etc/apache2/sites-enabled/000-default.conf /etc/apache2/ep-test-ws-aside/000-default.conf
+if [ -f /etc/apache2/ports.conf ]; then
+  [ -f /etc/apache2/ports.conf.ep-test-ws-bak ] || cp -p /etc/apache2/ports.conf /etc/apache2/ports.conf.ep-test-ws-bak
+  sed -E 's/^([[:space:]]*Listen[[:space:]]+)80$/\1{p}/; s/^([[:space:]]*Listen[[:space:]]+)443$/\1{t}/' /etc/apache2/ports.conf.ep-test-ws-bak > /etc/apache2/ports.conf
+fi
+true"#,
+                p = port(),
+                t = tls_port()
+            ));
+        }
+        fn restore(&self) {
+            ok(r#"[ -L /etc/nginx/ep-test-ws-aside/default ] && mv /etc/nginx/ep-test-ws-aside/default /etc/nginx/sites-enabled/default
+[ -L /etc/apache2/ep-test-ws-aside/000-default.conf ] && mv /etc/apache2/ep-test-ws-aside/000-default.conf /etc/apache2/sites-enabled/000-default.conf
+[ -f /etc/apache2/ports.conf.ep-test-ws-bak ] && mv /etc/apache2/ports.conf.ep-test-ws-bak /etc/apache2/ports.conf
+rmdir /etc/nginx/ep-test-ws-aside /etc/apache2/ep-test-ws-aside 2>/dev/null
+rm -rf /tmp/ep-test-ws-mods /tmp/ep-test-ws-run /tmp/ep-test-ws-bin /tmp/ep-test-ws-calls
+true"#);
+        }
+        fn wipe(&self) {
+            ok(&format!("EP_PORT={}\n{}", port(), r#"systemctl stop nginx >/dev/null 2>&1 || true
+systemctl stop apache2 >/dev/null 2>&1 || true
+pkill -x nginx >/dev/null 2>&1 || true; pkill -x apache2 >/dev/null 2>&1 || true; pkill -x httpd >/dev/null 2>&1 || true
+for d in /etc/nginx /etc/apache2; do
+  rm -f "$d"/sites-enabled/ep-test* "$d"/sites-available/ep-test* "$d"/sites-available/.ep-test* "$d"/sites-enabled/.ep-test* "$d"/.edgepane-stage.* "$d"/conf.d/ep-test*
+  for a in "$d"/.edgepane-site-*; do [ -d "$a" ] && grep -q ep-test "$a/original" 2>/dev/null && rm -rf "$a"; done
+done
+rm -rf /var/www/edgepane/ep-test* /etc/ep-test /tmp/ep-test-ws-run/* /tmp/ep-test-ws-calls
+rmdir /var/www/edgepane 2>/dev/null || true
+if [ -f /tmp/ep-test-ws-mods ]; then for f in /etc/apache2/mods-enabled/*; do b=$(basename "$f"); grep -qx "$b" /tmp/ep-test-ws-mods || rm -f "$f"; done; fi
+for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do ss -ltn 2>/dev/null | grep -q ":$EP_PORT " || break; sleep 0.5; done
+true"#));
+            // remember which Apache modules were on before the suite touched anything
+            ok("[ -f /tmp/ep-test-ws-mods ] || ls /etc/apache2/mods-enabled > /tmp/ep-test-ws-mods 2>/dev/null || true");
+        }
+        fn read(&self, path: &str) -> String {
+            ok(&format!("cat {}", sq(path)))
+        }
+        fn stop(&self) {
+            ok(&format!("systemctl stop {} >/dev/null 2>&1 || true; pkill -x {} >/dev/null 2>&1 || true", self.svc, self.svc));
+        }
+    }
+
+    /// Runs `body` and always cleans up after it, passing a failure on.
+    fn guarded(s: &Srv, body: impl FnOnce() + std::panic::UnwindSafe) {
+        s.clean();
+        let res = std::panic::catch_unwind(body);
+        s.wipe();
+        s.restore();
+        if let Err(e) = res {
+            std::panic::resume_unwind(e);
+        }
+    }
+
+    fn new_site(server: &str, name: &str, domain: &str, kind: &str, allow: Option<&str>) -> NewSite {
+        serde_json::from_value(serde_json::json!({ "server": server, "name": name, "domain": domain, "kind": kind, "port": 3100, "allowIp": allow })).unwrap()
+    }
+
+    fn create(s: &Srv, name: &str, domain: &str, kind: &str, allow: Option<&str>, pre: &str, tweak: impl Fn(String) -> String) -> (bool, String) {
+        let site = new_site(s.server, name, domain, kind, allow);
+        let dir = format!("{PROJECTS_ROOT}/{name}");
+        let conf = on_port(tweak(if s.server == "nginx" { nginx_conf(&site, &dir) } else { apache_conf(&site, &dir) }));
+        let script = create_script(&site, name, &dir, &dir, false).replace("@B64@", &b64(&conf));
+        root(&format!("{pre}\n{script}"), b"")
+    }
+
+    /// The HTTP status and the whole response for a request to the local server.
+    fn get(host: &str, from: Option<&str>, tls: bool) -> (u16, String) {
+        let iface = from.map(|f| format!("--interface {f}")).unwrap_or_default();
+        let (p, t) = (port(), tls_port());
+        let url = if tls { format!("-k --resolve {host}:{t}:127.0.0.1 https://{host}:{t}/") } else { format!("-H 'Host: {host}' http://127.0.0.1:{p}/") };
+        let (_, out) = root(&format!("curl -s -i -m 8 {iface} {url}"), b"");
+        let code = out.lines().next().and_then(|l| l.split_whitespace().nth(1)).and_then(|c| c.parse().ok()).unwrap_or(0);
+        (code, out)
+    }
+    /// Whether `host` is answered by the site called `name` (a name no site has falls to the server's first site, so the
+    /// body has to say whose it is).
+    fn served(host: &str, name: &str) -> bool {
+        let (code, body) = get(host, None, false);
+        code == 200 && body.contains(&format!("<h1>{name}</h1>"))
+    }
+
+    /// Saves through the same script the app uses, with the check and reload the app passes.
+    fn save(s: &Srv, files: Vec<FileEdit>) -> (bool, String) {
+        let script = checked_script(&files, Some(&s.save_check()), Some(&s.apply()));
+        root(&script, &save_payload(&files))
+    }
+    fn edit(path: &str, content: &str, expected: &str) -> FileEdit {
+        FileEdit { path: path.into(), content: content.into(), expected: Some(expected.into()), temp_link: None }
+    }
+    fn break_config(s: &Srv, text: &str) -> String {
+        let broken = if s.server == "nginx" { text.replacen("server {", "server {\n    bogus_directive on;", 1) } else { text.replace("</VirtualHost>", "") };
+        assert_ne!(broken, text);
+        broken
+    }
+
+    #[test]
+    #[ignore = "real nginx and Apache as root; EDGEPANE_TEST_REAL_SERVERS=1"]
+    fn real_nginx_site_lifecycle() {
+        let Some(_g) = gate() else { return };
+        guarded(&NGINX, || lifecycle(&NGINX));
+    }
+    #[test]
+    #[ignore = "real nginx and Apache as root; EDGEPANE_TEST_REAL_SERVERS=1"]
+    fn real_apache_site_lifecycle() {
+        let Some(_g) = gate() else { return };
+        guarded(&APACHE, || lifecycle(&APACHE));
+    }
+
+    fn lifecycle(s: &Srv) {
+        let (a, a_host) = ("ep-test-a", "ep-test-a.test");
+        // a site that sorts first answers every name no other site has, so "not served" can be told from "served"
+        let (good, out) = create(s, "ep-test-0", "ep-test-0.test", "static", None, "", |c| c);
+        assert!(good, "{out}");
+        // create: a static site, then a free-address site limited to 127.0.0.1
+        let (good, out) = create(s, a, a_host, "static", None, "", |c| c);
+        assert!(good && out.contains("Done."), "{out}");
+        assert!(served(a_host, a), "a created site is served");
+        let b_host = "ep-test-b.127-0-0-1.sslip.io";
+        let (good, out) = create(s, "ep-test-b", b_host, "static", Some("127.0.0.1"), "", |c| c);
+        assert!(good, "{out}");
+        let (code, resp) = get(b_host, None, false);
+        assert_eq!(code, 200, "{resp}");
+        assert!(resp.to_ascii_lowercase().contains("x-robots-tag: noindex, nofollow"), "the robots header is sent: {resp}");
+        assert_eq!(get(b_host, Some("127.0.0.2"), false).0, 403, "another address is refused by the access block");
+        // changing the access (as site_access does) flips who is let in
+        let b_file = s.enabled("ep-test-b");
+        let old = s.read(&b_file);
+        let new = apply_access(s.server, &old, Some("127.0.0.2")).unwrap();
+        let (good, out) = save(s, vec![edit(&b_file, &new, &old)]);
+        assert!(good, "{out}");
+        assert_eq!(get(b_host, None, false).0, 403);
+        assert_eq!(get(b_host, Some("127.0.0.2"), false).0, 200);
+        let old = new;
+        let new = apply_access(s.server, &old, None).unwrap();
+        let (good, out) = save(s, vec![edit(&b_file, &new, &old)]);
+        assert!(good, "{out}");
+        assert_eq!(get(b_host, Some("127.0.0.2"), false).0, 200, "open to everyone again");
+
+        // alias: add, serve, promote, remove
+        let a_file = s.enabled(a);
+        let old = s.read(&a_file);
+        let added = add_alias(s.server, &old, a_host, "ep-test-a2.test").unwrap();
+        let (good, out) = save(s, vec![edit(&a_file, &added, &old)]);
+        assert!(good, "{out}");
+        assert!(served("ep-test-a2.test", a) && served(a_host, a));
+        let names = parse_site(s.server, &added).unwrap().domains;
+        let promoted = edit_aliases(s.server, &added, &names, "ep-test-a2.test", "primary").unwrap();
+        let (good, out) = save(s, vec![edit(&a_file, &promoted, &added)]);
+        assert!(good, "{out}");
+        let names = parse_site(s.server, &promoted).unwrap().domains;
+        let removed = edit_aliases(s.server, &promoted, &names, a_host, "remove").unwrap();
+        let (good, out) = save(s, vec![edit(&a_file, &removed, &promoted)]);
+        assert!(good, "{out}");
+        assert!(served("ep-test-a2.test", a));
+        assert!(!served(a_host, a), "a removed alias is no longer served");
+        let (good, out) = save(s, vec![edit(&a_file, &old, &removed)]);
+        assert!(good, "{out}");
+        assert!(served(a_host, a));
+
+        // a broken save is refused, rolled back, and the site keeps being served
+        let broken = break_config(s, &old);
+        let (good, out) = save(s, vec![edit(&a_file, &broken, &old)]);
+        assert!(!good && out.contains("validation failed"), "{out}");
+        assert_eq!(s.read(&a_file), old, "the previous configuration is back");
+        assert!(served(a_host, a));
+
+        // switch off and on
+        let toggle = |enable: bool| root(&format!("{}exit 0\n", toggle_script(s.svc, s.server, s.check(), &[format!("{a}{}", s.ext)], enable)), b"");
+        let (good, out) = toggle(false);
+        assert!(good, "{out}");
+        assert!(!served(a_host, a), "a disabled site is not served");
+        // editing a disabled site: proved good without ever linking it in, and a bad edit is refused
+        let avail = s.available(a);
+        let cur = s.read(&avail);
+        let logger = "ln() { echo \"ln $*\" >> /tmp/ep-test-ws-calls; command ln \"$@\"; }\n";
+        let mut fe = edit(&avail, &add_alias(s.server, &cur, a_host, "ep-test-a3.test").unwrap(), &cur);
+        fe.temp_link = Some((avail.clone(), s.enabled(a)));
+        let script = format!("{logger}{}", checked_script(std::slice::from_ref(&fe), Some(&s.save_check()), Some(&s.apply())));
+        let (good, out) = root(&script, &save_payload(&[fe]));
+        assert!(good, "{out}");
+        assert!(s.read(&avail).contains("ep-test-a3.test"));
+        assert!(!ok("cat /tmp/ep-test-ws-calls 2>/dev/null || true").contains("ep-test"), "a disabled site is tested without being linked in");
+        assert!(!served("ep-test-a3.test", a), "and stays off");
+        let before = s.read(&avail);
+        let mut bad = edit(&avail, &break_config(s, &before), &before);
+        bad.temp_link = Some((avail.clone(), s.enabled(a)));
+        let script = checked_script(std::slice::from_ref(&bad), Some(&s.save_check()), Some(&s.apply()));
+        let (good, out) = root(&script, &save_payload(&[bad]));
+        assert!(!good && out.contains("validation failed"), "{out}");
+        assert_eq!(s.read(&avail), before);
+        assert!(ok(&format!("[ ! -e {} ] && echo none", sq(&s.enabled(a)))).contains("none"), "no link is left");
+        let (good, out) = toggle(true);
+        assert!(good, "{out}");
+        assert!(served(a_host, a) && served("ep-test-a3.test", a), "switched back on");
+
+        // delete and restore
+        let current = s.read(&a_file);
+        let (good, out) = root(&deletion_script(&[(a_file.as_str(), current.as_str())]).unwrap(), b"");
+        assert!(good, "{out}");
+        assert!(!served(a_host, a), "a deleted site is gone");
+        let archive = out.lines().rev().find(|l| l.contains("/.edgepane-site-")).unwrap().trim().trim_end_matches("/config").to_string();
+        assert!(ok(&format!("[ -f {}/config ] && echo yes", sq(&archive))).contains("yes"));
+        let domains = parse_site(s.server, &current).unwrap().domains;
+        let (_, _, test) = deletion_target(&a_file).unwrap();
+        let (good, out) = root(&restore_script(&archive, &a_file, &domains, &[], SITE_GLOBS, test, &s.apply(), stage_fn(s.server)), b"");
+        assert!(good, "{out}");
+        assert!(served(a_host, a), "a restored site is served again");
+        assert_eq!(s.read(&a_file), current);
+        assert!(ok(&format!("[ ! -e {} ] && echo gone", sq(&archive))).contains("gone"), "the archive is used up");
+
+        // a stopped server saves without being started
+        s.stop();
+        let old = s.read(&a_file);
+        let new = add_alias(s.server, &old, a_host, "ep-test-a4.test").unwrap();
+        let (good, out) = save(s, vec![edit(&a_file, &new, &old)]);
+        assert!(good && out.contains(NOT_RUNNING), "{out}");
+        assert!(s.read(&a_file).contains("ep-test-a4.test"));
+        let (_, up) = root(&format!("systemctl is-active -q {} && echo up || echo down", s.svc), b"");
+        assert!(up.contains("down"), "the server was left stopped: {up}");
+        // and a stopped server does not stop a site from being deleted either
+        let current = s.read(&a_file);
+        let (good, out) = root(&deletion_script(&[(a_file.as_str(), current.as_str())]).unwrap(), b"");
+        assert!(good, "{out}");
+    }
+
+    #[test]
+    #[ignore = "real nginx and Apache as root; EDGEPANE_TEST_REAL_SERVERS=1"]
+    fn real_atomic_save_survives_concurrent_reloads() {
+        let Some(_g) = gate() else { return };
+        for s in [&NGINX, &APACHE] {
+            guarded(s, || {
+                let (good, out) = create(s, "ep-test-c", "ep-test-c.test", "static", None, "", |c| c);
+                assert!(good, "{out}");
+                let f = s.enabled("ep-test-c");
+                let one = s.read(&f);
+                let two = add_alias(s.server, &one, "ep-test-c.test", "ep-test-c2.test").unwrap();
+                let mut setup = String::new();
+                for (tag, from, to) in [("ab", &one, &two), ("ba", &two, &one)] {
+                    let files = [edit(&f, to, from)];
+                    let script = checked_script(&files, Some(&s.save_check()), Some(&s.apply()));
+                    setup += &format!(
+                        "echo {} | base64 -d > /tmp/ep-test-ws-run/{tag}.sh\necho {} | base64 -d > /tmp/ep-test-ws-run/{tag}.in\n",
+                        b64(&script),
+                        b64(&String::from_utf8(save_payload(&files)).unwrap())
+                    );
+                }
+                let run = format!(
+                    r#"{setup}
+( for i in $(seq 1 60); do curl -s -o /dev/null -w '%{{http_code}}\n' -m 8 -H 'Host: ep-test-c.test' http://127.0.0.1:{port}/; done > /tmp/ep-test-ws-run/codes ) &
+c=$!
+( for i in $(seq 1 25); do systemctl reload {svc} >/dev/null 2>&1; sleep 0.2; done ) &
+r=$!
+bad=0
+for i in 1 2 3 4 5 6; do
+  sh /tmp/ep-test-ws-run/ab.sh < /tmp/ep-test-ws-run/ab.in >/tmp/ep-test-ws-run/o1 2>&1 || {{ bad=1; cat /tmp/ep-test-ws-run/o1; }}
+  sh /tmp/ep-test-ws-run/ba.sh < /tmp/ep-test-ws-run/ba.in >/tmp/ep-test-ws-run/o2 2>&1 || {{ bad=1; cat /tmp/ep-test-ws-run/o2; }}
+done
+wait $c $r
+echo "saves_failed=$bad"
+sort /tmp/ep-test-ws-run/codes | uniq -c
+"#,
+                    svc = s.svc,
+                    port = port()
+                );
+                let out = ok(&run);
+                assert!(out.contains("saves_failed=0"), "{out}");
+                let counts: Vec<&str> = out.lines().filter(|l| l.trim_start().chars().next().map_or(false, |c| c.is_ascii_digit())).collect();
+                assert!(counts.len() == 1 && counts[0].trim().ends_with("200"), "every request during the saves and reloads was answered: {out}");
+                assert_eq!(s.read(&f), one, "the file ends whole");
+            });
+        }
+    }
+
+    #[test]
+    #[ignore = "real nginx and Apache as root; EDGEPANE_TEST_REAL_SERVERS=1"]
+    fn real_an_untested_file_is_never_put_where_the_server_reads_it() {
+        let Some(_g) = gate() else { return };
+        for s in [&NGINX, &APACHE] {
+            guarded(s, || {
+                let name = "ep-test-k";
+                let host = "ep-test-k.test";
+                let calls = "mv() { echo \"mv $*\" >> /tmp/ep-test-ws-calls; command mv \"$@\"; }\nln() { echo \"ln $*\" >> /tmp/ep-test-ws-calls; command ln \"$@\"; }\n";
+                // a configuration the server rejects: refused, and neither moved into place nor linked
+                let (good, out) = create(s, name, host, "static", None, calls, |c| break_config(s, &c));
+                assert!(!good, "{out}");
+                let log = ok("cat /tmp/ep-test-ws-calls 2>/dev/null || true");
+                assert!(!log.contains(name), "nothing was moved or linked under the site's name: {log}");
+                let listing = ok(&format!("ls -A {d}/sites-enabled {d}/sites-available", d = s.dir));
+                assert!(!listing.contains(name), "nothing is left behind: {listing}");
+                // a kill (which no trap can catch) while the server is testing the staged file leaves nothing live
+                let killer = if s.server == "nginx" {
+                    "nginx() { case \"$1\" in -V) command nginx \"$@\" ;; *) kill -9 $$ ;; esac; }\n"
+                } else {
+                    "apache2ctl() { case \"$1\" in -V) command apache2ctl \"$@\" ;; *) kill -9 $$ ;; esac; }\n"
+                };
+                let (good, _) = create(s, name, host, "static", None, killer, |c| c);
+                assert!(!good, "the script was killed");
+                let listing = ok(&format!("ls -A {d}/sites-enabled {d}/sites-available", d = s.dir));
+                assert!(!listing.lines().any(|l| l.starts_with(name)), "no file with the site's name exists: {listing}");
+                let (good, out) = root(&format!("{} 2>&1", s.check()), b"");
+                assert!(good, "the server's configuration is still valid after the kill: {out}");
+                s.clean();
+                // when the layout cannot be staged, the old order (in place, test, take out) still creates the site
+                let site = new_site(s.server, name, host, "static", None);
+                let dir = format!("{PROJECTS_ROOT}/{name}");
+                let conf = on_port(if s.server == "nginx" { nginx_conf(&site, &dir) } else { apache_conf(&site, &dir) });
+                let script = create_script(&site, name, &dir, &dir, false).replace("@B64@", &b64(&conf)).replace("\nstage_test() {", "\nstage_test_real() {");
+                let (good, out) = root(&format!("stage_test() {{ return 2; }}\n{script}"), b"");
+                assert!(good, "{out}");
+                assert!(served(host, name), "the fallback path serves the site");
+            });
+        }
+    }
+
+    #[test]
+    #[ignore = "real nginx and Apache as root; EDGEPANE_TEST_REAL_SERVERS=1"]
+    fn real_a_two_file_certbot_style_site_is_deleted_and_restored_together() {
+        let Some(_g) = gate() else { return };
+        for s in [&NGINX, &APACHE] {
+            guarded(s, || pair_steps(s));
+        }
+    }
+
+    fn pair_steps(s: &Srv) {
+        let host = "ep-test-le.test";
+        let (n80, n443) = ("ep-test-le", "ep-test-le-le-ssl");
+        let tls = tls_port();
+        let p = port();
+        let (c80, c443) = if s.server == "nginx" {
+            (
+                format!("server {{\n    listen {p};\n    server_name {host};\n    return 301 https://$host$request_uri;\n}}\n"),
+                format!("server {{\n    listen {tls} ssl;\n    server_name {host};\n    root /var/www/edgepane/ep-test-le;\n    ssl_certificate /etc/ep-test/c.pem;\n    ssl_certificate_key /etc/ep-test/k.pem;\n    # managed by Certbot\n    location / {{ try_files $uri $uri/index.html =404; }}\n}}\n"),
+            )
+        } else {
+            (
+                format!("<VirtualHost *:{p}>\n    ServerName {host}\n    Redirect permanent / https://{host}/\n</VirtualHost>\n"),
+                format!("<VirtualHost *:{tls}>\n    ServerName {host}\n    DocumentRoot /var/www/edgepane/ep-test-le\n    <Directory /var/www/edgepane/ep-test-le>\n        Require all granted\n    </Directory>\n    SSLEngine on\n    SSLCertificateFile /etc/ep-test/c.pem\n    SSLCertificateKeyFile /etc/ep-test/k.pem\n    # managed by Certbot\n</VirtualHost>\n"),
+            )
+        };
+        let mut setup = String::from("mkdir -p /etc/ep-test /var/www/edgepane/ep-test-le\necho '<h1>Your site is live</h1>' > /var/www/edgepane/ep-test-le/index.html\nchmod -R a+rX /var/www/edgepane\nopenssl req -x509 -newkey rsa:2048 -nodes -keyout /etc/ep-test/k.pem -out /etc/ep-test/c.pem -days 2 -subj /CN=ep-test-le.test >/dev/null 2>&1\nchmod 644 /etc/ep-test/k.pem\n");
+        if s.server == "apache" {
+            setup += "a2enmod ssl >/dev/null 2>&1\n";
+        }
+        ok(&setup);
+        for (name, text) in [(n80, &c80), (n443, &c443)] {
+            ok(&format!("echo {} | base64 -d > {a}\nln -s {a} {e}", b64(text), a = sq(&s.available(name)), e = sq(&s.enabled(name))));
+        }
+        // both files pass the server's own test, and the pair is read as one website
+        let (good, out) = root(&format!("{} 2>&1", s.check()), b"");
+        assert!(good, "{out}");
+        let (p80, p443) = (parse_site(s.server, &c80).unwrap(), parse_site(s.server, &c443).unwrap());
+        assert_eq!(p80.domains, p443.domains);
+        ok(&format!("systemctl start {}", s.svc));
+        let (code, resp) = get(host, None, false);
+        assert_eq!(code, 301, "{resp}");
+        let (code, resp) = get(host, None, true);
+        assert_eq!(code, 200, "{resp}");
+        // retire both as one website, then bring both back
+        let (f80, f443) = (s.enabled(n80), s.enabled(n443));
+        let (t80, t443) = (s.read(&f80), s.read(&f443));
+        let (good, out) = root(&deletion_script(&[(f80.as_str(), t80.as_str()), (f443.as_str(), t443.as_str())]).unwrap(), b"");
+        assert!(good, "{out}");
+        assert_ne!(get(host, None, true).0, 200, "the whole website is off");
+        let archives = ok("for a in /etc/nginx/.edgepane-site-* /etc/apache2/.edgepane-site-*; do [ -d \"$a\" ] && grep -q ep-test \"$a/original\" && echo \"$a $(cat \"$a/original\") $(cat \"$a/group\")\"; done; true");
+        let lines: Vec<Vec<&str>> = archives.lines().map(|l| l.split_whitespace().collect()).filter(|p: &Vec<&str>| p.len() == 3).collect();
+        assert_eq!(lines.len(), 2, "{archives}");
+        assert_eq!(lines[0][2], lines[1][2], "one group");
+        let (_, _, test) = deletion_target(&f80).unwrap();
+        for l in &lines {
+            let exempt: Vec<String> = lines.iter().filter(|o| o[1] != l[1]).map(|o| o[1].to_string()).collect();
+            let (good, out) = root(&restore_script(l[0], l[1], &[host.to_string()], &exempt, SITE_GLOBS, test, &s.apply(), stage_fn(s.server)), b"");
+            assert!(good, "{out}");
+        }
+        assert_eq!(get(host, None, false).0, 301);
+        assert_eq!(get(host, None, true).0, 200, "the restored pair serves HTTPS again");
+        assert_eq!(s.read(&f80), t80);
+        assert_eq!(s.read(&f443), t443);
+    }
+
+    /// Every generated route (static, PHP, proxy; add, promote and remove an alias; plain and free address with the
+    /// access block) passes the real server's own test. Needs only the binaries (no root, no ports), finds Apache as
+    /// `apache2` or `httpd` and its modules under Debian or Red Hat paths, so it runs on Ubuntu and Rocky alike; on
+    /// Windows it goes through WSL.
+    #[test]
+    #[ignore = "requires nginx and Apache (apache2 or httpd) binaries, run explicitly in CI"]
+    fn generated_website_routes_pass_server_validation() {
+        if cfg!(not(any(target_os = "linux", windows))) {
+            return;
+        }
+        let mut routes: Vec<(String, String, String)> = Vec::new();
+        for server in ["nginx", "apache"] {
+            for kind in ["static", "php", "proxy"] {
+                for (free, allow) in [(false, None), (true, Some("198.51.100.4"))] {
+                    let domain = if free { "shop.203-0-113-7.sslip.io" } else { "shop.test" };
+                    let site = new_site(server, "shop", domain, kind, allow);
+                    let original = if server == "nginx" { nginx_conf(&site, "/var/www/ep-test-routes") } else { apache_conf(&site, "/var/www/ep-test-routes") }.replace("__SOCK__", "/run/php/test.sock");
+                    let added = add_alias(server, &original, domain, "other.test").unwrap();
+                    let names = parse_site(server, &added).unwrap().domains;
+                    let promoted = edit_aliases(server, &added, &names, "other.test", "primary").unwrap();
+                    let names = parse_site(server, &promoted).unwrap().domains;
+                    let removed = edit_aliases(server, &promoted, &names, domain, "remove").unwrap();
+                    assert_eq!(parse_site(server, &removed).unwrap().domains, ["other.test"]);
+                    for (step, route) in [("original", original), ("added", added), ("promoted", promoted), ("removed", removed)] {
+                        routes.push((server.into(), format!("{server}-{kind}-{}-{step}", if free { "free" } else { "plain" }), route));
+                    }
+                }
+            }
+        }
+        let mut script = String::from(
+            r##"W=$(mktemp -d /tmp/ep-test-routes.XXXXXX)
+bad=0
+NG=$(command -v nginx || { [ -x /usr/sbin/nginx ] && echo /usr/sbin/nginx; } || true)
+AP=$(command -v apache2 || command -v httpd || { [ -x /usr/sbin/apache2 ] && echo /usr/sbin/apache2; } || { [ -x /usr/sbin/httpd ] && echo /usr/sbin/httpd; } || true)
+MODS=
+for d in /usr/lib/apache2/modules /usr/lib64/httpd/modules /usr/lib/httpd/modules /usr/libexec/apache2; do [ -d "$d" ] && { MODS=$d; break; }; done
+[ -n "$NG" ] && [ -n "$AP" ] && [ -n "$MODS" ] || { echo "missing nginx, apache2/httpd or the Apache modules directory"; exit 3; }
+FP=/etc/nginx/fastcgi_params; [ -f "$FP" ] || FP=/dev/null
+cp "$FP" "$W/fastcgi_params" 2>/dev/null || true
+for m in mpm_event authz_core authz_host proxy proxy_http proxy_fcgi headers unixd log_config; do
+  [ -f "$MODS/mod_$m.so" ] && printf 'LoadModule %s_module %s/mod_%s.so\n' "$m" "$MODS" "$m"
+done > "$W/modules.conf"
+"##,
+        );
+        for (i, (server, label, route)) in routes.iter().enumerate() {
+            script += &format!("echo {} | base64 -d > \"$W/r{i}.conf\"\n", b64(route));
+            script += &if server == "nginx" {
+                format!(
+                    "{{ printf 'pid %s/pid;\\nerror_log stderr;\\nevents {{}}\\nhttp {{ access_log off;\\n' \"$W\"; for k in client_body proxy fastcgi uwsgi scgi; do printf '%s_temp_path %s/%s;\\n' \"$k\" \"$W\" \"$k\"; done; cat \"$W/r{i}.conf\"; printf '}}\\n'; }} > \"$W/n{i}.conf\"\n\"$NG\" -t -e stderr -p \"$W\" -c \"$W/n{i}.conf\" >\"$W/o{i}\" 2>&1 && echo 'ok {label}' || {{ bad=1; echo 'FAIL {label}'; cat \"$W/o{i}\"; cat \"$W/r{i}.conf\"; }}\n"
+                )
+            } else {
+                format!(
+                    "{{ printf 'ServerRoot %s\\nErrorLog %s/error.log\\nServerName localhost\\n' \"$W\" \"$W\"; cat \"$W/modules.conf\" \"$W/r{i}.conf\"; }} > \"$W/a{i}.conf\"\n\"$AP\" -t -f \"$W/a{i}.conf\" >\"$W/o{i}\" 2>&1 && echo 'ok {label}' || {{ bad=1; echo 'FAIL {label}'; cat \"$W/o{i}\"; cat \"$W/r{i}.conf\"; }}\n"
+                )
+            };
+        }
+        script += "rm -rf \"$W\"\n[ \"$bad\" = 0 ]\n";
+        let (good, out) = exec(&script, b"", false);
+        assert!(good, "{out}");
+        assert_eq!(out.lines().filter(|l| l.starts_with("ok ")).count(), routes.len(), "{out}");
+    }
+}
+
+#[cfg(test)]
+mod staging_order_tests {
+    use super::*;
+
+    fn before(script: &str, first: &str, second: &str) {
+        let (a, b) = (script.find(first).unwrap_or_else(|| panic!("missing {first}")), script.find(second).unwrap_or_else(|| panic!("missing {second}")));
+        assert!(a < b, "{first} must come before {second}");
+    }
+
+    fn new_site(server: &str) -> NewSite {
+        serde_json::from_value(serde_json::json!({ "server": server, "name": "shop", "domain": "shop.test", "kind": "static" })).unwrap()
+    }
+
+    #[test]
+    fn a_new_site_is_tested_while_still_a_dotfile_and_only_then_put_in_place() {
+        for server in ["nginx", "apache"] {
+            let s = create_script(&new_site(server), "shop", "/var/www/edgepane/shop", "/var/www/edgepane/shop", false);
+            super::configs::shell_test::parses(&s);
+            before(&s, "stage_test \"$T\"", "mv -- \"$T\" \"$C\"");
+            before(&s, "mv -- \"$T\" \"$C\"", "reloaded=1");
+        }
+    }
+
+    #[test]
+    fn switching_a_site_on_tests_it_before_the_link_is_made() {
+        for (service, server, check) in [("nginx", "nginx", "nginx -t"), ("apache2", "apache", "apache2ctl configtest")] {
+            let s = toggle_script(service, server, check, &["shop".to_string()], true);
+            before(&s, "stage_test \"$@\"", "ln -s --");
+            let off = toggle_script(service, server, check, &["shop".to_string()], false);
+            assert!(!off.contains("stage_test \"$@\""), "switching off has nothing new to test");
+        }
+    }
+
+    #[test]
+    fn restoring_a_site_tests_the_archive_before_it_is_linked_back() {
+        let s = restore_script("/etc/nginx/.edgepane-site-AAAAAAAA", "/etc/nginx/sites-enabled/shop", &["shop.test".into()], &[], SITE_GLOBS, "nginx -t", &web_apply("nginx", false), super::configs::stage_fn("nginx"));
+        before(&s, "stage_test \"$d/config\"", "ln -- \"$d/config\" \"$target\"");
     }
 }
