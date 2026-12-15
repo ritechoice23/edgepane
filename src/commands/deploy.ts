@@ -22,6 +22,8 @@ export const deployCommands = {
   deployTrust: (id: string, site: string, owner: string) => invoke<void>("deploy_trust", { id, site, owner }),
   /** stops a running deploy as a failed build (it goes back to the version that was running) */
   deployCancel: (id: string, site: string, owner: string) => invoke<string>("deploy_cancel", { id, site, owner }),
+  /** deploys now, or when the running deploy ends: one more deploy waits at most (a second request is merged with it). Needs a current runner. */
+  deployQueue: (id: string, job: string, site: string, owner: string) => invoke<void>("deploy_queue", { id, job, site, owner }),
   /** shows the output of the deploy that is running now */
   deployFollow: (id: string, job: string, site: string, owner: string) => invoke<void>("deploy_follow", { id, job, site, owner }),
 };
