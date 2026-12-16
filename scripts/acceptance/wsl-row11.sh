@@ -89,7 +89,9 @@ S
 }
 
 down() {
-  local left=0
+  local left=0 aside_n aside_a
+  [ -e $ST/aside-nginx ] && aside_n=1
+  [ -e $ST/aside-apache ] && aside_a=1
   [ -f $T/pebble.pid ] && kill "$(cat $T/pebble.pid)" 2>/dev/null
   # only these two services, and only because `up` found them stopped
   if [ -d $T ]; then
@@ -101,8 +103,9 @@ down() {
     rm -f /etc/cron.d/certbot-renew.ep-test-aside
     # Apache modules certbot's plugin switched on (ssl, socache_shmcb, rewrite...)
     for m in /etc/apache2/mods-enabled/*; do [ -e "$m" ] || [ -L "$m" ] || continue; grep -qx "$(basename "$m")" $ST/mods-before 2>/dev/null || rm -f "$m"; done
-    [ -e $T/aside/nginx-default ] && mv $T/aside/nginx-default /etc/nginx/sites-enabled/default
-    [ -e $T/aside/apache-default ] && mv $T/aside/apache-default /etc/apache2/sites-enabled/000-default.conf
+    # -L, not -e: Apache's link is relative and dangles once it is moved aside
+    [ -L $T/aside/nginx-default ] && mv $T/aside/nginx-default /etc/nginx/sites-enabled/default
+    [ -L $T/aside/apache-default ] && mv $T/aside/apache-default /etc/apache2/sites-enabled/000-default.conf
     [ -f $T/aside/ports.conf ] && cp -p $T/aside/ports.conf /etc/apache2/ports.conf
     # the Pebble account certbot registered, and the option files certbot wrote that were not there before
     for d in /etc/letsencrypt/accounts/*; do [ -d "$d" ] && ! grep -qx "$d" $ST/accounts-before 2>/dev/null && rm -rf "$d"; done
@@ -113,7 +116,8 @@ down() {
   [ -e $T ] && left=$((left+1))
   ls /etc/letsencrypt/live 2>/dev/null | grep -q '^ep-cert' && left=$((left+1))
   ls /etc/nginx/sites-available/ep-test* /etc/apache2/sites-available/ep-test-cb* 2>/dev/null | grep -q . && left=$((left+1))
-  [ -L /etc/nginx/sites-enabled/default ] || [ ! -e /etc/nginx/sites-available/default ] || left=$((left+1))
+  [ -z "$aside_n" ] || [ -L /etc/nginx/sites-enabled/default ] || left=$((left+1))
+  [ -z "$aside_a" ] || [ -L /etc/apache2/sites-enabled/000-default.conf ] || left=$((left+1))
   echo "accounts and state folders left over: $left"
 }
 
