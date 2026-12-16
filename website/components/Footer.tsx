@@ -14,6 +14,7 @@ export function Footer() {
       <div className="container footer-in">
         <p>MIT licensed. Built by <a href={AUTHOR_URL} target="_blank" rel="noopener">{AUTHOR}</a>.</p>
         <nav aria-label="Footer">
+          <a href="/blog">Blog</a>
           {LINKS.map(([label, href]) => (
             <a key={label} href={href} target="_blank" rel="noopener">{label}</a>
           ))}

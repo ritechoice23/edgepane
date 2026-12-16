@@ -36,12 +36,13 @@ export const DESCRIPTION =
   "A desktop for your Linux servers. Manage files, logs, websites, databases, Docker and Kubernetes over SSH, with changes validated first and every edit recoverable.";
 
 export const NAV = [
-  { href: "#task", label: "How it works" },
-  { href: "#apps", label: "Apps" },
-  { href: "#servers", label: "Servers" },
-  { href: "#agents", label: "AI agents" },
-  { href: "#yours", label: "Yours to keep" },
-  { href: "#faq", label: "FAQ" },
+  { href: "/#task", label: "How it works" },
+  { href: "/#apps", label: "Apps" },
+  { href: "/#servers", label: "Servers" },
+  { href: "/#agents", label: "AI agents" },
+  { href: "/#yours", label: "Yours to keep" },
+  { href: "/#faq", label: "FAQ" },
+  { href: "/blog", label: "Blog" },
 ];
 
 export const APPS: { name: string; blurb: string }[] = [
@@ -107,3 +108,6 @@ export const OWNERSHIP: [string, string][] = [
   ["Your data stays on your PC", "Saved servers, the vault, host keys, the audit log and metric history live in a folder on your computer, ~/EdgePane by default."],
   ["Leave any time", "Your servers stay yours and keep running without EdgePane. Remove deploy setup deletes what automatic deployments added, and leaves your code and website alone."],
 ];
+
+/** Absolute URL for a site path such as "/blog". */
+export const abs = (path: string) => `${SITE_URL}${path}`;

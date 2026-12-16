@@ -16,7 +16,7 @@ export function Nav() {
         </nav>
         <div className="header-cta">
           <a className="btn btn-sm btn-secondary" href={REPO} target="_blank" rel="noopener">GitHub</a>
-          <a className="btn btn-sm btn-primary" href="#download">Download</a>
+          <a className="btn btn-sm btn-primary" href="/#download">Download</a>
         </div>
       </div>
     </header>
