@@ -1573,15 +1573,83 @@ pub async fn site_access(state: State<'_, AppState>, id: String, file: String, p
     result
 }
 
-/// Whether a deployment serves what this website's configuration forwards to or serves.
+/// Whether a deployment serves what this website's configuration forwards to or serves. A site that builds releases is
+/// served from its `current` link, and one that has just been switched over still names the code folder until its
+/// configuration is pointed at the link, so either is the same website.
 fn deployment_route_matches(spec: &crate::sitedeploy::DeploySpec, kind: &str, port: Option<u16>, root: &str) -> bool {
-    let folder = std::path::PathBuf::from(crate::sitedeploy::work_dir(spec)).join(&spec.publish_dir);
+    let folders = [crate::sitedeploy::work_dir(spec), crate::sitedeploy::live_dir(spec)].map(|f| std::path::PathBuf::from(f).join(&spec.publish_dir));
+    let on = |root: &str| folders.iter().any(|f| *f == std::path::PathBuf::from(root));
     match spec.serve.as_str() {
         "process" | "container" => kind == "proxy" && port.is_some() && spec.port == port,
-        "static" => kind == "static" && folder == std::path::PathBuf::from(root),
-        "php-fpm" => kind == "php" && folder == std::path::PathBuf::from(root),
+        "static" => kind == "static" && on(root),
+        "php-fpm" => kind == "php" && on(root),
         _ => false,
     }
+}
+
+/// `text` with every use of the folder `from` (and of what is inside it) changed to `to`; nothing when `from` is not in it.
+/// Only whole path names count: `/var/www/shop` is not found inside `/var/www/shop-old` or `/var/www/shop2`.
+pub(crate) fn retarget_paths(text: &str, from: &str, to: &str) -> Option<String> {
+    let (from, to) = (from.trim_end_matches('/'), to.trim_end_matches('/'));
+    if from.is_empty() || to.is_empty() {
+        return None;
+    }
+    let (mut out, mut i, mut hit) = (String::with_capacity(text.len() + 64), 0, false);
+    while let Some(pos) = text[i..].find(from) {
+        let (s, e) = (i + pos, i + pos + from.len());
+        let before = s == 0 || matches!(text.as_bytes()[s - 1], b' ' | b'\t' | b'"' | b'\'' | b'=' | b'\n');
+        let after = e >= text.len() || matches!(text.as_bytes()[e], b'/' | b';' | b'"' | b'\'' | b' ' | b'\t' | b'>' | b'\n' | b'\r' | b')');
+        out.push_str(&text[i..s]);
+        if before && after {
+            out.push_str(to);
+            hit = true;
+        } else {
+            out.push_str(&text[s..e]);
+        }
+        i = e;
+    }
+    out.push_str(&text[i..]);
+    hit.then_some(out)
+}
+
+/// Point a website at another folder for the same files, such as the `current` link of its releases. Every file of the
+/// website changes together; the configuration is tested before it is swapped in and put back if the server refuses it.
+#[tauri::command]
+pub async fn site_retarget(state: State<'_, AppState>, id: String, file: String, primary: String, from: String, to: String) -> Res<ApplyResult> {
+    let (server, _, _) = deletion_target(&file)?;
+    for p in [&from, &to] {
+        if !p.starts_with('/') || p.len() < 2 || !valid_path(p) {
+            return Err("The folder has invalid characters".into());
+        }
+    }
+    let scan = sites_list(state.clone(), id.clone()).await?;
+    let group = website(&scan, &file)?;
+    if group[0].domains.first() != Some(&primary) {
+        return Err("Primary address changed. Refresh and try again.".into());
+    }
+    let c = conn(&state, &id)?;
+    if c.acting().is_some() {
+        return Err("Reset the selected account before changing the website.".into());
+    }
+    let mut texts = Vec::new();
+    let mut any = false;
+    for member in &group {
+        let old = read_conf_file(&c, &member.file).await?;
+        match retarget_paths(&old, &from, &to) {
+            Some(updated) => {
+                any = true;
+                texts.push((old, updated));
+            }
+            None => texts.push((old.clone(), old)),
+        }
+    }
+    if !any {
+        return Err(format!("The website's configuration does not use {from}, so there is nothing to change."));
+    }
+    let _ = server;
+    let result = save_website(&state, &id, &c, &group, texts, "before pointing the website at another folder").await;
+    crate::store::audit_for(&state, &id, "user", "websites", "Website folder changed", &file, result.is_ok(), &format!("{from} -> {to}"), None);
+    result
 }
 
 /// Tie a website that was set up by hand to a deployment: the configuration gets the marker EdgePane writes for sites
@@ -2346,6 +2414,35 @@ mod website_tests {
     }
 
     #[test]
+    fn a_site_is_pointed_at_its_current_link_and_back_by_whole_path_names_only() {
+        let (code, live) = ("/var/www/shop", "/var/www/shop-releases/current");
+        let nginx = "server {\n    root /var/www/shop/dist;\n    location /old { alias /var/www/shop-old/x; }\n    # /var/www/shop2 is another site\n    access_log /var/log/shop.log;\n}\n";
+        let out = retarget_paths(nginx, code, live).unwrap();
+        assert!(out.contains("root /var/www/shop-releases/current/dist;"), "{out}");
+        assert!(out.contains("alias /var/www/shop-old/x;") && out.contains("/var/www/shop2 is another site"), "other folders keep their names: {out}");
+        let apache = "<VirtualHost *:80>\n    DocumentRoot \"/var/www/shop/dist\"\n    <Directory \"/var/www/shop/dist\">\n        Require all granted\n    </Directory>\n</VirtualHost>\n";
+        let out = retarget_paths(apache, code, live).unwrap();
+        assert_eq!(out.matches("/var/www/shop-releases/current/dist").count(), 2, "{out}");
+        // and back again
+        assert_eq!(retarget_paths(&retarget_paths(nginx, code, live).unwrap(), live, code).unwrap(), nginx);
+        // a trailing slash on either does not matter, and a folder the file never names is no change
+        assert!(retarget_paths(nginx, "/var/www/shop/", "/x/").unwrap().contains("root /x/dist;"));
+        assert!(retarget_paths(nginx, "/srv/other", live).is_none());
+        assert!(retarget_paths(nginx, "", live).is_none());
+    }
+
+    #[test]
+    fn a_site_built_in_releases_is_the_same_website_before_and_after_it_is_pointed_at_current() {
+        let spec = crate::sitedeploy::DeploySpec { releases: true, serve: "static".into(), publish_dir: "dist".into(), dir: "/var/www/shop".into(), ..Default::default() };
+        assert!(deployment_route_matches(&spec, "static", None, "/var/www/shop/dist"));
+        assert!(deployment_route_matches(&spec, "static", None, "/var/www/shop-releases/current/dist"));
+        assert!(!deployment_route_matches(&spec, "static", None, "/var/www/other/dist"));
+        let plain = crate::sitedeploy::DeploySpec { releases: false, ..spec };
+        assert!(deployment_route_matches(&plain, "static", None, "/var/www/shop/dist"));
+        assert!(!deployment_route_matches(&plain, "static", None, "/var/www/shop-releases/current/dist"));
+    }
+
+    #[test]
     fn restore_puts_the_file_back_and_clears_the_archive() {
         if !have_sh() {
             return;
@@ -2909,6 +3006,64 @@ sort /tmp/ep-test-ws-run/codes | uniq -c
                 let (good, out) = root(&format!("{nostage}{script}"), &save_payload(&files));
                 assert!(good, "{out}");
                 assert_eq!(s.read(&file), back);
+            });
+        }
+    }
+
+    #[test]
+    #[ignore = "real nginx and Apache as root; EDGEPANE_TEST_REAL_SERVERS=1"]
+    fn real_a_site_pointed_at_its_current_link_follows_each_switch() {
+        let Some(_g) = gate() else { return };
+        for s in [&NGINX, &APACHE] {
+            guarded(s, || {
+                let (name, host) = ("ep-test-cur", "ep-test-cur.test");
+                let base = "/var/www/edgepane/ep-test-cur-releases";
+                // two releases and a `current` link on the first, the way the runner leaves them; the site is created the
+                // ordinary way, reading its own folder
+                let pre = format!(
+                    "mkdir -p {base}/r1 {base}/r2 {base}/.done\necho '<h1>release-one</h1>' > {base}/r1/index.html\necho '<h1>release-two</h1>' > {base}/r2/index.html\nln -sfn r1 {base}/current\nchmod -R a+rX /var/www/edgepane"
+                );
+                let (good, out) = create(s, name, host, "static", None, &pre, |c| c);
+                assert!(good, "{out}");
+                ok(&format!("systemctl start {}", s.svc));
+                assert!(served(host, name), "it serves its own folder first");
+
+                // point it at the link, through the same save the app uses
+                let file = s.enabled(name);
+                let live = s.read(&file);
+                let own = format!("/var/www/edgepane/{name}");
+                let link = format!("{base}/current");
+                let moved = retarget_paths(&live, &own, &link).expect("the configuration names its folder");
+                assert!(moved.contains(&link) && !moved.contains(&format!("{own}/")) && !moved.contains(&format!("{own};")), "{moved}");
+                let (good, out) = save(s, vec![edit(&file, &moved, &live)]);
+                assert!(good, "{out}");
+                let (code, body) = get(host, None, false);
+                assert!(code == 200 && body.contains("release-one"), "served through the link: {code} {body}");
+
+                // a switch is picked up by the very next request, with no reload
+                ok(&format!("ln -sfn r2 {base}/current.new && mv -Tf {base}/current.new {base}/current"));
+                let (code, body) = get(host, None, false);
+                assert!(code == 200 && body.contains("release-two"), "after the switch: {code} {body}");
+                ok(&format!("ln -sfn r1 {base}/current.new && mv -Tf {base}/current.new {base}/current"));
+                let (code, body) = get(host, None, false);
+                assert!(code == 200 && body.contains("release-one"), "and back: {code} {body}");
+
+                // a request in flight while the link flips never sees a missing file
+                let hammer = format!(
+                    "n=0; bad=0; while [ $n -lt 200 ]; do n=$((n+1)); c=$(curl -s -o /dev/null -w '%{{http_code}}' -m 5 -H 'Host: {host}' http://127.0.0.1:{p}/); [ \"$c\" = 200 ] || bad=$((bad+1)); done; echo bad=$bad",
+                    p = port()
+                );
+                let flip = format!("i=0; while [ $i -lt 100 ]; do i=$((i+1)); t=r1; [ $((i%2)) = 0 ] && t=r2; ln -sfn $t {base}/current.new && mv -Tf {base}/current.new {base}/current; done");
+                let out = ok(&format!("( {flip} ) & {hammer}; wait"));
+                assert!(out.contains("bad=0"), "no request failed while the link was switched: {out}");
+
+                // and back to its own folder
+                let now = s.read(&file);
+                let back = retarget_paths(&now, &link, &own).unwrap();
+                let (good, out) = save(s, vec![edit(&file, &back, &now)]);
+                assert!(good, "{out}");
+                assert!(served(host, name));
+                ok(&format!("rm -rf {base}"));
             });
         }
     }

@@ -53,6 +53,22 @@ export interface DeploySpec {
   autoDeploy: boolean;
   /** minutes between checks of the repository */
   intervalMin: number;
+  /** build each deploy in its own folder and switch a `current` link to it (see liveDir); off by default */
+  releases?: boolean;
+  /** how many releases to keep, 2 to 10 */
+  keepReleases?: number;
+  /** paths inside the website that every release shares (uploads, .env), relative to its folder */
+  shared?: string[];
+}
+
+/** One kept release of a site that builds them. */
+export interface ReleaseInfo {
+  /** the folder name: <commit>-<time>-<pid> */
+  id: string;
+  sha: string;
+  at: number;
+  /** `current` names this one */
+  live: boolean;
 }
 
 export interface Pair {
@@ -159,6 +175,10 @@ export interface DeployInfo {
   /** the last automatic check that failed before changing anything */
   pollAt?: number;
   pollMessage?: string;
+  /** the complete releases still on the server, newest first (only when the site builds them) */
+  releases?: ReleaseInfo[];
+  /** the release `current` names; empty before the first release */
+  liveRelease?: string;
 }
 
 export interface DeployInput {

@@ -107,6 +107,7 @@ fn main() {
             manage::site_link_deployment,
             manage::site_address,
             manage::site_access,
+            manage::site_retarget,
             manage::paths_exist,
             manage::conf_read,
             manage::conf_live,

@@ -1,6 +1,6 @@
 import type { DeploySpec, Detected, ServeKind, Supervisor } from "../../types/deploy.ts";
-import { INTERVALS, SERVE_LABEL, SUPERVISOR_LABEL, intervalLabel } from "../../lib/deploy.ts";
-import type { ReactNode } from "react";
+import { INTERVALS, SERVE_LABEL, SUPERVISOR_LABEL, intervalLabel, releasesAllowed, releasesDir } from "../../lib/deploy.ts";
+import { useState, type ReactNode } from "react";
 import { Group, Row, Switch } from "./parts.tsx";
 
 const RUNTIMES = ["", "node", "python", "ruby", "go", "java", "dotnet", "elixir"];
@@ -25,6 +25,13 @@ interface RuntimeProps extends Props {
   adopted?: boolean;
   /** what the site needs on the server, with install buttons */
   needs?: ReactNode;
+}
+
+/** One path per line. The text is kept as typed (a new empty line must stay), and the list is what is on the lines. */
+function SharedPaths({ value, onChange }: { value: string[]; onChange: (v: string[]) => void }) {
+  const [text, setText] = useState(value.join("\n"));
+  return <textarea className="dp-wide mono" rows={3} value={text} placeholder={"storage\npublic/uploads"} aria-label="Shared paths" spellCheck={false}
+    onChange={(e) => { setText(e.target.value); onChange(e.target.value.split("\n").map((l) => l.trim()).filter(Boolean)); }} />;
 }
 
 /** The settings of one deploy as a grouped list, the way a settings pane in a desktop app looks. */
@@ -155,6 +162,25 @@ export function RuntimeSettings({ spec, onChange, setup, detected, adopted, need
         <Row name="Health check" help="An address that must answer after a deploy. Empty only checks that the service stays up.">
           <input className="dp-wide mono" value={spec.healthUrl} placeholder="http://127.0.0.1:3000/" onChange={(e) => set("healthUrl", e.target.value)} spellCheck={false} />
         </Row>
+      </Group>
+
+      <Group title="Releases" note={`Each deploy is built in its own folder under ${releasesDir(spec)} and made live by switching a link, so a failed build never touches what is running and going back is instant.`}>
+        {(() => {
+          const why = releasesAllowed(spec);
+          return <Row name="Build each deploy in its own folder" help={why ?? "Turning it on changes nothing until the next deploy."}>
+            <Switch on={!!spec.releases} disabled={!!why && !spec.releases} onChange={(v) => onChange({ ...spec, releases: v, keepReleases: spec.keepReleases || 3, shared: spec.shared ?? [] })} label="Build each deploy in its own folder" />
+          </Row>;
+        })()}
+        {spec.releases && <>
+          <Row name="Releases to keep" help="Older ones are removed after a good deploy. The live one and the one it replaced are never removed.">
+            <select value={spec.keepReleases || 3} aria-label="Releases to keep" onChange={(e) => set("keepReleases", Number(e.target.value))}>
+              {[2, 3, 4, 5, 7, 10].map((n) => <option key={n} value={n}>{n}</option>)}
+            </select>
+          </Row>
+          <Row name="Shared between releases" stack help="One path per line, inside the website folder (storage, public/uploads, .env). What the site has now is kept, and every release links to it.">
+            <SharedPaths value={spec.shared ?? []} onChange={(v) => set("shared", v)} />
+          </Row>
+        </>}
       </Group>
 
       {needs}

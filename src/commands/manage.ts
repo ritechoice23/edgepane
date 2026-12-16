@@ -26,6 +26,7 @@ export const manageCommands = {
     invoke<ApplyResult>("site_add_domain", { id, file, primary, domain, action }),
   siteAddress: (id: string, host: string) => invoke<Address>("site_address", { id, host }),
   siteAccess: (id: string, file: string, primary: string, ip: string | null) => invoke<ApplyResult>("site_access", { id, file, primary, ip }),
+  siteRetarget: (id: string, file: string, primary: string, from: string, to: string) => invoke<ApplyResult>("site_retarget", { id, file, primary, from, to }),
   siteOpen: (domain: string, ssl: boolean) => invoke<void>("site_open", { domain, ssl }),
   siteArchives: (id: string) => invoke<ArchivedSite[]>("site_archives", { id }),
   siteRestore: (id: string, archive: string) => invoke<void>("site_restore", { id, archive }),

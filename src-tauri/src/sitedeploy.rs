@@ -78,6 +78,14 @@ pub struct DeploySpec {
     pub auto_deploy: bool,
     /// minutes between checks of the repository
     pub interval_min: u32,
+    /// build every deploy in its own folder next to the code and make it live by switching a `current` link, so a build
+    /// never touches what is being served and going back is a link switch. Static sites and EdgePane's own systemd
+    /// service only.
+    pub releases: bool,
+    /// how many releases to keep (2 to 10)
+    pub keep_releases: u32,
+    /// paths inside the website folder that live outside the releases (uploads, `.env`) and are linked into each one
+    pub shared: Vec<String>,
 }
 
 impl Default for DeploySpec {
@@ -107,6 +115,9 @@ impl Default for DeploySpec {
             auto_rollback: true,
             auto_deploy: false,
             interval_min: 5,
+            releases: false,
+            keep_releases: 3,
+            shared: Vec::new(),
         }
     }
 }
@@ -118,6 +129,20 @@ pub fn work_dir(s: &DeploySpec) -> String {
     } else {
         format!("{}/{}", s.dir.trim_end_matches('/'), s.app_dir)
     }
+}
+
+/// Where a site's releases live: next to the code folder, so `git status` and `git clean` never see them.
+pub fn releases_dir(s: &DeploySpec) -> String {
+    format!("{}-releases", s.dir.trim_end_matches('/'))
+}
+
+/// The folder the running site reads: the code folder, or its `current` release when releases are on.
+pub fn live_dir(s: &DeploySpec) -> String {
+    if !s.releases {
+        return work_dir(s);
+    }
+    let base = format!("{}/current", releases_dir(s));
+    if s.app_dir.is_empty() { base } else { format!("{base}/{}", s.app_dir) }
 }
 
 /// A site id doubles as a file name, a service name and a cron file name, so keep it plain.
@@ -268,6 +293,32 @@ pub fn check_spec(mut s: DeploySpec) -> Res<DeploySpec> {
     if total > MAX_STEPS {
         return Err("The scripts are too long altogether".into());
     }
+    if s.releases {
+        if !(s.serve == "static" || (s.serve == "process" && s.supervisor == "systemd" && s.unit.is_empty())) {
+            return Err("Immutable releases work with static sites and with the service EdgePane creates. Turn them off for this site.".into());
+        }
+        if s.dir.ends_with('/') || !valid_path(&releases_dir(&s)) {
+            return Err("The code folder has invalid characters".into());
+        }
+        s.keep_releases = if s.keep_releases == 0 { 3 } else { s.keep_releases.clamp(2, 10) };
+        let mut seen: Vec<String> = Vec::new();
+        for p in std::mem::take(&mut s.shared) {
+            let p = deploy::check_subdir(&p)?;
+            if p.is_empty() || p.split('/').any(|c| c == ".." || c == "." || c.is_empty() || c == ".git") || p.contains(char::is_whitespace) {
+                return Err("A shared path is a file or folder inside the website, such as storage or .env".into());
+            }
+            if !seen.contains(&p) {
+                seen.push(p);
+            }
+        }
+        if seen.len() > 20 {
+            return Err("Share at most 20 paths between releases".into());
+        }
+        s.shared = seen;
+    } else {
+        s.keep_releases = 3;
+        s.shared.clear();
+    }
     if !valid_interval(s.interval_min) {
         return Err("Check every 1, 2, 3, 4, 5, 6, 10, 12, 15, 20 or 30 minutes, or every 1, 2, 3, 4, 6, 8, 12 or 24 hours".into());
     }
@@ -405,6 +456,11 @@ UNIT=@UNIT@
 PM2N=@PM2@
 STAGES=@STAGES@
 OUTS=@OUTS@
+REL=@REL@
+KEEP=@KEEP@
+SHARED=@SHARED@
+APPDIR=@APPDIR@
+PUBDIR=@PUBDIR@
 QUEUE=""
 @PRELUDE@
 now() { date +%s; }
@@ -939,6 +995,194 @@ health() {
   return 1
 }
 
+# ---- immutable releases (only when REL is set). Each deploy is built in its own folder next to the code and made live by
+# switching the `current` link, so a build never touches what is being served and going back is a link switch. `current`
+# points at a release folder name, or (before the first release) at the code folder itself. A release is complete once
+# its marker is in $REL/.done; one without it is what a stopped deploy left and is removed.
+rel_cur() { readlink "$REL/current" 2>/dev/null; }
+rel_ids() { ls -1 "$REL" 2>/dev/null | while read -r r; do case "$r" in [0-9a-f]*-[0-9]*-[0-9]*) [ -d "$REL/$r" ] && printf '%s\n' "$r" ;; esac; done | sort -t- -k2,2nr; }
+rel_done() { [ -f "$REL/.done/$1" ]; }
+rel_find() { want=$(printf '%.12s' "$1"); rel_ids | while read -r r; do if rel_done "$r" && [ "${r%%-*}" = "$want" ]; then printf '%s\n' "$r"; break; fi; done; }
+rel_remove() { rm -f -- "$REL/.done/${1:?}"; git worktree remove --force "$REL/$1" >/dev/null 2>&1 || rm -rf -- "$REL/$1"; }
+rel_clean() {
+  [ -n "$REL" ] && [ -d "$REL" ] || return 0
+  cur=$(rel_cur)
+  rel_ids | while read -r r; do
+    rel_done "$r" && continue
+    [ "$r" = "$cur" ] && continue
+    say "Removing the unfinished release $r."
+    rel_remove "$r"
+  done
+  git worktree prune >/dev/null 2>&1
+  return 0
+}
+rel_switch() { ln -sfn -- "$1" "$REL/current.new" && mv -Tf -- "$REL/current.new" "$REL/current"; }
+# the paths that live outside the releases: the first release keeps what the code folder has now (uploads, .env), and every
+# release gets a link to the one shared copy
+rel_share() {
+  [ -n "$SHARED" ] || return 0
+  for sp in $SHARED; do
+    src="$REL/shared/$sp"
+    mkdir -p -- "$(dirname -- "$src")" || return 1
+    if [ ! -e "$src" ] && [ ! -L "$src" ]; then
+      if [ -e "$D/${APPDIR:+$APPDIR/}$sp" ]; then cp -a -- "$D/${APPDIR:+$APPDIR/}$sp" "$src" || return 1
+      elif [ -e "$REL/$RID/${APPDIR:+$APPDIR/}$sp" ]; then cp -a -- "$REL/$RID/${APPDIR:+$APPDIR/}$sp" "$src" || return 1
+      else continue; fi
+    fi
+    tgt="$REL/$RID/${APPDIR:+$APPDIR/}$sp"
+    mkdir -p -- "$(dirname -- "$tgt")" || return 1
+    rm -rf -- "$tgt"
+    ln -s -- "$src" "$tgt" || return 1
+  done
+  return 0
+}
+# rel_make SHA: a new release folder with the code at SHA; sets RID and APP
+rel_make() {
+  mkdir -p "$REL/.done" 2>/dev/null || { say "Could not create $REL."; return 1; }
+  ep=$(now); last=$(rel_ids | head -n 1 | cut -d- -f2)
+  { [ -z "$last" ] || [ "$ep" -gt "$last" ]; } || ep=$((last + 1))
+  RID="$(printf '%.12s' "$1")-$ep-$$"
+  git worktree prune >/dev/null 2>&1
+  say "==> new release $RID"
+  git worktree add --detach "$REL/$RID" "$1" >/dev/null 2>"$ST/rel.err" || { say "Could not create the release folder: $(head -c 200 "$ST/rel.err")"; return 1; }
+  rel_share || { say "Could not link the shared paths."; return 1; }
+  APP="$REL/$RID"; [ -z "$APPDIR" ] || APP="$APP/$APPDIR"
+  export EDGEPANE_DIR="$APP"
+  return 0
+}
+# a build that produced nothing must never be switched to
+rel_published() {
+  [ -n "$PUBDIR" ] || return 0
+  if [ -d "$APP/$PUBDIR" ] && [ -n "$(ls -A "$APP/$PUBDIR" 2>/dev/null)" ]; then return 0; fi
+  say "The build did not produce $PUBDIR, so the site was not switched."
+  return 1
+}
+SWITCHED=""
+PREV_REL=""
+RID=""
+# rel_activate NAME: make a release live, restart the service on it and check it
+rel_activate() {
+  PREV_REL=$(rel_cur)
+  printf '%s\n' "$PREV_REL" > "$ST/rel.prev"
+  say "==> switching to $1"
+  rel_switch "$1" || { FAILED="switch"; return 1; }
+  SWITCHED=1
+  restart_app || { FAILED="restart"; return 1; }
+  health || { FAILED="health check"; return 1; }
+  return 0
+}
+rel_back() {
+  [ -n "$PREV_REL" ] || return 1
+  say "Switching back to the previous release..."
+  rel_switch "$PREV_REL" || return 1
+  { restart_app && health; } || return 1
+  say "The previous release is running again."
+  return 0
+}
+# keep the newest KEEP releases, and never the live one or the one it just replaced
+rel_prune() {
+  cur=$(rel_cur); n=0
+  rel_ids | while read -r r; do
+    rel_done "$r" || continue
+    n=$((n+1))
+    [ "$n" -le "$KEEP" ] && continue
+    [ "$r" = "$cur" ] && continue
+    [ "$r" = "$PREV_REL" ] && continue
+    say "Removing the old release $r."
+    rel_remove "$r"
+  done
+  git worktree prune >/dev/null 2>&1
+  return 0
+}
+# the code folder follows what is live (after a good deploy only, so it is never changed under a running site)
+rel_follow() {
+  if [ "$MODE" = rollback ]; then git reset --keep "$NEW" >/dev/null 2>&1 || say "Warning: the code folder could not be moved to $(short "$NEW")."
+  else git merge --ff-only --quiet "$NEW" >/dev/null 2>&1 || say "Warning: the code folder could not be moved to $(short "$NEW")."; fi
+}
+rel_success() {
+  PHASE=post
+  rel_follow
+  touch "$ST/verified"
+  rm -f "$ST/bad.sha" "$ST/rel.prev"
+  snapshot_wt
+  rel_prune
+  if runstage after_deploy; then record ok "$NEW" "Deployed"
+  else say "After deploy failed. Review the log."; record ok "$NEW" "Warning: after deploy failed"; fi
+  say "Done."
+  exit 0
+}
+rel_fail_flow() {
+  if [ "$FAILED" = interrupted ]; then WHY="Stopped"; say "The deploy was stopped."; else WHY="$FAILED failed"; say "The $FAILED step failed."; fi
+  runstage on_failure || true
+  RUNNING_NEW=""
+  if [ "$SWITCHED" = 1 ]; then
+    # the new release was made live and did not hold. Going back is automatic unless the person turned that off.
+    if [ "$AUTO_ROLLBACK" = 1 ] || [ "$MODE" = rollback ]; then
+      PHASE=revert
+      rel_back || { rm -f "$ST/rel.prev"; record fail "$NEW" "$WHY and going back failed too."; exit 1; }
+    else
+      RUNNING_NEW=1
+    fi
+  fi
+  rm -f "$ST/rel.prev"
+  [ -z "$RID" ] || [ -n "$RUNNING_NEW" ] || rel_remove "$RID"
+  if [ -n "$RUNNING_NEW" ]; then
+    rel_follow
+    snapshot_wt
+    printf '%s\n' "$NEW" > "$ST/bad.sha"
+    record fail "$NEW" "$WHY"
+    exit 1
+  fi
+  if [ "$MODE" = rollback ]; then
+    printf '%s\n' "$PREV" > "$ST/pinned"
+    record fail "$PREV" "Going back to $(short "$TARGET") failed ($FAILED). The version that was running is running again."
+    exit 1
+  fi
+  printf '%s\n' "$NEW" > "$ST/bad.sha"
+  if [ "$AUTO_ROLLBACK" = 1 ] && [ -n "$PREV" ]; then
+    record rolledback "$PREV" "$WHY. The previous version is running."
+  else
+    record fail "$NEW" "$WHY. The previous version is still running."
+  fi
+  exit 1
+}
+# the whole deploy in release mode: build in a new folder, then switch. Never returns.
+release_deploy() {
+  NEW=$TARGET
+  PREV_REL=$(rel_cur)
+  if [ "$MODE" = rollback ]; then
+    K=$(rel_find "$TARGET")
+    if [ -n "$K" ]; then
+      say "The release $K still exists, so going back is a switch, not a build."
+      APP="$REL/$K"; [ -z "$APPDIR" ] || APP="$APP/$APPDIR"
+      export EDGEPANE_DIR="$APP"
+      if rel_activate "$K"; then rel_success; fi
+      rel_fail_flow
+    fi
+  fi
+  rel_make "$NEW" || { FAILED="release"; rel_fail_flow; }
+  for s in $STAGES; do runstage "$s" || { FAILED="$s"; rel_fail_flow; }; done
+  rel_published || { FAILED="build"; rel_fail_flow; }
+  : > "$REL/.done/$RID"
+  rel_activate "$RID" || rel_fail_flow
+  rel_success
+}
+
+# a run that follows one that was killed starts here, once the release functions above exist
+if [ -n "$REL" ]; then
+  # a deploy killed after it switched `current` but before it finished: put the link (and the service) back
+  rp=$(cat "$ST/rel.prev" 2>/dev/null)
+  if [ -n "$rp" ] && [ "$(rel_cur)" != "$rp" ]; then
+    case "$rp" in */*) back_ok=$([ -d "$rp" ] && echo 1) ;; *) back_ok=$([ -d "$REL/$rp" ] && echo 1) ;; esac
+    if [ -n "$back_ok" ]; then
+      say "The release that was being switched to did not finish. The previous release is switched back."
+      rel_switch "$rp" && { restart_app >/dev/null 2>&1 || say "Warning: the service could not be restarted on the previous release."; }
+    fi
+  fi
+  rm -f "$ST/rel.prev"
+  rel_clean
+fi
+
 build_and_start() {
   for s in $STAGES; do runstage "$s" || { FAILED="$s"; return 1; }; done
   restart_app || { FAILED="restart"; return 1; }
@@ -958,6 +1202,7 @@ quick_back() {
 
 # the build failed: go back to what was running, and say what happened
 fail_flow() {
+  if [ -n "$REL" ]; then rel_fail_flow; fi
   if [ "$FAILED" = interrupted ]; then WHY="Stopped"; say "The deploy was stopped."; else WHY="$FAILED failed"; say "The $FAILED step failed."; fi
   runstage on_failure || true
   CUR=$(head_sha)
@@ -1023,10 +1268,12 @@ case "$MODE" in
     ;;
   stage)
     case "$ARG" in before_install|install|build|release|start|after_deploy|on_failure) ;; *) say "Unknown stage."; exit 1 ;; esac
+    [ -z "$REL" ] || APP="$REL/current${APPDIR:+/$APPDIR}"
     runstage "$ARG"
     exit $?
     ;;
   cmd)
+    [ -z "$REL" ] || APP="$REL/current${APPDIR:+/$APPDIR}"
     printf '%s' "$ARG" | base64 -d > "$ST/adhoc.sh" 2>/dev/null || { say "Could not read the command."; exit 1; }
     runfile command "$ST/adhoc.sh"
     rc=$?
@@ -1073,13 +1320,14 @@ esac
 PHASE=build
 printf '%s|%s|%s\n' "$PREV" "$TARGET" "$MODE" > "$ST/inflight"
 rm -f "$ST/poll.status"
-snap_make
+[ -n "$REL" ] || snap_make
 if [ "$MODE" = rollback ]; then
   # auto-deploy stays paused even if the rollback fails
   printf '%s\n' "$TARGET" > "$ST/pinned"
 else
   rm -f "$ST/pinned"
 fi
+if [ -n "$REL" ]; then NEW=$TARGET; release_deploy; fi
 if [ "$TARGET" != "$PREV" ]; then
   restore_artifacts
   say "Updating $(short "$PREV") -> $(short "$TARGET")"
@@ -1134,6 +1382,11 @@ pub fn run_script(s: &DeploySpec) -> String {
             ("STAGES", sq(&deploy_stages(s))),
             ("OUTS", sq(&output_dirs(s))),
             ("PRELUDE", prelude(&s.owner)),
+            ("REL", sq(&if s.releases { releases_dir(s) } else { String::new() })),
+            ("KEEP", s.keep_releases.clamp(2, 10).to_string()),
+            ("SHARED", sq(&s.shared.join(" "))),
+            ("APPDIR", sq(&s.app_dir)),
+            ("PUBDIR", sq(&s.publish_dir)),
         ],
     )
 }
@@ -1154,7 +1407,7 @@ pub fn start_script(s: &DeploySpec) -> String {
     format!(
         "#!/bin/sh\n# Written by EdgePane: how the app starts.\n{}cd {} || exit 1\n[ -f {env} ] && . {env}\nexport EDGEPANE_SITE={} EDGEPANE_STAGE=start\nRT={}\nF={}\nSHB=sh\ncase \"$(head -n 1 \"$F\")\" in '#!/bin/bash'*|'#!/usr/bin/env bash'*) command -v bash >/dev/null 2>&1 && SHB=bash ;; esac\nif [ -n \"$RT\" ] && command -v mise >/dev/null 2>&1; then exec mise exec \"$RT\" -- $SHB -e \"$F\"; else exec $SHB -e \"$F\"; fi\n",
         prelude(&s.owner),
-        sq(&work_dir(s)),
+        sq(&live_dir(s)),
         sq(&s.id),
         sq(&runtime_spec(s)),
         sq(&format!("{st}/stage-start.sh")),
@@ -1167,7 +1420,7 @@ pub fn unit_text(s: &DeploySpec) -> String {
         "# Managed by EdgePane (site {id}). Change it in the Deployments app.\n[Unit]\nDescription=EdgePane app {id}\nAfter=network.target\n\n[Service]\nType=simple\nUser={owner}\nWorkingDirectory={dir}\nExecStart=/bin/sh {st}/start.sh\nRestart=on-failure\nRestartSec=3\n\n[Install]\nWantedBy=multi-user.target\n",
         id = s.id,
         owner = s.owner,
-        dir = work_dir(s),
+        dir = live_dir(s),
         st = state_dir(&s.id),
     )
 }
@@ -1343,6 +1596,16 @@ trap 'exit 1' HUP INT TERM PIPE
         None => t += "[ -f \"$ST/env\" ] || w env 600 ''\n[ -f \"$ST/env.sh\" ] || w env.sh 600 ''\n",
     }
 
+    // releases: the folder beside the code, and `current` pointing at the code folder itself until the first release is
+    // built, so turning the mode on changes nothing a visitor can see until the next deploy
+    if s.releases {
+        let rel = sq(&releases_dir(s));
+        t += &format!(
+            "install -d -o {o} -m 755 {rel} {rel}/.done {rel}/shared\nif [ ! -e {rel}/current ] && [ ! -L {rel}/current ]; then ln -s {dir} {rel}/current; chown -h {o} {rel}/current; fi\n",
+            dir = sq(&s.dir)
+        );
+    }
+
     // the service, and the one permission the owner needs to restart it
     if s.supervisor == "systemd" {
         let unit = unit_name(s);
@@ -1436,6 +1699,19 @@ pub struct HistoryRow {
     pub subject: String,
 }
 
+/// A finished release folder on the server (immutable releases).
+#[derive(Serialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ReleaseInfo {
+    /// the folder name: the first 12 characters of the commit, the time it was made and a number
+    pub id: String,
+    /// the first 12 characters of the commit
+    pub sha: String,
+    pub at: i64,
+    /// the site is serving this one
+    pub live: bool,
+}
+
 #[derive(Serialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct DeployInfo {
@@ -1474,6 +1750,10 @@ pub struct DeployInfo {
     /// the last time the automatic check failed before changing anything (fetch, branch, local changes), and why
     pub poll_at: i64,
     pub poll_message: String,
+    /// the finished releases kept on the server, newest first (empty unless the site uses releases)
+    pub releases: Vec<ReleaseInfo>,
+    /// what `current` points at: a release folder name, or a path when the code folder itself is still live
+    pub live_release: String,
 }
 
 const READ_GIT: &str = r##"repo_sig() {
@@ -1536,6 +1816,19 @@ for d in "$B"/*/; do
     # files a deploy's own build rewrote (a lock file, committed output) are not local changes
     if [ "${dc:-0}" -gt 0 ] && [ -s "${d}wt.sig" ] && [ "$(cat "${d}wt.head" 2>/dev/null)" = "$hd" ] && [ "$(repo_sig "$D")" = "$(cat "${d}wt.sig")" ]; then dc=0; fi
     echo "@@G|$hd|$(repo_git -C "$D" rev-parse --abbrev-ref HEAD 2>/dev/null)|$dc|$(repo_git -C "$D" log -1 --format=%s 2>/dev/null | tr '|' ' ')"
+  fi
+  if [ -n "$D" ] && [ -d "${D%/}-releases" ]; then
+    R="${D%/}-releases"
+    cur=$(readlink "$R/current" 2>/dev/null)
+    [ -n "$cur" ] && echo "@@C|$cur"
+    ls -1 "$R" 2>/dev/null | while read -r r; do
+      case "$r" in
+        [0-9a-f]*-[0-9]*-[0-9]*)
+          [ -f "$R/.done/$r" ] || continue
+          c=0; [ "$r" = "$cur" ] && c=1
+          echo "@@Y|$r|$(echo "$r" | cut -d- -f2)|$c" ;;
+      esac
+    done | sort -t'|' -k3,3nr
   fi
   u=$(cat "${d}unit" 2>/dev/null)
   [ -n "$u" ] && echo "@@U|$(systemctl is-active "$u" 2>/dev/null)"
@@ -1604,6 +1897,14 @@ pub fn parse_status(out: &str) -> Vec<DeployInfo> {
                 }
             }
             "U" => cur.service = val.trim().into(),
+            "C" => cur.live_release = val.trim().into(),
+            "Y" => {
+                let f = pipe_fields(val, 3);
+                if f.len() == 3 {
+                    let id = f[0].trim();
+                    cur.releases.push(ReleaseInfo { id: id.into(), sha: id.split('-').next().unwrap_or("").into(), at: f[1].trim().parse().unwrap_or(0), live: f[2].trim() == "1" });
+                }
+            }
             _ => {}
         }
     }
@@ -2347,7 +2648,9 @@ mod tests {
         assert!(t.contains("ST='/var/lib/edgepane/deploy/shop'") && t.contains("D='/var/www/shop'") && t.contains("BR='main'") && t.contains("RT='node@20'"));
         assert!(t.contains("STAGES='before_install install build release'") && t.contains("UNIT='edgepane-shop.service'"));
         let at = |needle: &str| t.find(needle).unwrap_or_else(|| panic!("missing {needle}"));
-        assert!(at("fetch_remote ||") < at("git merge --ff-only") && at("git merge --ff-only") < t.rfind("if build_and_start; then").unwrap());
+        // the one in the main flow is the last: the release helpers above it only move the code folder after a good deploy
+        let merge = t.rfind("git merge --ff-only").unwrap();
+        assert!(at("fetch_remote ||") < merge && merge < t.rfind("if build_and_start; then").unwrap());
         assert!(t.contains("tmo 180 git") && t.contains("http.lowSpeedTime=30"), "a stalled fetch ends");
         assert!(t.contains("trap 'on_signal TERM' TERM") && t.contains("setsid sh"), "the deploy is detached and a stop is a failed build");
         assert!(t.contains("git reset --keep \"$PREV\""), "going back never discards local work");
@@ -3015,6 +3318,361 @@ mod tests {
         fn snapshot_left(&self) -> bool {
             self.sh("ls -a site/.git").1.contains("edgepane-prev-out")
         }
+    }
+
+    // ------------------------------------------------------------------ immutable releases
+
+    fn rel_spec() -> DeploySpec {
+        DeploySpec { releases: true, keep_releases: 3, serve: "static".into(), supervisor: "none".into(), publish_dir: "dist".into(), ..spec() }
+    }
+
+    #[test]
+    fn releases_are_off_by_default_and_change_nothing_then() {
+        let s = check_spec(spec()).unwrap();
+        assert!(!s.releases && s.shared.is_empty());
+        assert_eq!(live_dir(&s), "/var/www/shop");
+        assert!(run_script(&s).contains("\nREL=''\n"));
+        assert!(!install_script(&s, None).contains("-releases"));
+        // an old saved spec without the new fields still reads
+        let old: DeploySpec = serde_json::from_str(r#"{"id":"shop","dir":"/var/www/shop","owner":"deploy"}"#).unwrap();
+        assert!(!old.releases && old.keep_releases == 3);
+    }
+
+    #[test]
+    fn releases_are_only_accepted_for_what_follows_a_link() {
+        assert!(check_spec(rel_spec()).is_ok());
+        // EdgePane's own systemd service follows `current`
+        let own = DeploySpec { serve: "process".into(), supervisor: "systemd".into(), ..rel_spec() };
+        assert!(check_spec(own).is_ok());
+        for (name, bad) in [
+            ("pm2", DeploySpec { serve: "process".into(), supervisor: "pm2".into(), pm2_name: "shop".into(), ..rel_spec() }),
+            ("an adopted service", DeploySpec { serve: "process".into(), supervisor: "systemd".into(), unit: "shop.service".into(), ..rel_spec() }),
+            ("php-fpm", DeploySpec { serve: "php-fpm".into(), ..rel_spec() }),
+            ("a container", DeploySpec { serve: "container".into(), ..rel_spec() }),
+            ("a trailing slash on the folder", DeploySpec { dir: "/var/www/shop/".into(), ..rel_spec() }),
+        ] {
+            assert!(check_spec(bad).is_err(), "{name} is refused");
+        }
+    }
+
+    #[test]
+    fn the_number_of_kept_releases_and_the_shared_paths_are_checked() {
+        let kept = |n| check_spec(DeploySpec { keep_releases: n, ..rel_spec() }).unwrap().keep_releases;
+        assert_eq!((kept(0), kept(1), kept(5), kept(99)), (3, 2, 5, 10));
+        let s = check_spec(DeploySpec { shared: vec!["storage".into(), "/public/uploads/".into(), "storage".into(), ".env".into()], ..rel_spec() }).unwrap();
+        assert_eq!(s.shared, ["storage", "public/uploads", ".env"], "cleaned and without duplicates");
+        for bad in ["../x", "a/../b", ".git", "a b", "", "a//b", "."] {
+            assert!(check_spec(DeploySpec { shared: vec![bad.into()], ..rel_spec() }).is_err(), "{bad:?} is refused");
+        }
+        let many = (0..21).map(|n| format!("p{n}")).collect();
+        assert!(check_spec(DeploySpec { shared: many, ..rel_spec() }).is_err());
+        // turned off, they are dropped
+        let off = check_spec(DeploySpec { releases: false, keep_releases: 7, shared: vec!["storage".into()], ..rel_spec() }).unwrap();
+        assert!(off.shared.is_empty() && off.keep_releases == 3);
+    }
+
+    #[test]
+    fn the_service_and_the_web_server_follow_the_current_link() {
+        let s = check_spec(DeploySpec { serve: "process".into(), supervisor: "systemd".into(), app_dir: "apps/web".into(), ..rel_spec() }).unwrap();
+        assert_eq!(releases_dir(&s), "/var/www/shop-releases");
+        assert_eq!(live_dir(&s), "/var/www/shop-releases/current/apps/web");
+        assert!(unit_text(&s).contains("WorkingDirectory=/var/www/shop-releases/current/apps/web\n"));
+        assert!(start_script(&s).contains("cd '/var/www/shop-releases/current/apps/web' || exit 1"));
+        // the code folder is still the one git works in
+        assert!(run_script(&s).contains("D='/var/www/shop'\n"));
+        let install = install_script(&s, None);
+        assert!(install.contains("install -d -o 'deploy' -m 755 '/var/www/shop-releases' '/var/www/shop-releases'/.done") || install.contains("'/var/www/shop-releases'/.done"), "{install}");
+        assert!(install.contains("ln -s '/var/www/shop' '/var/www/shop-releases'/current"), "current starts at the code folder, so turning the mode on changes nothing yet");
+    }
+
+    #[test]
+    fn the_runner_with_releases_is_valid_shell() {
+        let have_sh = std::process::Command::new("sh").arg("-c").arg("true").output().is_ok();
+        if !have_sh {
+            return;
+        }
+        for s in [rel_spec(), DeploySpec { shared: vec!["storage".into()], app_dir: "web".into(), ..rel_spec() }] {
+            let dir = tempfile::tempdir().unwrap();
+            let f = dir.path().join("run.sh");
+            std::fs::write(&f, run_script(&check_spec(s).unwrap())).unwrap();
+            let o = std::process::Command::new("sh").arg("-n").arg(&f).output().unwrap();
+            assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        }
+    }
+
+    #[test]
+    fn status_lists_the_kept_releases() {
+        let v = parse_status("@@D|shop\n@@C|abc123abc123-1700000200-77\n@@Y|abc123abc123-1700000200-77|1700000200|1\n@@Y|def456def456-1700000100-70|1700000100|0\n");
+        assert_eq!(v[0].live_release, "abc123abc123-1700000200-77");
+        assert_eq!(v[0].releases.len(), 2);
+        assert!(v[0].releases[0].live && !v[0].releases[1].live);
+        assert_eq!((v[0].releases[1].sha.as_str(), v[0].releases[1].at), ("def456def456", 1700000100));
+    }
+
+    const REL_BUILD: &str = "test -f build.flag\nmkdir -p out\necho \"built-$EDGEPANE_SHA\" > out/index.html\necho x >> \"$(dirname \"$EDGEPANE_ENV\")/builds\"\n";
+
+    impl Rig {
+        /// a rig with releases on, set up the way the install script leaves a server: the folders, and `current` pointing at
+        /// the code folder until the first release exists
+        fn rel_rig(stage: &str, keep: u32, tweak: impl FnOnce(&mut DeploySpec)) -> Option<Rig> {
+            let r = Rig::new(stage, |s| {
+                s.releases = true;
+                s.keep_releases = keep;
+                s.publish_dir = "out".into();
+                tweak(s);
+            })?;
+            let (c, o) = r.sh("mkdir -p site-releases/.done site-releases/shared && ln -s \"$PWD/site\" site-releases/current");
+            assert_eq!(c, 0, "{o}");
+            Some(r)
+        }
+        /// the release folders, newest first
+        fn releases(&self) -> Vec<String> {
+            let (_, o) = self.sh("ls -1 site-releases | grep -E '^[0-9a-f]+-[0-9]+-[0-9]+$' | sort -t- -k2,2nr; true");
+            o.lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect()
+        }
+        fn live(&self) -> String {
+            self.sh("readlink site-releases/current").1.trim().to_string()
+        }
+        fn builds(&self) -> usize {
+            self.read("builds").lines().count()
+        }
+        fn live_file(&self, rel: &str) -> String {
+            self.sh(&format!("cat site-releases/current/{rel}")).1.trim().to_string()
+        }
+        fn unfinished(&self) -> Vec<String> {
+            self.releases().into_iter().filter(|r| !self.sh(&format!("test -f site-releases/.done/{r}")).0.eq(&0)).collect()
+        }
+    }
+
+    #[test]
+    #[cfg_attr(not(unix), ignore = "needs sh, git and flock; on Windows run with EDGEPANE_TEST_WSL=1 and --ignored")]
+    fn releases_a_deploy_builds_in_a_new_folder_and_switches_to_it() {
+        let Some(r) = Rig::rel_rig(REL_BUILD, 3, |_| {}) else { return };
+        let (c, o) = r.run("run");
+        assert_eq!(c, 0, "{o}");
+        assert!(o.contains("new release") && o.contains("switching to"), "{o}");
+        let first = r.head();
+        assert_eq!(r.releases().len(), 1);
+        assert_eq!(r.live(), r.releases()[0], "current names the new release");
+        assert_eq!(r.live_file("out/index.html"), format!("built-{first}"));
+        assert!(!r.sh("ls site/out 2>&1").1.contains("index.html"), "the code folder is never built in");
+
+        r.commit("echo v2 > f.txt", "two");
+        let (c, o) = r.run("run");
+        assert_eq!(c, 0, "{o}");
+        let second = r.head();
+        assert_ne!(first, second);
+        assert_eq!(r.releases().len(), 2);
+        assert_eq!(r.live_file("out/index.html"), format!("built-{second}"));
+        let last = r.read("last.status");
+        assert!(last.contains("|ok|") && last.contains(&second), "{last}");
+        assert_eq!(r.site("f.txt"), "v2", "the code folder follows what is live");
+        assert_eq!(r.builds(), 2);
+        // the release it replaced is complete and untouched
+        let old = r.releases().into_iter().find(|x| *x != r.live()).unwrap();
+        assert_eq!(r.sh(&format!("cat site-releases/{old}/out/index.html")).1.trim(), format!("built-{first}"));
+        assert!(r.unfinished().is_empty());
+    }
+
+    #[test]
+    #[cfg_attr(not(unix), ignore = "needs sh, git and flock; on Windows run with EDGEPANE_TEST_WSL=1 and --ignored")]
+    fn releases_a_failing_build_leaves_current_alone_and_removes_the_half_release() {
+        let Some(r) = Rig::rel_rig(REL_BUILD, 3, |_| {}) else { return };
+        assert_eq!(r.run("run").0, 0);
+        let (live, first) = (r.live(), r.head());
+        let bad = r.commit("rm build.flag\necho v2 > f.txt", "two");
+        let (c, o) = r.run("run");
+        assert_ne!(c, 0, "{o}");
+        assert!(o.contains("The build step failed"), "{o}");
+        assert_eq!(r.live(), live, "current still names the release that was serving");
+        assert_eq!(r.releases(), vec![live.clone()], "the half built folder is gone");
+        assert_eq!(r.head(), first, "the code folder was not moved");
+        assert_eq!(r.live_file("out/index.html"), format!("built-{first}"));
+        let last = r.read("last.status");
+        assert!(last.contains("|rolledback|") && last.contains(&first), "{last}");
+        assert_eq!(r.read("bad.sha").trim(), bad, "the poller does not try the commit again");
+        let (c, o) = r.run("auto");
+        assert_eq!(c, 0, "{o}");
+        assert!(o.contains("failed to deploy"), "{o}");
+    }
+
+    #[test]
+    #[cfg_attr(not(unix), ignore = "needs sh, git and flock; on Windows run with EDGEPANE_TEST_WSL=1 and --ignored")]
+    fn releases_a_build_that_produced_nothing_is_never_switched_to() {
+        let Some(r) = Rig::rel_rig("test -f build.flag\nmkdir -p out\n", 3, |_| {}) else { return };
+        let before = r.live();
+        let (c, o) = r.run("run");
+        assert_ne!(c, 0, "{o}");
+        assert!(o.contains("did not produce out"), "{o}");
+        assert_eq!(r.live(), before);
+        assert!(r.releases().is_empty());
+    }
+
+    #[test]
+    #[cfg_attr(not(unix), ignore = "needs sh, git and flock; on Windows run with EDGEPANE_TEST_WSL=1 and --ignored")]
+    fn releases_a_failing_health_check_switches_back_without_a_build() {
+        use std::io::{Read, Write};
+        if !have("curl") {
+            assert!(!cfg!(unix), "curl is needed");
+            return;
+        }
+        let Some(r) = Rig::rel_rig(REL_BUILD, 3, |_| {}) else { return };
+        // /up answers with the current status; the build of a chosen commit asks for 503 (/bad), and the on-failure step
+        // asks for 200 again (/good), which is what going back to the old release finds
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let code = std::sync::Arc::new(std::sync::atomic::AtomicU16::new(200));
+        let c2 = code.clone();
+        std::thread::spawn(move || {
+            for mut s in listener.incoming().flatten() {
+                let mut buf = [0u8; 1024];
+                let n = s.read(&mut buf).unwrap_or(0);
+                let line = String::from_utf8_lossy(&buf[..n]).lines().next().unwrap_or("").to_string();
+                if line.contains("/bad") {
+                    c2.store(503, std::sync::atomic::Ordering::SeqCst);
+                } else if line.contains("/good") {
+                    c2.store(200, std::sync::atomic::Ordering::SeqCst);
+                }
+                let n = c2.load(std::sync::atomic::Ordering::SeqCst);
+                let _ = write!(s, "HTTP/1.1 {n} X\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            }
+        });
+        r.put("state/health.url", &format!("http://127.0.0.1:{port}/up"));
+        let go = format!("EDGEPANE_HC_N=1 EDGEPANE_HC_GAP=1 EDGEPANE_HC_MAX=3 sh {}/run.sh run", r.root);
+        let (c, o) = r.sh(&go);
+        assert_eq!(c, 0, "{o}");
+        let (live, first) = (r.live(), r.head());
+        assert_eq!(r.builds(), 1);
+
+        // the next release builds fine but its site does not answer
+        let second = r.commit("echo v2 > f.txt", "two");
+        r.stage(&format!("[ \"$EDGEPANE_SHA\" != \"{second}\" ] || curl -s http://127.0.0.1:{port}/bad >/dev/null\n{REL_BUILD}"));
+        r.put("state/stage-on_failure.sh", &format!("curl -s http://127.0.0.1:{port}/good >/dev/null\n"));
+        let (c, o) = r.sh(&go);
+        assert_ne!(c, 0, "{o}");
+        assert!(o.contains("Switching back to the previous release") && o.contains("The previous release is running again"), "{o}");
+        assert_eq!(r.live(), live, "current is back on the release that was serving: {o}");
+        assert_eq!(r.builds(), 2, "going back switched a link and built nothing: {o}");
+        assert_eq!(r.releases(), vec![live.clone()], "the release that did not hold is removed: {o}");
+        assert_eq!(r.head(), first);
+        let last = r.read("last.status");
+        assert!(last.contains("|rolledback|") && last.contains(&first), "{last}");
+        assert_eq!(r.read("bad.sha").trim(), second);
+
+        // when the release it goes back to does not answer either, it says so
+        let third = r.commit("echo v3 > f.txt", "three");
+        r.stage(&format!("[ \"$EDGEPANE_SHA\" != \"{third}\" ] || curl -s http://127.0.0.1:{port}/bad >/dev/null\n{REL_BUILD}"));
+        r.put("state/stage-on_failure.sh", "true\n");
+        let (c, o) = r.sh(&go);
+        assert_ne!(c, 0, "{o}");
+        let last = r.read("last.status");
+        assert!(last.contains("|fail|") && last.contains("going back failed too"), "{last}\n{o}");
+    }
+
+    #[test]
+    #[cfg_attr(not(unix), ignore = "needs sh, git and flock; on Windows run with EDGEPANE_TEST_WSL=1 and --ignored")]
+    fn releases_the_oldest_is_removed_but_never_the_live_one_or_the_one_it_replaced() {
+        let Some(r) = Rig::rel_rig(REL_BUILD, 2, |_| {}) else { return };
+        let mut shas = vec![];
+        for n in 0..4 {
+            if n > 0 {
+                r.commit(&format!("echo rel{n} > f.txt"), &format!("c{n}"));
+            }
+            let (c, o) = r.run("run");
+            assert_eq!(c, 0, "{o}");
+            shas.push(r.head());
+        }
+        let kept = r.releases();
+        assert_eq!(kept.len(), 2, "{kept:?}");
+        assert_eq!(kept[0], r.live());
+        assert_eq!(r.live_file("out/index.html"), format!("built-{}", shas[3]));
+        let prev = r.sh(&format!("cat site-releases/{}/out/index.html", kept[1])).1.trim().to_string();
+        assert_eq!(prev, format!("built-{}", shas[2]), "the one just replaced is kept");
+        assert!(r.unfinished().is_empty());
+        assert_eq!(r.sh("ls -A site-releases/.done | wc -l").1.trim(), "2", "no marker is left for a removed release");
+    }
+
+    #[test]
+    #[cfg_attr(not(unix), ignore = "needs sh, git and flock; on Windows run with EDGEPANE_TEST_WSL=1 and --ignored")]
+    fn releases_going_back_to_a_kept_release_is_a_switch_not_a_build() {
+        let Some(r) = Rig::rel_rig(REL_BUILD, 3, |_| {}) else { return };
+        assert_eq!(r.run("run").0, 0);
+        let first = r.head();
+        let first_release = r.live();
+        for n in 1..=2 {
+            r.commit(&format!("echo rel{n} > f.txt"), &format!("c{n}"));
+            assert_eq!(r.run("run").0, 0);
+        }
+        assert_eq!(r.builds(), 3);
+        let (c, o) = r.run(&format!("rollback {first}"));
+        assert_eq!(c, 0, "{o}");
+        assert!(o.contains("a switch, not a build"), "{o}");
+        assert_eq!(r.builds(), 3, "no stage ran");
+        assert_eq!(r.live(), first_release);
+        assert_eq!(r.live_file("out/index.html"), format!("built-{first}"));
+        assert_eq!(r.head(), first, "the code folder follows");
+        assert_eq!(r.read("pinned").trim(), first, "auto-deploy waits after a rollback");
+        assert!(r.read("last.status").contains("|ok|"));
+        // a commit that has no release any more is built as a new one
+        r.sh(&format!("rm -rf site-releases/{first_release} site-releases/.done/{first_release}; git -C site worktree prune"));
+        let (c, o) = r.run("run");
+        assert_eq!(c, 0, "{o}");
+        assert_eq!(r.builds(), 4, "the newest commit was built as a new release");
+    }
+
+    #[test]
+    #[cfg_attr(not(unix), ignore = "needs sh, git and flock; on Windows run with EDGEPANE_TEST_WSL=1 and --ignored")]
+    fn releases_a_killed_deploy_leaves_no_live_half_release() {
+        if !have("pkill") {
+            assert!(!cfg!(unix), "pkill is needed");
+            return;
+        }
+        let Some(r) = Rig::rel_rig(REL_BUILD, 3, |_| {}) else { return };
+        assert_eq!(r.run("run").0, 0);
+        let live = r.live();
+        let second = r.commit("echo v2 > f.txt", "two");
+        r.stage(&format!("[ \"$EDGEPANE_SHA\" = \"{second}\" ] && sleep 30\n{REL_BUILD}"));
+        let mut outer = r.start("run");
+        r.wait_for("the build", || r.read("raw.log").contains("==> build"));
+        let pid = r.read("runner.pid").trim().to_string();
+        r.sh(&format!("pkill -KILL -s {pid}"));
+        let _ = outer.wait();
+        assert_eq!(r.live(), live, "current was never changed");
+        assert_eq!(r.unfinished().len(), 1, "the killed build left an unfinished folder");
+        // the next run cleans it up, and records the lost deploy
+        r.stage(REL_BUILD);
+        let (c, o) = r.run("auto");
+        assert!(o.contains("Removing the unfinished release"), "{c} {o}");
+        assert!(r.unfinished().is_empty());
+        assert!(r.read("last.status").contains("Interrupted"), "{}", r.read("last.status"));
+
+        // killed after `current` was switched but before the deploy ended: the link and the service are put back
+        assert_eq!(r.run("run").0, 0);
+        let newest = r.live();
+        assert_ne!(newest, live);
+        r.put("state/rel.prev", &format!("{live}\n"));
+        r.sh(&format!("printf '%s|%s|run\\n' {} {} > state/inflight", r.head(), second));
+        let (_, o) = r.run("auto");
+        assert!(o.contains("switched back"), "{o}");
+        assert_eq!(r.live(), live, "current is back on the release that was serving before the deploy that never ended");
+    }
+
+    #[test]
+    #[cfg_attr(not(unix), ignore = "needs sh, git and flock; on Windows run with EDGEPANE_TEST_WSL=1 and --ignored")]
+    fn releases_shared_paths_survive_a_switch() {
+        let Some(r) = Rig::rel_rig(REL_BUILD, 3, |s| s.shared = vec!["data".into()]) else { return };
+        // what the site holds now (uploads, kept outside Git) is what the first release shares
+        r.put("site/data/up.txt", "kept");
+        assert_eq!(r.run("run").0, 0);
+        assert_eq!(r.live_file("data/up.txt"), "kept");
+        assert!(r.sh("test -L site-releases/current/data").0 == 0, "the release holds a link, not a copy");
+        // something the running site writes lands in the shared copy
+        r.sh("echo more > site-releases/current/data/new.txt");
+        r.commit("echo v2 > f.txt", "two");
+        assert_eq!(r.run("run").0, 0);
+        assert_eq!(r.releases().len(), 2);
+        assert_eq!(r.live_file("data/up.txt"), "kept");
+        assert_eq!(r.live_file("data/new.txt"), "more", "it survived the switch to a new release");
     }
 
     #[test]

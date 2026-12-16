@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { api, errText } from "../../api.ts";
 import { ago, dateTime, duration } from "../../lib/format.ts";
-import { SERVE_LABEL, SUPERVISOR_LABEL, intervalLabel, resultLabel, shortSha, summarize, triggerLabel, workDir } from "../../lib/deploy.ts";
+import { SERVE_LABEL, SUPERVISOR_LABEL, intervalLabel, liveDir, resultLabel, shortSha, summarize, triggerLabel, workDir } from "../../lib/deploy.ts";
 import type { DeployInfo } from "../../types/deploy.ts";
 import { copyText } from "../../lib/clipboard.ts";
 import { Group, Notice, Row, SUDO_HINT, adminRequired, type Ctx } from "./parts.tsx";
@@ -35,6 +35,23 @@ export default function Overview({ ctx, info, web, onTab, onDeploy, onLog, onRel
     } catch (e) { ctx.toast(errText(e), "error"); }
     finally { setPausing(false); }
   };
+  // a site that builds releases is served from its current link; a web server set up before that still reads the code folder
+  const codeRoot = workDir(spec);
+  const stillOnCode = !!spec.releases && !!web.site?.enabled && ["static", "php"].includes(web.site.kind) && !!web.site.root
+    && (web.site.root === codeRoot || web.site.root.startsWith(codeRoot + "/"));
+  const [pointing, setPointing] = useState(false);
+  const pointAtCurrent = async () => {
+    const s = web.site;
+    if (!s) return;
+    if (!confirm(`Point ${s.domains[0] || s.name} at ${liveDir(spec)}?\n\nThe web server configuration is checked first and put back if it is refused. Visitors keep getting the same files.`)) return;
+    setPointing(true);
+    try {
+      await api.siteRetarget(ctx.id, s.file, s.domains[0], codeRoot, liveDir(spec));
+      ctx.toast("The website now follows the current release");
+      web.onChanged();
+    } catch (e) { ctx.toast(errText(e), "error"); }
+    finally { setPointing(false); }
+  };
   const trigger = info.history[0]?.trigger ?? "";
   // a deploy runs as the site's account: it needs Sudo unless that is who is signed in
   const blocked = adminRequired(ctx, spec.owner);
@@ -51,6 +68,9 @@ export default function Overview({ ctx, info, web, onTab, onDeploy, onLog, onRel
       {info.interrupted && <Notice tone="warn">A deployment was interrupted. The runner checks the previous release when it runs again.</Notice>}
       {info.envPending && <Notice tone="warn">An environment change is pending. The runner restores the previous variables on its next run if the change was interrupted.</Notice>}
       {info.queued && <Notice tone="">A deploy is queued.</Notice>}
+      {stillOnCode && <Notice tone="warn" action={<button className="btn sm" disabled={pointing || ctx.busy || adminRequired(ctx)} title={adminRequired(ctx) ? SUDO_HINT : undefined} onClick={() => void pointAtCurrent()}>Point it at the current release</button>}>
+        This website still reads the code folder, so a deploy is not switched in one step. Point it at the current release to get that.
+      </Notice>}
       {info.running && info.runnerCurrent && !info.queued && <Notice tone="" action={
         <button className="btn sm" disabled={ctx.busy || blocked || spec.owner === "root" || !!info.ownerWarning || info.trusted === false}
           title={blocked ? SUDO_HINT : undefined}
@@ -151,6 +171,14 @@ export default function Overview({ ctx, info, web, onTab, onDeploy, onLog, onRel
         <Row name="Served as" help={spec.serve === "process" ? `${SUPERVISOR_LABEL[spec.supervisor]}${spec.port ? ` · port ${spec.port}` : ""}` : spec.publishDir ? `Folder ${spec.publishDir}` : undefined}>
           <span>{SERVE_LABEL[spec.serve]}{spec.framework ? ` · ${spec.framework}` : ""}</span>
         </Row>
+        {spec.releases && <Row name="Releases" help={info.releases?.length
+          ? `${info.releases.length} kept, newest ${ago(info.releases[0].at)}. Live: ${shortSha(info.releases.find(r => r.live)?.sha ?? "")}`
+          : "None yet. The first deploy builds one."}>
+          <span className="dp-actions">
+            <button className="btn sm" onClick={() => ctx.openApp("files", { startPath: liveDir(spec).replace(/\/current(\/.*)?$/, "") })}>Files</button>
+            <button className="dp-link" onClick={() => onTab("settings")}>Settings</button>
+          </span>
+        </Row>}
         <Row name="Code" help={<>{spec.repo && <>{spec.repo}<br /></>}{workDir(spec)}</>}>
           <span className="dp-actions">
             <button className="btn sm" onClick={() => ctx.openApp("files", { startPath: workDir(spec) })}>

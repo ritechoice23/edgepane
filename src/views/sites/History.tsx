@@ -24,6 +24,8 @@ export default function History({ ctx, info, onRollback, onLog }: Props) {
   const visible = rows.filter(r => !filter || r.result === filter);
   const active = visible.find(r => keyOf(r) === selected) ?? visible[0];
   const current = rows.find(r => r.sha && r.sha === info.head && r.result === "ok");
+  // a commit whose release is still kept comes back with a switch, not a rebuild
+  const kept = (r: HistoryRow) => !!r.sha && !!info.releases?.some(x => r.sha.startsWith(x.sha) || x.sha.startsWith(r.sha));
   const canBack = (r: HistoryRow) => !!r.sha && r.sha !== info.head && r.result === "ok";
   // a roll back runs as the site's account: it needs Sudo unless that is who is signed in
   const blocked = adminRequired(ctx, info.spec?.owner);
@@ -58,6 +60,7 @@ export default function History({ ctx, info, onRollback, onLog }: Props) {
                 <span className={`pill ${resultTone(r.result)}`}>{resultLabel(r.result)}</span>
                 <span className="mono">{shortSha(r.sha)}</span>
                 {r === current && <b>Current</b>}
+                {kept(r) && <span className="pill" title="Its build is still on the server, so going back is instant">Kept</span>}
                 <span className="grow" />
                 <span title={dateTime(r.at)}>{ago(r.at)}</span>
                 <span className="dp-trunc muted">{r.subject || "No message"}</span>
@@ -70,6 +73,7 @@ export default function History({ ctx, info, onRollback, onLog }: Props) {
             <span>{triggerLabel(active.trigger)} · {duration(active.secs)} · {resultLabel(active.result)}</span>
             {active.sha && <button className="dp-link" onClick={() => void copyCommit(active.sha)}>Copy commit {shortSha(active.sha)}</button>}
             <button className="btn sm" disabled={ctx.busy} onClick={() => onLog(active.logId ?? (active === rows[0] ? undefined : active.at))}>View log</button>
+            {canBack(active) && kept(active) && <span className="muted small">Its release is kept: going back switches to it without a build.</span>}
             {canBack(active) && <button className="btn sm" disabled={ctx.busy || blocked} title={blocked ? SUDO_HINT : undefined} onClick={() => onRollback(active)}>Roll back to this version</button>}
           </div>
         </div>}

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { DeployInfo, DeploySpec, Detected } from "../types/deploy.ts";
-import { adopt, blankSpec, deployOf, envProblem, isLocalUpstream, siteCandidates, envSuggestions, explainFailure, failedStage, foundText, intervalLabel, parseDotenv, resultTone, shortSha, slugify, specFromDetected, specProblem, summarize, withoutSite, workDir, previewName, isFreeName } from "./deploy.ts";
+import { adopt, blankSpec, liveDir, releasesAllowed, releasesDir, deployOf, envProblem, isLocalUpstream, siteCandidates, envSuggestions, explainFailure, failedStage, foundText, intervalLabel, parseDotenv, resultTone, shortSha, slugify, specFromDetected, specProblem, summarize, withoutSite, workDir, previewName, isFreeName } from "./deploy.ts";
 import type { Site } from "../types/manage.ts";
 
 const spec = (o: Partial<DeploySpec> = {}): DeploySpec => blankSpec({ id: "shop", dir: "/var/www/shop", owner: "deploy", serve: "process", supervisor: "systemd", port: 3000, ...o });
@@ -40,6 +40,31 @@ test("a spec is checked like the server does", () => {
   assert.equal(specProblem(spec({ serve: "static", supervisor: "none", port: null })), null);
   assert.equal(specProblem(spec({ intervalMin: 120 })), null);
   assert.equal(specProblem(spec({ appDir: "apps/web" })), null);
+});
+
+test("a site that builds releases is served from its current link", () => {
+  assert.equal(liveDir(spec()), "/var/www/shop");
+  assert.equal(liveDir(spec({ releases: true })), "/var/www/shop-releases/current");
+  assert.equal(liveDir(spec({ releases: true, appDir: "apps/web" })), "/var/www/shop-releases/current/apps/web");
+  assert.equal(liveDir(spec({ releases: true, dir: "/var/www/shop/" })), "/var/www/shop-releases/current");
+  assert.equal(releasesDir(spec({ dir: "/var/www/shop/" })), "/var/www/shop-releases");
+  assert.equal(blankSpec({ id: "a", dir: "/var/www/a", owner: "deploy" }).releases, false);
+});
+
+test("releases are only offered where the site follows a link, and the shared paths are checked", () => {
+  assert.equal(releasesAllowed(spec({ serve: "static", supervisor: "none" })), null);
+  assert.equal(releasesAllowed(spec({ serve: "process", supervisor: "systemd", unit: "" })), null);
+  for (const s of [spec({ serve: "process", supervisor: "pm2" }), spec({ serve: "process", supervisor: "systemd", unit: "shop.service" }), spec({ serve: "php-fpm" }), spec({ serve: "container" })]) {
+    assert.notEqual(releasesAllowed(s), null, JSON.stringify(s));
+  }
+  const on = (o: Partial<DeploySpec>) => spec({ serve: "static", supervisor: "none", port: null, releases: true, ...o });
+  assert.equal(specProblem(on({ shared: ["storage", "public/uploads", ".env"] })), null);
+  for (const bad of [["../x"], ["a/../b"], [".git"], ["a b"], [""], ["/abs"], ["a//b"], ["."], Array.from({ length: 21 }, (_, i) => "p" + i)]) {
+    assert.notEqual(specProblem(on({ shared: bad })), null, JSON.stringify(bad));
+  }
+  assert.notEqual(specProblem(spec({ serve: "process", supervisor: "pm2", releases: true })), null);
+  // off: the shared list is not looked at
+  assert.equal(specProblem(spec({ releases: false, shared: ["../x"] })), null);
 });
 
 test("where a site's files are, when it is not at the top of the repository", () => {

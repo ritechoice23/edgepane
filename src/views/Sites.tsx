@@ -8,7 +8,7 @@ import { BrandIcon, UiIcon } from "../components/Icons.tsx";
 import { JobPanel, useJob } from "../components/Job.tsx";
 import Modal from "../components/Modal.tsx";
 import { useToast } from "../components/Toast.tsx";
-import { explainFailure, failedStage, isLocalUpstream, previewName, shortSha, slugify, workDir } from "../lib/deploy.ts";
+import { explainFailure, failedStage, isLocalUpstream, liveDir, previewName, shortSha, slugify } from "../lib/deploy.ts";
 import { pushToken } from "../lib/gitPush.ts";
 import { copyText } from "../lib/clipboard.ts";
 import { ago } from "../lib/format.ts";
@@ -298,7 +298,7 @@ export default function Sites({ session, active, elevated, openApp, openSettings
   const domainFor = (d: DeployInfo): DomainTarget => {
     const s = d.spec!;
     if (s.serve === "process" || s.serve === "container") return { deploymentId: d.id, name: d.id, port: s.port ?? undefined, kind: "proxy" };
-    return { deploymentId: d.id, name: d.id, root: workDir(s), subdir: s.publishDir || undefined, kind: s.serve === "php-fpm" ? "php" : "static" };
+    return { deploymentId: d.id, name: d.id, root: liveDir(s), subdir: s.publishDir || undefined, kind: s.serve === "php-fpm" ? "php" : "static" };
   };
 
   /** Go to what a finished job made. If the user has moved on, or has edits to keep, say where it is instead of taking the view away. */

@@ -3,7 +3,7 @@
 import type { DeployInfo } from "../types/deploy.ts";
 import type { Site } from "../types/manage.ts";
 import type { Target } from "../views/sites/inspect.ts";
-import { shortSha, siteCandidates, summarize, workDir } from "./deploy.ts";
+import { liveDir, shortSha, siteCandidates, summarize, workDir } from "./deploy.ts";
 import { ago } from "./format.ts";
 
 /** What is selected in the list. */
@@ -202,7 +202,7 @@ export function launchTarget(deploys: DeployInfo[], launch: { id?: string; root?
   }
   const root = launch.root;
   if (!root) return null;
-  return deploys.find((d) => d.spec && workDir(d.spec) === root) ?? deploys.find((d) => d.spec?.dir === root) ?? null;
+  return deploys.find((d) => d.spec && (workDir(d.spec) === root || liveDir(d.spec) === root)) ?? deploys.find((d) => d.spec?.dir === root) ?? null;
 }
 
 // ------------------------------------------------------------------------ drafts

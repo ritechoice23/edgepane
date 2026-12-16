@@ -106,8 +106,9 @@ export function siteCandidates(site: Site, deploys: DeployInfo[]): DeployInfo[] 
   const matches = deploys.filter(d => {
     const s = d.spec;
     if (!s || s.serve !== (site.kind === "php" ? "php-fpm" : "static")) return false;
-    const dir = normal(workDir(s) + "/" + s.publishDir);
-    return !!dir && root === dir;
+    // a site that builds releases is served from its current link once its web server is pointed there, and from the code folder before
+    const dirs = [workDir(s), liveDir(s)].map(d => normal(d + "/" + s.publishDir));
+    return !!root && dirs.some(dir => !!dir && root === dir);
   });
   return matches;
 }
@@ -130,6 +131,26 @@ export const validSiteId = (s: string) => /^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/.tes
 export function workDir(s: Pick<DeploySpec, "dir" | "appDir">): string {
   const sub = (s.appDir || "").replace(/^\/+|\/+$/g, "");
   return sub ? `${s.dir.replace(/\/+$/, "")}/${sub}` : s.dir;
+}
+
+/** The folder that serves the website: the `current` link of its releases when it builds them, else where the code is. */
+export function liveDir(s: Pick<DeploySpec, "dir" | "appDir" | "releases">): string {
+  if (!s.releases) return workDir(s);
+  const sub = (s.appDir || "").replace(/^\/+|\/+$/g, "");
+  const base = `${s.dir.replace(/\/+$/, "")}-releases/current`;
+  return sub ? `${base}/${sub}` : base;
+}
+
+/** The folder with all of a site's releases, next to its code folder. */
+export const releasesDir = (s: Pick<DeploySpec, "dir">) => `${s.dir.replace(/\/+$/, "")}-releases`;
+
+/** Whether a site can build releases: it must follow a link, so only static files and EdgePane's own systemd service. */
+export function releasesAllowed(s: Pick<DeploySpec, "serve" | "supervisor" | "unit">): string | null {
+  if (s.serve === "static") return null;
+  if (s.serve === "process" && s.supervisor === "systemd" && !s.unit) return null;
+  if (s.serve === "process" && s.supervisor === "systemd") return "This site runs an existing service. Releases need EdgePane's own service, which can follow the link.";
+  if (s.serve === "process") return "Releases need a systemd service. PM2 and plain processes keep their own folder.";
+  return "Releases work for static sites and apps run by EdgePane's systemd service.";
 }
 
 /** A short name made from a domain or a folder, usable as the id. */
@@ -164,6 +185,16 @@ export function specProblem(s: DeploySpec): string | null {
   if (s.healthUrl && !/^https?:\/\/[^\s'"`$\\]+$/.test(s.healthUrl)) return "The health check address must start with http:// or https://.";
   if (s.appDir && (/^\/|[\s'"`$\\;|&<>*?()[\]{}!#~]/.test(s.appDir) || s.appDir.split("/").includes(".."))) return "The folder in the repository is relative to its top, like apps/web, without spaces.";
   if (s.publishDir && (s.publishDir.startsWith("/") || s.publishDir.split("/").includes(".."))) return "The folder to publish is relative to the project, like dist.";
+  if (s.releases) {
+    const why = releasesAllowed(s);
+    if (why) return why;
+    if (s.dir.endsWith("/")) return "Write the folder without a trailing slash to use releases.";
+    const shared = s.shared ?? [];
+    if (shared.length > 20) return "Share at most 20 paths between releases.";
+    for (const p of shared) {
+      if (!p || p.startsWith("/") || /[\s'"`$\\;|&<>*?()[\]{}!#~]/.test(p) || p.split("/").some(x => x === ".." || x === "." || x === "" || x === ".git")) return `"${p}" cannot be shared: use a path inside the website like storage or public/uploads.`;
+    }
+  }
   const bytes = new TextEncoder();
   let total = 0;
   for (const stage of STAGES) {
@@ -216,7 +247,7 @@ export const emptySteps = (): Steps => ({ beforeInstall: "", install: "", build:
 export function blankSpec(o: Partial<DeploySpec> & Pick<DeploySpec, "id" | "dir" | "owner">): DeploySpec {
   return {
     appDir: "", repo: "", branch: "", language: "", framework: "", runtime: "", version: "", serve: "static", supervisor: "none", unit: "", pm2Name: "", port: null,
-    publishDir: "", healthUrl: "", steps: emptySteps(), disabledStages: [], logRetention: 30, autoRollback: true, autoDeploy: true, intervalMin: 5, ...o,
+    publishDir: "", healthUrl: "", steps: emptySteps(), disabledStages: [], logRetention: 30, autoRollback: true, autoDeploy: true, intervalMin: 5, releases: false, keepReleases: 3, shared: [], ...o,
   };
 }
 

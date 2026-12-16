@@ -275,7 +275,7 @@ export default function Project({ ctx, info, initial, web, tab, setTab, onDirty,
   const cleanSaved = useMemo(() => saved && normalizeSpec(saved), [saved]);
   const changed = (...keys: (keyof DeploySpec)[]) => specDirty && keys.some(key => cleanDraft[key] !== cleanSaved?.[key]);
   const dotOn: Partial<Record<Tab, boolean>> = {
-    settings: changed("logRetention", "branch", "appDir", "autoDeploy", "intervalMin", "autoRollback"),
+    settings: changed("logRetention", "branch", "appDir", "autoDeploy", "intervalMin", "autoRollback", "releases", "keepReleases", "shared"),
     runtime: changed("runtime", "version", "framework", "owner", "serve", "supervisor", "unit", "pm2Name", "port", "publishDir", "healthUrl"),
     scripts: specDirty && !sameSteps(cleanDraft, cleanSaved),
     environment: envDirty || !!envIssue,
