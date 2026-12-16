@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { DeployInfo, DeploySpec, Detected } from "../types/deploy.ts";
-import { adopt, blankSpec, liveDir, releasesAllowed, releasesDir, deployOf, envProblem, isLocalUpstream, siteCandidates, envSuggestions, explainFailure, failedStage, foundText, intervalLabel, parseDotenv, resultTone, shortSha, slugify, specFromDetected, specProblem, summarize, withoutSite, workDir, previewName, isFreeName } from "./deploy.ts";
+import { scriptChanges, adopt, blankSpec, liveDir, releasesAllowed, releasesDir, deployOf, envProblem, isLocalUpstream, siteCandidates, envSuggestions, explainFailure, failedStage, foundText, intervalLabel, parseDotenv, resultTone, shortSha, slugify, specFromDetected, specProblem, summarize, withoutSite, workDir, previewName, isFreeName } from "./deploy.ts";
 import type { Site } from "../types/manage.ts";
 
 const spec = (o: Partial<DeploySpec> = {}): DeploySpec => blankSpec({ id: "shop", dir: "/var/www/shop", owner: "deploy", serve: "process", supervisor: "systemd", port: 3000, ...o });
@@ -220,6 +220,13 @@ test("script and variable limits count UTF-8 bytes", () => {
   assert.match(specProblem(spec({steps})) ?? "", /8 KB/);
   assert.match(envProblem([{name:"LABEL", value:"\u00e9".repeat(2049)}]) ?? "", /4 KB/);
   assert.equal(envProblem([{name:"LABEL", value:"\u00e9".repeat(2048)}]), null);
+});
+
+test("script review shows the changed range for edits, additions and removal", () => {
+  assert.equal(scriptChanges("a\nb\nc", "a\nx\nc"), "Line 2\n- b\n+ x");
+  assert.equal(scriptChanges("a\nc", "a\nb\nc"), "Line 2\n+ b");
+  assert.equal(scriptChanges("a", ""), "Line 1\n- a");
+  assert.equal(scriptChanges("a", "a"), "");
 });
 
 test("only an upstream on this server can be a program running here", () => {

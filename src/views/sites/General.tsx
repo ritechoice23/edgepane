@@ -1,6 +1,6 @@
 import type { DeploySpec, Detected, ServeKind, Supervisor } from "../../types/deploy.ts";
 import { INTERVALS, SERVE_LABEL, SUPERVISOR_LABEL, intervalLabel, releasesAllowed, releasesDir } from "../../lib/deploy.ts";
-import { useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { Group, Row, Switch } from "./parts.tsx";
 
 const RUNTIMES = ["", "node", "python", "ruby", "go", "java", "dotnet", "elixir"];
@@ -84,6 +84,7 @@ export default function General({ spec, onChange, setup, access }: GeneralProps)
 
 export function RuntimeSettings({ spec, onChange, setup, detected, adopted, needs }: RuntimeProps) {
   const set = <K extends keyof DeploySpec>(k: K, v: DeploySpec[K]) => onChange({ ...spec, [k]: v });
+  const versions = useId();
   const proc = spec.serve === "process";
   const files = spec.serve === "static" || spec.serve === "php-fpm";
   const port = (v: string) => set("port", v.trim() === "" ? null : Number(v.replace(/\D/g, "")) || null);
@@ -107,7 +108,11 @@ export function RuntimeSettings({ spec, onChange, setup, detected, adopted, need
                 </option>
               ))}
             </select>
-            {spec.runtime && <input className="dp-ver mono" value={spec.version} placeholder={spec.runtime === "node" ? "lts" : "latest"} onChange={(e) => set("version", e.target.value)} spellCheck={false} aria-label="Runtime version" />}
+            {spec.runtime && <><datalist id={versions}>
+              {detected?.runtime === spec.runtime && detected.version && <option value={detected.version}>Detected in project</option>}
+              {spec.runtime === "node" && <option value="lts">Long-term support</option>}
+              <option value="latest">Latest release</option>
+            </datalist><input list={versions} className="dp-ver mono" value={spec.version} placeholder={spec.runtime === "node" ? "lts" : "latest"} onChange={(e) => set("version", e.target.value)} spellCheck={false} aria-label="Runtime version" /></>}
           </div>
         </Row>
       </Group>

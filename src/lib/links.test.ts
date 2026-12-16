@@ -131,7 +131,7 @@ test("the list: websites first, then ambiguous and unlinked projects, searchable
   const web = site({ id: "w", upstream: "http://127.0.0.1:3000" });
   const bare = site({ id: "bare", name: "bare", domains: [], kind: "static", root: "/srv/other", ssl: true });
   const off = site({ id: "off", name: "off", domains: ["off.test"], enabled: false, kind: "php", root: "/srv/php" });
-  const lone = dep("lone", { port: 9000 });
+  const lone = dep("lone", { port: 9000, dir: "/srv/lone" });
   const rows = buildRows([bare, off, web], [lone, shop], opts());
   assert.deepEqual(rows.map((r) => r.key), ["w:bare", "w:off", "w:w", "d:lone"]);
   assert.equal(rows[0].sub, "static · HTTPS");
@@ -141,6 +141,7 @@ test("the list: websites first, then ambiguous and unlinked projects, searchable
   assert.deepEqual(buildRows([bare, off, web], [lone, shop], opts({ filter: "unlinked" })).map((r) => r.key), ["d:lone"]);
   assert.deepEqual(buildRows([bare, off, web], [lone, shop], opts({ filter: "off" })).map((r) => r.key), ["w:off"]);
   assert.deepEqual(buildRows([bare, off, web], [lone, shop], opts({ query: "SHOP" })).map((r) => r.key), ["w:w"]);
+  assert.deepEqual(buildRows([bare, off, web], [lone, shop], opts({ query: "/srv/lone" })).map((r) => r.key), ["d:lone"], "a project is found by its folder");
   assert.deepEqual(buildRows([bare, off, web], [lone, shop], opts({ pins: ["w:w"] })).map((r) => r.key), ["w:w", "w:bare", "w:off", "d:lone"]);
   assert.deepEqual(buildRows([bare, off, web], [lone, shop], opts({ order: "name" })).slice(0, 3).map((r) => r.name), ["bare", "off.test", "shop.test"]);
 });

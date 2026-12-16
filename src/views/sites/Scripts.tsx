@@ -1,7 +1,7 @@
 import { useId, useRef, useState } from "react";
 import { api } from "../../api.ts";
 import { UiIcon } from "../../components/Icons.tsx";
-import { STAGES, workDir } from "../../lib/deploy.ts";
+import { STAGES, scriptChanges, workDir } from "../../lib/deploy.ts";
 import { sameNormalized } from "../../lib/specNormal.ts";
 import type { DeploySpec, Detected, StageKey } from "../../types/deploy.ts";
 import { SUDO_HINT, adminRequired, type Ctx } from "./parts.tsx";
@@ -117,7 +117,7 @@ export default function Scripts({ ctx, spec, saved, detected, onChange, envPendi
               )}
             </div>
             {expanded && <ScriptBox label={s.label} id={editorId} value={text} onChange={value => { setOpen(prev => ({ ...prev, [s.key]: true })); set(s.key, value); }} />}
-            {expanded && changed && base && <details><summary>Previous script</summary><pre className="log">{base}</pre></details>}
+            {expanded && changed && base && <details><summary>Compare changes</summary><pre className="log">{scriptChanges(base, text)}</pre></details>}
             <div id={editorId + "-hint"} className="set-help dim">{s.hint}</div>
           </section>
         );

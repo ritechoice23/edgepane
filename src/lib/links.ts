@@ -114,7 +114,7 @@ export function buildRows(sites: Site[], deploys: DeployInfo[], o: RowOptions): 
   for (const s of sites) {
     const link = links.of(s);
     const d = link.deploy;
-    if (t && ![s.name, ...s.domains, s.root, d?.id, d?.spec?.repo, d?.spec?.framework, d?.branch].join(" ").toLowerCase().includes(t)) continue;
+    if (t && ![s.name, ...s.domains, s.root, d?.spec?.dir, d?.id, d?.spec?.repo, d?.spec?.framework, d?.branch].join(" ").toLowerCase().includes(t)) continue;
     const sm = d ? summarize(d) : null;
     let sub: string;
     let tone: Row["tone"] = "ok";
@@ -132,7 +132,7 @@ export function buildRows(sites: Site[], deploys: DeployInfo[], o: RowOptions): 
     out.push({ key: `w:${s.id}`, sel: { k: "site", id: s.id }, name: o.siteName(s), sub: s.enabled ? sub : `Off · ${sub}`, tone: s.enabled ? tone : "", off: !s.enabled, ambiguous: link.ambiguous });
   }
   for (const { deploy: d, ambiguous } of orphans(deploys, links)) {
-    if (t && ![d.id, d.spec?.repo, d.spec?.framework, d.branch].join(" ").toLowerCase().includes(t)) continue;
+    if (t && ![d.id, d.spec?.dir, d.spec?.repo, d.spec?.framework, d.branch].join(" ").toLowerCase().includes(t)) continue;
     const sm = summarize(d);
     out.push({
       key: `d:${d.id}`,
@@ -195,14 +195,19 @@ export function pickSel(deployId: string, sites: Site[], deploys: DeployInfo[]):
 }
 
 /** The project a link from another window means: by id, else by the folder it is in. A monorepo's apps share one top folder, so the folder of the app itself wins. */
-export function launchTarget(deploys: DeployInfo[], launch: { id?: string; root?: string }): DeployInfo | null {
+export function launchMatches(deploys: DeployInfo[], launch: { id?: string; root?: string }): DeployInfo[] {
   if (launch.id) {
-    const byId = deploys.find((d) => d.id === launch.id);
-    if (byId) return byId;
+    const byId = deploys.filter((d) => d.id === launch.id);
+    if (byId.length) return byId;
   }
   const root = launch.root;
-  if (!root) return null;
-  return deploys.find((d) => d.spec && (workDir(d.spec) === root || liveDir(d.spec) === root)) ?? deploys.find((d) => d.spec?.dir === root) ?? null;
+  if (!root) return [];
+  const worked = deploys.filter((d) => d.spec && (workDir(d.spec) === root || liveDir(d.spec) === root));
+  return worked.length ? worked : deploys.filter((d) => d.spec?.dir === root);
+}
+
+export function launchTarget(deploys: DeployInfo[], launch: { id?: string; root?: string }): DeployInfo | null {
+  return launchMatches(deploys, launch)[0] ?? null;
 }
 
 // ------------------------------------------------------------------------ drafts

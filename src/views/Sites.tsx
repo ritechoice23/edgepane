@@ -12,7 +12,7 @@ import { explainFailure, failedStage, isLocalUpstream, liveDir, previewName, sho
 import { pushToken } from "../lib/gitPush.ts";
 import { copyText } from "../lib/clipboard.ts";
 import { ago } from "../lib/format.ts";
-import { buildRows, busyReason, keepDraft, launchTarget, linkSites, listFocusTarget, needsSudoFor, pickSel, sectionOf, selKey, staleLink, viewOf } from "../lib/links.ts";
+import { buildRows, busyReason, keepDraft, launchMatches, launchTarget, linkSites, listFocusTarget, needsSudoFor, pickSel, sectionOf, selKey, staleLink, viewOf } from "../lib/links.ts";
 import type { Held, Row, Sel } from "../lib/links.ts";
 import { upstreamPort } from "../lib/pm2.ts";
 import { openWebsiteWorkspace } from "../lib/related.ts";
@@ -48,6 +48,7 @@ export default function Sites({ session, active, elevated, openApp, openSettings
   const toast = useToast();
   const [info, setInfo] = useState<SitesInfo | null>(null);
   const [deploys, setDeploys] = useState<DeployInfo[] | null>(null);
+  const [certsFailed, setCertsFailed] = useState(false);
   const [certs, setCerts] = useState<Cert[]>([]);
   const [error, setError] = useState("");
   const [order, setOrder] = useState("server");
@@ -123,12 +124,13 @@ export default function Sites({ session, active, elevated, openApp, openSettings
     const request = ++loads.current.made;
     loads.current.inflight++;
     try {
-      const [d, i, c] = await Promise.all([api.deployStatus(id), api.sitesList(id), api.certsScan(id).then((r) => r.certs).catch(() => [] as Cert[])]);
+      const [d, i, c] = await Promise.all([api.deployStatus(id), api.sitesList(id), api.certsScan(id).then((r) => r.certs).catch(() => null)]);
       if (request > loads.current.applied) {
         loads.current.applied = request;
         setDeploys(d);
         setInfo(i);
-        setCerts(c);
+        setCertsFailed(c === null);
+        setCerts(c ?? []);
         setError("");
         setLoadedAt(Date.now());
       }
@@ -202,7 +204,13 @@ export default function Sites({ session, active, elevated, openApp, openSettings
   // a link to one deploy, or to a folder to set deploys up for
   useEffect(() => {
     if (!launch || !ready || (dirty && !confirm("Discard unsaved changes to open another deployment?"))) return;
-    const d = launchTarget(list, launch);
+    const matches = launchMatches(list, launch);
+    if (matches.length > 1) {
+      setQ(launch.root ?? "");
+      toast("Several deployments use this folder. Select the project to open.");
+      return;
+    }
+    const d = matches[0] ?? null;
     if (d) {
       setSel({ k: "deploy", id: d.id });
       setTab("overview");
@@ -442,7 +450,10 @@ export default function Sites({ session, active, elevated, openApp, openSettings
   });
 
   const deployNow = (d: DeployInfo) => {
+    if (dirty) return toast("Save or revert changes before deploying.", "error");
     if (!d.spec) return toast("This project's settings could not be read, so it cannot be deployed.", "error");
+    if (d.spec.owner === "root") return toast("Check the deployment account in Runtime.", "error");
+    if (d.spec.branch && d.branch && d.spec.branch !== d.branch) return toast("The checked-out branch differs from Settings.", "error");
     // the server refuses a first deploy until the user has seen the commands; ask here too, not only in the project tab
     if (d.trusted === false) return setTrusting(d);
     ctx.job(`Deploying ${d.id}`, (jid) => api.deployRun(id, jid, d.id, d.spec!.owner));
@@ -539,7 +550,7 @@ export default function Sites({ session, active, elevated, openApp, openSettings
       items: [
         { label: pins.includes(r.key) ? "Unpin" : "Pin to top", run: () => togglePin(r.key) },
         { sep: true },
-        d && { label: "Deploy now", hint: "Ctrl+Enter", disabled: busy || dirty || !d.spec, run: () => deployNow(d) },
+        d && { label: "Deploy now", hint: "Ctrl+Enter", disabled: busy || dirty || !d.spec || d.spec.owner === "root", run: () => deployNow(d) },
         d && { label: "Restart", disabled: busy || dirty || !d.spec || d.spec.supervisor === "none" || d.spec.serve !== "process", run: () => restart(d) },
         d && { sep: true },
         s && { label: "Open the config", run: () => openApp("editor", { path: s.file }) },
@@ -768,6 +779,7 @@ export default function Sites({ session, active, elevated, openApp, openSettings
         </nav>
 
         <main className="dp-main" ref={mainRef}>
+          {certsFailed && !error && <div className="dp-notice warn" role="status">Certificate scan failed. Coverage and expiry are unknown. <button className="btn sm" onClick={() => void load()}>Retry</button></div>}
           {error && ready && <div className="dp-notice warn" role="alert">Refresh failed. Showing the last known state. {error}</div>}
           {notices}
           <div className="dp-pane">{detail}</div>

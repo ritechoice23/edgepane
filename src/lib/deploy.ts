@@ -209,6 +209,20 @@ export function specProblem(s: DeploySpec): string | null {
   return null;
 }
 
+/** Keep common leading and trailing lines out of the script review. */
+export function scriptChanges(before: string, after: string) {
+  if (before === after) return "";
+  const a = before ? before.split("\n") : [];
+  const b = after ? after.split("\n") : [];
+  let first = 0;
+  while (first < a.length && a[first] === b[first]) first++;
+  while (a.length > first && b.length > first && a.at(-1) === b.at(-1)) {
+    a.pop();
+    b.pop();
+  }
+  return ["Line " + (first + 1), ...a.slice(first).map(line => "- " + line), ...b.slice(first).map(line => "+ " + line)].join("\n");
+}
+
 export function envProblem(env: Pair[]): string | null {
   if (env.length > 100) return "Use at most 100 environment variables.";
   const bytes = new TextEncoder();

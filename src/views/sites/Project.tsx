@@ -342,7 +342,10 @@ export default function Project({ ctx, info, initial, web, tab, setTab, onDirty,
           </>
         )}
         {current === "overview" && info && <Overview onReload={onReload} ctx={ctx} info={info} web={web} onTab={setTab} onDeploy={deploy} onLog={() => void showLog()} />}
-        {current === "history" && info && onRollback && <History ctx={ctx} info={info} onRollback={onRollback} onLog={showLog} />}
+        {current === "history" && info && onRollback && <History ctx={ctx} info={info} onRollback={row => {
+          if (specDirty || envDirty || envIssue) return ctx.toast("Save or revert changes before rolling back.", "error");
+          onRollback(row);
+        }} onLog={showLog} />}
         {current === "settings" && info && !info.runnerCurrent && (
           <Notice action={<button className="btn sm" disabled={ctx.busy || specDirty || !!problem || needsSudo} title={needsSudo ? SUDO_HINT : undefined} onClick={() => save()}>Update runner</button>}>
             Update the server's deployment scripts to enable retained logs, pause controls and readiness checks. Existing project settings are reapplied.
