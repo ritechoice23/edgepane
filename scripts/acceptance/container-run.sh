@@ -46,7 +46,7 @@ install_debian() {
   # Installing nginx and apache2 must not start them: only their config checkers are used.
   printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d; chmod +x /usr/sbin/policy-rc.d
   apt-get update || return 1
-  apt-get install -y --no-install-recommends ca-certificates curl git util-linux nginx apache2 \
+  apt-get install -y --no-install-recommends ca-certificates curl git util-linux procps nginx apache2 \
     build-essential pkg-config libssl-dev xz-utils tar gzip zstd \
     libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev
 }
@@ -55,7 +55,7 @@ install_rhel() {
   dnf config-manager --set-enabled crb || return 1
   # WebKitGTK 4.1 is in EPEL on EL 10; EL 9 offers 4.0 only and cannot build the app.
   dnf -y install epel-release || return 1
-  dnf -y install git util-linux nginx httpd gcc gcc-c++ make pkgconf-pkg-config openssl-devel \
+  dnf -y install git util-linux procps-ng nginx httpd gcc gcc-c++ make pkgconf-pkg-config openssl-devel \
     diffutils gawk findutils which tar gzip xz zstd \
     gtk3-devel webkit2gtk4.1-devel librsvg2-devel dbus-devel || return 1
   dnf -y install libappindicator-gtk3-devel || echo "appindicator not installed (best effort)"

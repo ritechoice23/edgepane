@@ -195,7 +195,7 @@ jobs:
           printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d
           chmod +x /usr/sbin/policy-rc.d
           apt-get update
-          apt-get install -y --no-install-recommends ca-certificates curl git util-linux nginx apache2 \
+          apt-get install -y --no-install-recommends ca-certificates curl git util-linux procps nginx apache2 \
             build-essential pkg-config libssl-dev xz-utils tar gzip zstd \
             libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev
       - name: Install system packages (RHEL family)
@@ -205,7 +205,7 @@ jobs:
           dnf config-manager --set-enabled crb
           # WebKitGTK 4.1 is in EPEL on EL 10, not in the base repositories.
           dnf -y install epel-release
-          dnf -y install git util-linux nginx httpd gcc gcc-c++ make pkgconf-pkg-config openssl-devel \
+          dnf -y install git util-linux procps-ng nginx httpd gcc gcc-c++ make pkgconf-pkg-config openssl-devel \
             diffutils gawk findutils which tar gzip xz zstd \
             gtk3-devel webkit2gtk4.1-devel librsvg2-devel dbus-devel
           # Tray support is not enabled in the app's Tauri features, so this is best effort.
@@ -229,7 +229,7 @@ jobs:
       - name: Verify deployment test prerequisites
         run: |
           missing=0
-          for tool in sh git flock awk sha256sum cmp nginx; do
+          for tool in sh git flock awk sha256sum cmp nginx pkill; do
             command -v "$tool" >/dev/null || { echo "::error::$tool is missing, so the deployment tests would be skipped"; missing=1; }
           done
           command -v apache2 >/dev/null || command -v httpd >/dev/null || { echo "::error::neither apache2 nor httpd is installed"; missing=1; }
