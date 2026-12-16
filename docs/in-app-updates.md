@@ -56,30 +56,13 @@ Repository secrets:
   Developer ID. Without them the app is signed ad hoc. It runs, but macOS asks each person to approve it once under
   System Settings → Privacy & Security.
 
-## Publishing an update by hand (Windows only)
+## Releases are built only by GitHub Actions
 
-Use this only if Actions is unavailable. It publishes a Windows-only `latest.json`, so macOS and Linux copies stop
-seeing updates until the next full release.
+Do not build and upload installers from a personal computer. A hand-made `latest.json` would list one platform, and
+the other platforms would stop seeing updates. Installers from `npx tauri build` on your machine are for testing only.
 
-1. Bump the versions and changelog as above.
-2. Build with the key:
-
-   ```powershell
-   $env:TAURI_SIGNING_PRIVATE_KEY = Get-Content "$HOME\.tauri\edgepane.key" -Raw
-   npx tauri build
-   ```
-
-3. Create the manifest and check everything agrees:
-
-   ```powershell
-   $d = "src-tauri/target/release/bundle/nsis"
-   node scripts/create-update-manifest.mjs --installer "$d/EdgePane_X.Y.Z_x64-setup.exe" --signature "$d/EdgePane_X.Y.Z_x64-setup.exe.sig" --version X.Y.Z --repository ritechoice23/edgepane
-   node scripts/verify-update-artifacts.mjs --installer "$d/EdgePane_X.Y.Z_x64-setup.exe" --signature "$d/EdgePane_X.Y.Z_x64-setup.exe.sig" --manifest "$d/latest.json" --version X.Y.Z
-   ```
-
-4. Create a **draft** release for tag `vX.Y.Z` with the installer, the `.sig` and `latest.json` attached, then publish
-   it. The app reads `releases/latest/download/latest.json`, so the published release must be the latest one and
-   must not be marked as a pre-release.
+If a release job fails, fix the cause and push a new tag, or re-run the failed jobs from the Actions tab while the
+release is still a draft. Never edit files on a published release.
 
 ## First installs
 

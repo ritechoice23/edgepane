@@ -38,7 +38,7 @@ EdgePane is built with Tauri 2 (Rust) and React. Prerequisites: Node `^20.19 || 
 npm ci
 npx tauri dev      # desktop app with hot reload
 npm run build      # frontend only
-npx tauri build    # installer
+npx tauri build    # local test installer (official releases are built by GitHub Actions)
 ```
 
 ## License
