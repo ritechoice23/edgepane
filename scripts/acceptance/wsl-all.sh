@@ -39,7 +39,8 @@ logs="$repo/acceptance-logs/wsl"
 mkdir -p "$logs"
 
 if command -v wsl.exe >/dev/null 2>&1; then
-  RUN() { wsl.exe -u root -e "$@"; }
+  # EP_WSL_DISTRO=AlmaLinux-10 runs the rows in that distribution instead of the default one (see scripts/dev/distros.ps1)
+  if [ -n "${EP_WSL_DISTRO:-}" ]; then RUN() { wsl.exe -d "$EP_WSL_DISTRO" -u root -e "$@"; }; else RUN() { wsl.exe -u root -e "$@"; }; fi
 else
   RUN() { sudo "$@"; }
 fi

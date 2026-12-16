@@ -93,6 +93,7 @@ scripts/acceptance/wsl-all.sh row9             # immutable releases on a real sy
 scripts/acceptance/wsl-all.sh row1 row7        # some rows
 scripts/acceptance/wsl-all.sh --gen DIR row2   # use scripts emitted earlier (no cargo build)
 scripts/acceptance/wsl-all.sh --stage          # only copy to /tmp/ep-test-wsl-run, to run a row by hand
+EP_WSL_DISTRO=AlmaLinux-10 scripts/acceptance/wsl-all.sh row1 row2 row45 row7 row9   # another installed distribution (scripts/dev/distros.ps1)
 ```
 
 Needs `wsl.exe` with a distribution that has systemd as PID 1, `git`, `flock`, `curl`, `cron` (running), `sudo`, `node`,
@@ -127,6 +128,16 @@ line for the loopback fixture on port 18443; `check_repo`/`check_spec` are appli
 Tauri commands themselves (`deploy_save`, `run_mode`, ...) are not: their guards and the `su` wrappers are built by the
 same functions, and the few inline lines of those commands (the `deploy_save` revision guard, the `deploy_pause` write)
 are repeated in the scripts or checked against the source by the emitter.
+
+### Other distributions
+
+`EP_WSL_DISTRO=<name>` runs the rows in another WSL distribution. Rows 1, 2, 4/5, 7 and 9 were run on AlmaLinux 10 (a
+RHEL-family system: `dnf`, `crond`, group `wheel`, no Debian `ssl-cert` package) and pass there: 76, 96, 84, 56 and 57
+checks. Row 10 (the free address) and row 11 (certbot against Pebble) expect Debian's Apache layout and were not run.
+What the distribution needs before the rows will run: git, node, npm, pm2 (`npm install -g pm2`), cronie, sudo, openssh-server
+(run `ssh-keygen -A` once), bind-utils, openssl and a test certificate with a DNS name at
+`/etc/ssl/certs/ssl-cert-snakeoil.pem` and `/etc/ssl/private/ssl-cert-snakeoil.key` (or set `EP_TLS_CERT` and `EP_TLS_KEY`).
+All of these share one kernel with every other WSL distribution, so none of this checks SELinux.
 
 ## Row 10: the free address against real web servers, DNS and sshd
 

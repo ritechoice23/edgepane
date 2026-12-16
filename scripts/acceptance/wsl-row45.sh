@@ -6,7 +6,9 @@ ROW=row45
 . "$(dirname "$0")/wsl-lib.sh"
 trap 'ep_cleanup' EXIT
 command -v node >/dev/null || { echo "node is not installed"; exit 2; }
-systemctl is-active --quiet cron || { echo "cron is not running"; exit 2; }
+# the cron service is called cron on Debian and Ubuntu, crond on RHEL-family systems
+CRON_UNIT=cron; systemctl cat crond.service >/dev/null 2>&1 && CRON_UNIT=crond
+systemctl is-active --quiet "$CRON_UNIT" || { echo "cron ($CRON_UNIT) is not running"; exit 2; }
 ep_git_start
 ep_repo app
 fast_health
@@ -31,7 +33,7 @@ nocheck "no leftover temporary sudoers file" test -e $SF.new
 eq "the rule: restart and is-active of one unit only" "$(wc -l < $SF)" 1
 has "rule text" "$(cat $SF)" "$S ALL=(root) NOPASSWD:"
 check "owner may restart the unit" as_user $S "sudo -n systemctl restart edgepane-$S.service"
-nocheck "owner may not restart another unit" as_user $S "sudo -n systemctl restart cron.service"
+nocheck "owner may not restart another unit" as_user $S "sudo -n systemctl restart $CRON_UNIT.service"
 nocheck "owner may not stop the unit (only restart and is-active)" as_user $S "sudo -n systemctl stop edgepane-$S.service"
 CF=/etc/cron.d/edgepane-deploy-$S
 eq "cron file is root-owned and 644" "$(stat -c '%U %a' $CF)" "root 644"
@@ -139,15 +141,21 @@ install -o root -g root -m 644 "$T/cron-r5" "$CF"
 check "cron deployed the new commit by itself within 130 seconds" wait_for 130 sh -c "grep -q '$(printf '%.7s' "$V7")\|$V7' $(ST $S)/last.status"
 eq "served v7" "$(vers)" v7
 check "the poller's check time moved (cron ran auto)" test "$(stf $S checked)" != "$CK0"
-has "cron's own log shows the command" "$(journalctl -u cron --since "$MARK" --no-pager 2>/dev/null)" "CMD (/bin/sh $(ST $S)/run.sh auto >/dev/null 2>&1)"
+has "cron's own log shows the command" "$(journalctl -t CRON -t CROND --since "$MARK" --no-pager 2>/dev/null)" "CMD (/bin/sh $(ST $S)/run.sh auto >/dev/null 2>&1)"
 eq "recorded as an automatic run" "$(tail -n 1 "$(ST $S)/history.log" | cut -d'|' -f6)" auto
 rm -f "$CF"
+# last.status is written before the detached deploy lets go of its locks; a manual deploy started in that gap is refused
+# ("Configuration is being updated."). Wait until the project's locks are free and say how long that took.
+LK0=$(date +%s)
+check "the cron run has let go of the project's locks" wait_for 90 flock -n "$(ST $S)" true
+note "the locks were free $(( $(date +%s) - LK0 )) s after the deploy was recorded"
 
 section "cancel while the systemd deploy is building"
 slow 14
 ep_commit app 'echo v8 > version.txt' eight >/dev/null
 bg_remote r5-run
 check "the deployment reached the build" wait_for 20 sh -c "[ -s $(ST $S)/runner.pid ] && grep -q '==> build' $(ST $S)/raw.log"
+[ -s "$(ST $S)/runner.pid" ] && grep -q "==> build" "$(ST $S)/raw.log" 2>/dev/null || note "build not reached; the runner said: $(out r5-run | head -3 | tr "\n" " ") | locks: $(lslocks -n 2>/dev/null | grep -E "ep-test|deploy" | tr -s " " | cut -c1-140 | tr "\n" ";") | processes: $(ps -eo pid,user,args | grep -E "ep-test|run\.sh" | grep -v grep | cut -c1-110 | tr "\n" ";")"
 ep_remote r5-cancel
 eq "cancel requested" "$RC" 0
 bg_wait r5-run

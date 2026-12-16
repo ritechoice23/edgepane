@@ -32,9 +32,11 @@ has "refusal says why" "$(out r1-install-pub-again)" "already exists"
 eq "the refused save changed nothing" "$(sha256sum "$(ST ep-test-pub)/spec.json")" "$SUM"
 
 section "owner that can administer the server is refused"
-ep_user ep-test-adm; usermod -aG sudo ep-test-adm
+# the administrator group is called sudo on Debian and Ubuntu and wheel on RHEL-family systems
+ADMIN_GROUP=sudo; getent group sudo >/dev/null || ADMIN_GROUP=wheel
+ep_user ep-test-adm; usermod -aG "$ADMIN_GROUP" ep-test-adm
 ep_remote r1-install-adm
-nocheck "setup with an owner in the sudo group is refused" test "$RC" = 0
+nocheck "setup with an owner in the $ADMIN_GROUP group is refused" test "$RC" = 0
 has "refusal says why" "$(out r1-install-adm)" "administrator"
 nocheck "nothing was written for it" test -e "$(ST ep-test-adm)/spec.json"
 
