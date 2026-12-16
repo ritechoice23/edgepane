@@ -68,6 +68,11 @@ docker compose version >/dev/null 2>&1 && echo "compose|ok"
 has redis-server && echo "redis|installed"
 has mongod && echo "mongodb|installed"
 for u in postgresql mysql mariadb redis-server redis mongod; do systemctl is-active --quiet "$u" 2>/dev/null && echo "active|$u"; done
+# SELinux is on by default on RHEL-family servers. Only read its state; the two booleans decide whether the web server
+# may open connections to an app (a proxied site) or to a database (PHP).
+has getenforce && echo "selinux|$(getenforce 2>/dev/null | one)"
+has getsebool && echo "httpd_net|$(getsebool httpd_can_network_connect 2>/dev/null | awk '{print $NF}' | one)"
+has getsebool && echo "httpd_db|$(getsebool httpd_can_network_connect_db 2>/dev/null | awk '{print $NF}' | one)"
 has apt-get && echo "pm|apt"
 has dnf && echo "pm|dnf"
 has yum && echo "pm|yum"
@@ -214,7 +219,34 @@ pub fn needs_from(facts: &HashMap<String, String>, active: &HashSet<String>, req
             (false, _) => need(&id, label, "missing", "The project uses it.", s, &format!("Install {label}")),
         });
     }
+    selinux_needs(facts, req, &mut out);
     out
+}
+
+/// With SELinux enforcing, nginx and Apache may not open a connection to an app's port unless the
+/// `httpd_can_network_connect` boolean is on: the site would answer 502 while the app itself is healthy (the deploy's
+/// own health check talks to the port directly, so it cannot notice). PHP talking to a database needs the `_db`
+/// boolean. Nothing is shown on servers without SELinux or with it off.
+fn selinux_needs(facts: &HashMap<String, String>, req: &NeedsReq, out: &mut Vec<Need>) {
+    if facts.get("selinux").map(String::as_str) != Some("Enforcing") {
+        return;
+    }
+    let proxied = matches!(req.serve.as_str(), "process" | "container");
+    let php_db = req.serve == "php-fpm" && req.services.iter().any(|s| matches!(s.as_str(), "postgres" | "mysql"));
+    let rows = [
+        (proxied, "httpd_net", "selinux-proxy", "SELinux: web server to app", "SELinux is enforcing, and the web server is not allowed to connect to the app. The site would answer 502 Bad Gateway although the app is running."),
+        (php_db, "httpd_db", "selinux-db", "SELinux: web server to database", "SELinux is enforcing, and PHP is not allowed to connect to the database. The site would fail with a connection error."),
+    ];
+    for (wanted, key, fix, label, why) in rows {
+        if !wanted {
+            continue;
+        }
+        out.push(match facts.get(key).map(String::as_str) {
+            Some("on") => need(fix, label, "ok", "SELinux is enforcing, and this is allowed.", "", ""),
+            Some("off") => need(fix, label, "missing", why, fix, "Allow it"),
+            _ => need(fix, label, "warn", "SELinux is enforcing, and this server did not say whether the web server may make this connection.", "", ""),
+        });
+    }
 }
 
 fn known_service(s: &str) -> bool {
@@ -282,7 +314,21 @@ fn start_recipe(action: &str) -> Option<&'static str> {
     })
 }
 
+/// The SELinux settings that can be turned on from here: one fixed boolean each, made permanent (`-P`).
+fn selinux_boolean(action: &str) -> Option<&'static str> {
+    Some(match action {
+        "selinux-proxy" => "httpd_can_network_connect",
+        "selinux-db" => "httpd_can_network_connect_db",
+        _ => return None,
+    })
+}
+
 pub fn install_script(action: &str) -> Option<String> {
+    if let Some(b) = selinux_boolean(action) {
+        return Some(format!(
+            "set -e\ncommand -v setsebool >/dev/null 2>&1 || {{ echo 'setsebool is not installed (package libselinux-utils or policycoreutils).'; exit 1; }}\necho 'Turning on {b} for the web server (permanent)...'\nsetsebool -P {b} on\ngetsebool {b}\n"
+        ));
+    }
     if let Some(start) = start_recipe(action) {
         return Some(format!("set -e\n{start}\n"));
     }
@@ -405,6 +451,73 @@ mod tests {
         assert!(!matches_version("v22.10.0", "22.12"));
         assert!(!matches_version("v22.10.0", "22.1"));
         assert!(!matches_version("v22.10.0", "lts"));
+    }
+
+    #[test]
+    fn selinux_blocks_a_proxied_site_until_the_one_setting_is_on() {
+        let off = "selinux|Enforcing\nhttpd_net|off\nhttpd_db|off\n";
+        let (f, a) = facts(off);
+        let n = needs_from(&f, &a, &req("", ""));
+        let s = find(&n, "selinux-proxy");
+        assert_eq!((s.state.as_str(), s.fix.as_str(), s.fix_label.as_str()), ("missing", "selinux-proxy", "Allow it"));
+        assert!(s.detail.contains("502"));
+        assert!(!n.iter().any(|x| x.id == "selinux-db"), "PHP's database setting is not asked about for a proxied site");
+        let (f, a) = facts("selinux|Enforcing\nhttpd_net|on\n");
+        assert_eq!(find(&needs_from(&f, &a, &req("", "")), "selinux-proxy").state, "ok");
+        // PHP with a database needs the other one; a plain PHP or static site needs neither
+        let php = NeedsReq { serve: "php-fpm".into(), services: vec!["mysql".into()], ..req("", "") };
+        let (f, a) = facts(off);
+        let n = needs_from(&f, &a, &php);
+        assert_eq!(find(&n, "selinux-db").fix, "selinux-db");
+        assert!(!n.iter().any(|x| x.id == "selinux-proxy"));
+        let n = needs_from(&f, &a, &NeedsReq { serve: "php-fpm".into(), ..req("", "") });
+        assert!(!n.iter().any(|x| x.id.starts_with("selinux")));
+        // not enforcing, or no SELinux at all: nothing to say
+        for s in ["selinux|Permissive\nhttpd_net|off\n", "selinux|Disabled\nhttpd_net|off\n", "flock|ok\n"] {
+            let (f, a) = facts(s);
+            assert!(!needs_from(&f, &a, &req("", "")).iter().any(|x| x.id.starts_with("selinux")), "{s}");
+        }
+        // enforcing, but the server would not say: a warning with no button that might fail
+        let (f, a) = facts("selinux|Enforcing\n");
+        let n = needs_from(&f, &a, &req("", ""));
+        assert_eq!((find(&n, "selinux-proxy").state.as_str(), find(&n, "selinux-proxy").fix.as_str()), ("warn", ""));
+    }
+
+    #[test]
+    fn the_selinux_fix_changes_one_fixed_setting() {
+        for (action, boolean) in [("selinux-proxy", "httpd_can_network_connect"), ("selinux-db", "httpd_can_network_connect_db")] {
+            let s = install_script(action).unwrap();
+            assert!(s.contains(&format!("setsebool -P {boolean} on")), "{s}");
+            assert_eq!(s.lines().filter(|l| l.starts_with("setsebool ")).count(), 1, "exactly one line changes a setting: {s}");
+            sh_ok(action, &s);
+        }
+        assert!(install_script("selinux-proxy; reboot").is_none() && install_script("selinux").is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_probe_reads_selinux_from_its_tools_and_changes_nothing() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("edgepane-selinux-shim-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("calls");
+        for (name, body) in [
+            ("getenforce", "echo Enforcing".to_string()),
+            ("getsebool", format!("echo \"$*\" >> {}; echo \"$1 --> off\"", log.display())),
+        ] {
+            let f = dir.join(name);
+            std::fs::write(&f, format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let path = format!("{}:{}", dir.display(), std::env::var("PATH").unwrap_or_default());
+        let o = std::process::Command::new("sh").arg("-c").arg(PROBE).env("PATH", path).output().unwrap();
+        let (f, _, _) = parse_facts(&String::from_utf8_lossy(&o.stdout));
+        assert_eq!(f.get("selinux").map(String::as_str), Some("Enforcing"));
+        assert_eq!((f.get("httpd_net").map(String::as_str), f.get("httpd_db").map(String::as_str)), (Some("off"), Some("off")));
+        // it asked only about the two booleans, and never set one
+        let calls = std::fs::read_to_string(&log).unwrap();
+        assert_eq!(calls.lines().collect::<Vec<_>>(), ["httpd_can_network_connect", "httpd_can_network_connect_db"]);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

@@ -395,7 +395,10 @@ impl Gh {
 
     /// Trade the saved renewal token for a new access token. GitHub's documentation makes `client_secret` required
     /// "unless the user access token was generated using the device flow", which is the only way this app signs in,
-    /// so no secret is needed (or kept). A refusal, including a missing secret, is reported as "sign in again".
+    /// so no secret is sent (a desktop app cannot keep one). That is the documented behaviour and has NOT been seen
+    /// to work: this app's tokens do not expire, so no real renewal token has ever been issued to try. A live probe
+    /// with a made-up renewal token and no secret answers `incorrect_client_credentials`, which cannot tell the two
+    /// cases apart. Any refusal, including that one, is reported as "sign in again".
     pub async fn refresh(&self, client_id: &str, refresh_token: &str) -> Res<Poll> {
         let r = self
             .http
