@@ -141,9 +141,9 @@ export default function Home() {
 
           <div className="feature flip">
             <div className="feature-copy">
-              <h3>Sites, configs and HTTPS in one place</h3>
-              <p>Each site shows its type, ports and HTTPS status, can be switched on or off, and opens its config, certificate, files or a terminal from the same card.</p>
-              <List items={["Config edits are validated before they are applied", "Every edit keeps the previous version, 30 per file by default", "Restoring saves the current version first, so a restore can be undone", "Files are written atomically, so a dropped connection cannot leave a half-written config"]} />
+              <h3>Manage sites and deploy from Git</h3>
+              <p>Open a site to check HTTPS, edit its configuration or follow a deployment. Git deployments are in preview. Try them on a test server first.</p>
+              <List items={["Config edits are validated before they are applied", "Choose a branch and project folder, then review the scripts before turning on automatic deployments", "Keep separate releases for static sites and EdgePane-managed systemd apps so you can switch back quickly", "Files are written atomically, so a dropped connection cannot leave a half-written config"]} />
             </div>
             <Shot src="/img/03-websites.webp" alt="EdgePane's Websites app listing sites with their type, HTTPS status and buttons for config, certificate, files and terminal" />
           </div>
