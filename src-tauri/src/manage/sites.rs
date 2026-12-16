@@ -292,6 +292,8 @@ fn parse_apache(text: &str, s: &mut Site, sc: &mut Scan) {
             }
             Some("documentroot") if s.root.is_none() => s.root = it.next().map(unquote),
             Some("sslcertificatefile") => {
+                // Certbot's Apache file has no SSLEngine line (it is in the options file it includes): a certificate is HTTPS
+                s.ssl = true;
                 if s.cert.is_none() {
                     s.cert = it.next().map(unquote);
                 }
@@ -2082,6 +2084,15 @@ mod website_tests {
         mark_ambiguous(&mut pair);
         assert!(pair.iter().all(|s| !s.deployment_ambiguous));
         assert_eq!(pair[0].siblings, ["/etc/nginx/conf.d/a-ssl.conf"]);
+    }
+
+    #[test]
+    fn an_apache_https_file_written_by_certbot_is_https_without_an_sslengine_line() {
+        // the text certbot 2.9 wrote on a real Apache (certbot_live.rs): SSLEngine on is inside the included options file
+        let le = "<IfModule mod_ssl.c>\n<VirtualHost *:443>\n    ServerName a.test\n    DocumentRoot /var/www/a\nInclude /etc/letsencrypt/options-ssl-apache.conf\nSSLCertificateFile /etc/letsencrypt/live/a.test/fullchain.pem\nSSLCertificateKeyFile /etc/letsencrypt/live/a.test/privkey.pem\n</VirtualHost>\n</IfModule>\n";
+        let s = site("apache", le);
+        assert!(s.ssl && s.certbot);
+        assert_eq!(s.cert.as_deref(), Some("/etc/letsencrypt/live/a.test/fullchain.pem"));
     }
 
     #[test]

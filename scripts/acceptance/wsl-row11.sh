@@ -38,6 +38,8 @@ up() {
   mkdir -p $T/ca $ST && cd $T/ca || exit 2
   # what certbot already had before this row (certbot adds its own option files and an account)
   for f in options-ssl-nginx.conf options-ssl-apache.conf ssl-dhparams.pem; do [ -e /etc/letsencrypt/$f ] && touch $ST/had-$f; done
+  # Pebble keeps its accounts in memory: one a previous run left (the 127.0.0.1:14000 server) would be "not found"
+  rm -rf /etc/letsencrypt/accounts/127.0.0.1*
   ls -d /etc/letsencrypt/accounts/* 2>/dev/null > $ST/accounts-before
   # a throwaway CA and a server certificate for Pebble's own HTTPS listener (the package ships no test certificates)
   openssl req -x509 -newkey rsa:2048 -nodes -days 2 -keyout ca.key -out ca.pem -subj "/CN=ep-test minica" 2>/dev/null
@@ -70,6 +72,19 @@ E
     cp -p /etc/apache2/ports.conf $T/aside/ports.conf
     sed -E "s/^([[:space:]]*Listen[[:space:]]+)80\$/\1$HTTP/; s/^([[:space:]]*Listen[[:space:]]+)443\$/\1$TLS/" $T/aside/ports.conf > /etc/apache2/ports.conf
   fi
+  # certbot-apache ignores --https-port: it always writes `<VirtualHost *:443>` and `Listen 443`. Under WSL with mirrored
+  # networking 443 belongs to Windows, so Apache could not start. This stand-in for apache2ctl (passed with --apache-ctl)
+  # moves exactly those two things to the high port before Apache reads them, then runs the real apache2ctl.
+  mkdir -p $T/shim
+  ls /etc/apache2/mods-enabled > $ST/mods-before 2>/dev/null
+  cat > $T/shim/apache2ctl <<S
+#!/bin/sh
+sed -i '/^<IfModule mod_ssl.c>\$/,/^<\/IfModule>\$/d' /etc/apache2/ports.conf
+for f in /etc/apache2/sites-available/ep-test-cb-*-le-ssl.conf; do [ -f "\$f" ] && sed -i 's/:443>/:$TLS>/' "\$f"; done
+exec $(command -v apache2ctl) "\$@"
+S
+  chmod +x $T/shim/apache2ctl
+  echo "export EP_APACHECTL=$T/shim/apache2ctl" >> $T/env
   echo "up: pebble pid $(cat $T/pebble.pid), http-01 on $HTTP, https on $TLS"
 }
 
@@ -84,6 +99,8 @@ down() {
     rm -rf /var/www/edgepane/ep-test-cb*
     for a in /etc/nginx/.edgepane-site-* /etc/apache2/.edgepane-site-*; do [ -d "$a" ] && grep -q ep-test-cb "$a/original" 2>/dev/null && rm -rf "$a"; done
     rm -f /etc/cron.d/certbot-renew.ep-test-aside
+    # Apache modules certbot's plugin switched on (ssl, socache_shmcb, rewrite...)
+    for m in /etc/apache2/mods-enabled/*; do [ -e "$m" ] || [ -L "$m" ] || continue; grep -qx "$(basename "$m")" $ST/mods-before 2>/dev/null || rm -f "$m"; done
     [ -e $T/aside/nginx-default ] && mv $T/aside/nginx-default /etc/nginx/sites-enabled/default
     [ -e $T/aside/apache-default ] && mv $T/aside/apache-default /etc/apache2/sites-enabled/000-default.conf
     [ -f $T/aside/ports.conf ] && cp -p $T/aside/ports.conf /etc/apache2/ports.conf

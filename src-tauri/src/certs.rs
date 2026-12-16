@@ -322,9 +322,10 @@ pub async fn certs_renew(app: AppHandle, state: State<'_, AppState>, id: String,
     Ok(())
 }
 
-/// The script `certs_renew` sends.
+/// The script `certs_renew` sends. Over SSH there is no terminal, so without `--no-random-sleep-on-renew` certbot
+/// waits a random 0 to 8 minutes before it renews anything, even when the user just pressed Renew.
 pub(crate) fn renew_script(name: Option<&str>, dry: bool, force: bool) -> Res<String> {
-    let mut cmd = String::from("command -v certbot >/dev/null 2>&1 || { echo 'certbot is not installed on this server.'; exit 1; }\ncertbot renew --non-interactive");
+    let mut cmd = String::from("command -v certbot >/dev/null 2>&1 || { echo 'certbot is not installed on this server.'; exit 1; }\ncertbot renew --non-interactive --no-random-sleep-on-renew");
     if let Some(n) = name.filter(|n| !n.is_empty()) {
         if !valid_cert_name(n) {
             return Err("Invalid certificate name".into());
@@ -811,6 +812,15 @@ sha256 Fingerprint=CC:DD
         assert_eq!(le.path, "/etc/letsencrypt/live/example.com/fullchain.pem");
         assert_eq!(le.paths, vec!["/etc/letsencrypt/live/example.com/cert.pem"]);
         assert_eq!(le.days_left, 10);
+    }
+
+    #[test]
+    fn a_renewal_the_user_asked_for_does_not_wait_for_certbots_random_delay() {
+        for (name, dry, force) in [(None, false, false), (Some("example.com"), false, true), (None, true, false)] {
+            let s = renew_script(name, dry, force).unwrap();
+            assert!(s.contains("certbot renew --non-interactive --no-random-sleep-on-renew"), "{s}");
+        }
+        assert!(renew_script(Some("../x"), false, false).is_err());
     }
 
     #[test]

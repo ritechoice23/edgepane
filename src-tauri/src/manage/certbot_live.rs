@@ -73,7 +73,8 @@ fn pebble(script: &str) -> String {
     let flags = "--server \"$PEB_ACME\" --http-01-port \"$EP_HTTP\" --https-port \"$EP_TLS\"";
     let out = script
         .replace("certbot --nginx ", &format!("certbot {flags} --nginx "))
-        .replace("certbot --apache ", &format!("certbot {flags} --apache "));
+        // certbot-apache always uses port 443 (it ignores --https-port) and 443 is Windows' under WSL: see wsl-row11.sh
+        .replace("certbot --apache ", &format!("certbot {flags} --apache-ctl \"$EP_APACHECTL\" --apache "));
     assert_ne!(out, script, "no certbot request line to point at Pebble");
     out
 }
@@ -93,9 +94,6 @@ const AP: Sv = Sv { server: "apache", svc: "apache2", dir: "/etc/apache2", ext: 
 impl Sv {
     fn available(&self, name: &str) -> String {
         format!("{}/sites-available/{name}{}", self.dir, self.ext)
-    }
-    fn enabled(&self, name: &str) -> String {
-        format!("{}/sites-enabled/{name}{}", self.dir, self.ext)
     }
     fn test_cmd(&self) -> &'static str {
         if self.server == "nginx" { "nginx -t" } else { "apache2ctl configtest" }
@@ -152,6 +150,10 @@ true"#,
         ok(&script);
         conf
     }
+}
+
+fn ctl(s: &Sv) -> &'static str {
+    if s.server == "apache" { " --apache-ctl \"$EP_APACHECTL\"" } else { "" }
 }
 
 fn code(out: &str) -> u16 {
@@ -235,7 +237,7 @@ fn flow(s: &Sv) {
     let list = site_list();
     let mine: Vec<&Site> = list.sites.iter().filter(|x| x.file.contains(s.name)).collect();
     assert!(!mine.is_empty(), "the site list shows the site");
-    let site = mine.iter().find(|x| x.ssl).expect("one file carries the HTTPS listener");
+    let site = mine.iter().find(|x| x.ssl).unwrap_or_else(|| panic!("one file carries the HTTPS listener: {mine:?}\n{}\n{}", ok(&format!("cat {}/sites-enabled/*", s.dir)), list.unreadable.join(",")));
     assert!(site.certbot, "the app sees a Certbot-managed site");
     assert!(site.domains.iter().any(|d| d == host) && site.domains.iter().any(|d| d == alias), "{:?}", site.domains);
     assert!(site.cert.as_deref().unwrap_or("").starts_with(&format!("/etc/letsencrypt/live/{host}/")), "{:?}", site.cert);
@@ -245,14 +247,18 @@ fn flow(s: &Sv) {
     assert!(certbot_managed(&text));
     let err = add_alias(s.server, &text, host, "new.ep-cert.127-0-0-1.sslip.io").unwrap_err();
     assert_eq!(err, certbot_refusal(), "adding a name is refused with the documented message");
+    // site_add_domain edits every file of the website (an Apache pair), so one refusal refuses the whole change. Certbot
+    // leaves the plain-HTTP Apache file with only Rewrite lines and no "managed by Certbot" marker, so on its own it is not refused.
+    let mut refused = 0;
     for m in &mine {
-        // an Apache pair: the plain-HTTP file is read as the same website and is refused the same way
         let t = s.read(&m.file);
         assert!(parse_site(s.server, &t).is_some(), "{}", m.file);
         if certbot_managed(&t) {
             assert_eq!(add_alias(s.server, &t, host, "x.example.com").unwrap_err(), certbot_refusal());
+            refused += 1;
         }
     }
+    assert!(refused >= 1, "some file of the website is recognised as Certbot-managed");
     assert!(!nginx || mine.len() == 1, "certbot edits the single nginx file in place");
     assert!(nginx || mine.len() == 2, "certbot's Apache plugin writes a second -le-ssl file: {:?}", mine.iter().map(|m| &m.file).collect::<Vec<_>>());
     let (good, out) = exec(&format!("{} 2>&1", s.test_cmd()));
@@ -271,8 +277,8 @@ fn flow(s: &Sv) {
     let found: Vec<(ArchivedSite, Site)> = parse_archives(&archives).into_iter().filter(|(a, _)| a.original.contains(s.name)).collect();
     assert_eq!(found.len(), files.len(), "{archives}");
     let (_, _, test) = deletion_target(&file).unwrap();
-    for (entry, archived) in &found {
-        assert!(archived.certbot, "the archived copy is still read as Certbot-managed");
+    assert!(found.iter().any(|(_, a)| a.certbot), "an archived copy is still read as Certbot-managed");
+    for (entry, _) in &found {
         let exempt: Vec<String> = entry.members.iter().filter(|m| **m != entry.original).cloned().collect();
         let (good, out) = exec(&restore_script(&entry.archive, &entry.original, &entry.domains, &exempt, SITE_GLOBS, test, &s.apply(), super::configs::stage_fn(s.server)));
         assert!(good, "{out}");
@@ -303,7 +309,7 @@ fn flow(s: &Sv) {
     let old = s.file_serial(host);
     assert_eq!(s.served_serial(host), old);
     let renew = certs::renew_script(Some(host), false, true).unwrap();
-    let (good, out) = exec(&format!("set -e\n{renew}"));
+    let (good, out) = exec(&format!("set -e\n{}", renew.replace("certbot renew --non-interactive", &format!("certbot renew --non-interactive{}", ctl(s)))));
     eprintln!("---- renew output\n{out}\n----");
     assert!(good, "{out}");
     let new = s.file_serial(host);
@@ -312,7 +318,7 @@ fn flow(s: &Sv) {
     assert_eq!(s.https_get(host).0, 200);
     // The reload the application appends is what makes the server pick the certificate up when certbot's own
     // installer does not (`--installer none`): without it the old certificate is still served, with it the new one.
-    let no_installer = |t: &str| t.replace("certbot renew --non-interactive", "certbot renew --non-interactive --installer none");
+    let no_installer = |t: &str| t.replace("certbot renew --non-interactive", &format!("certbot renew --non-interactive --installer none --authenticator {}{}", s.server, ctl(s)));
     let without_reload: String = renew.lines().filter(|l| !l.starts_with("systemctl reload")).collect::<Vec<_>>().join("\n");
     assert_ne!(without_reload.len(), renew.len(), "the reload lines were found");
     let (good, out) = exec(&format!("set -e\n{}", no_installer(&without_reload)));
@@ -327,7 +333,7 @@ fn flow(s: &Sv) {
     assert_eq!(again_served, again_file, "the application's reload serves the new certificate");
     // a dry run (the app's "test renewal") against the same test CA
     let dry = certs::renew_script(None, true, false).unwrap();
-    let (good, out) = exec(&dry.replace("certbot renew --non-interactive", "certbot renew --non-interactive --server \"$PEB_ACME\""));
+    let (good, out) = exec(&dry.replace("certbot renew --non-interactive", &format!("certbot renew --non-interactive --server \"$PEB_ACME\"{}", ctl(s))));
     assert!(good && out.contains("simulated renewal"), "{out}");
 
     // (d) automatic renewal: the timer branch for real, then the cron branch with the timer hidden
@@ -380,7 +386,7 @@ fn cron_branch(s: &Sv, host: &str) {
     // run the command as cron would (/bin/sh, a bare environment), forcing the renewal and turning certbot's own
     // installer off so that only the deploy hook can make the server pick the certificate up
     let old = s.file_serial(host);
-    let run = format!("env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin SHELL=/bin/sh REQUESTS_CA_BUNDLE=\"$REQUESTS_CA_BUNDLE\" /bin/sh -c {}", sq(&format!("{cmd} --installer none --force-renewal --cert-name {host}")));
+    let run = format!("env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin SHELL=/bin/sh REQUESTS_CA_BUNDLE=\"$REQUESTS_CA_BUNDLE\" /bin/sh -c {}", sq(&format!("{cmd} --installer none --authenticator nginx --no-random-sleep-on-renew --force-renewal --cert-name {host}")));
     let (good, out) = exec(&run);
     assert!(good, "{out}");
     let new = s.file_serial(host);
@@ -401,7 +407,7 @@ fn negative(s: &Sv) {
     assert!(!good, "a name that does not resolve must fail: {out}");
     assert!(!out.contains("Certificate installed."), "no success line: {out}");
     assert!(out.contains("Requesting a certificate..."), "{out}");
-    assert!(out.contains("NXDOMAIN") || out.contains("DNS problem"), "certbot's own reason is in the output: {out}");
+    assert!(out.contains("Certbot failed to authenticate some domains") && (out.contains("no such host") || out.contains("NXDOMAIN")), "certbot's own reason is in the output: {out}");
     assert!(out.contains(host), "{out}");
     assert_eq!(s.read(&file), on_disk, "the site configuration was left as it was");
     assert_eq!(on_disk, ok(&format!("cat {}", sq(&s.available(&name)))));
