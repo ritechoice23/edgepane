@@ -2,7 +2,7 @@
 # Runs the WSL acceptance rows against the CURRENT generated scripts. Run it from Git Bash on Windows (it uses wsl.exe),
 # or on a Linux machine with systemd and cargo (it then runs the rows locally, as root, through sudo).
 #
-#   wsl-all.sh [--gen DIR] [--stage] [row1] [row2] [row45] [row7] ...   (no row names: all four, one after the other)
+#   wsl-all.sh [--gen DIR] [--stage] [row1] [row2] [row45] [row7] [row9] ...   (no row names: all five, one after the other; row9 is not a row of the table: immutable releases)
 #
 # --stage only copies the scripts to /tmp/ep-test-wsl-run and stops, for running a row by hand (or debugging one):
 #   wsl.exe -u root -e env EP_GEN=/tmp/ep-test-wsl-run/gen bash /tmp/ep-test-wsl-run/wsl-row1.sh
@@ -26,11 +26,11 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --gen) gen=$2; shift 2 ;;
     --stage) stage=1; shift ;;
-    row1|row2|row45|row7) rows="$rows $1"; shift ;;
+    row1|row2|row45|row7|row9) rows="$rows $1"; shift ;;
     *) echo "unknown argument $1" >&2; exit 2 ;;
   esac
 done
-[ -n "$rows" ] || rows="row1 row2 row45 row7"
+[ -n "$rows" ] || rows="row1 row2 row45 row7 row9"
 logs="$repo/acceptance-logs/wsl"
 mkdir -p "$logs"
 
@@ -48,7 +48,7 @@ if [ -z "$gen" ]; then
 fi
 
 RUN sh -c 'rm -rf /tmp/ep-test-wsl-run && mkdir -p /tmp/ep-test-wsl-run/gen'
-( cd "$here" && tar -c wsl-lib.sh wsl-row1.sh wsl-row2.sh wsl-row45.sh wsl-row7.sh ep-git-https.py ) | RUN tar -x -C /tmp/ep-test-wsl-run
+( cd "$here" && tar -c wsl-lib.sh wsl-row1.sh wsl-row2.sh wsl-row45.sh wsl-row7.sh wsl-row9.sh ep-git-https.py ) | RUN tar -x -C /tmp/ep-test-wsl-run
 ( cd "$gen" && tar -c . ) | RUN tar -x -C /tmp/ep-test-wsl-run/gen
 RUN sh -c 'sed -i "s/\r$//" /tmp/ep-test-wsl-run/*.sh /tmp/ep-test-wsl-run/*.py /tmp/ep-test-wsl-run/gen/*.sh'
 

@@ -176,7 +176,7 @@ export default function Overview({ ctx, info, web, onTab, onDeploy, onLog, onRel
           : "None yet. The first deploy builds one."}>
           <span className="dp-actions">
             <button className="btn sm" onClick={() => ctx.openApp("files", { startPath: liveDir(spec).replace(/\/current(\/.*)?$/, "") })}>Files</button>
-            <button className="dp-link" onClick={() => onTab("settings")}>Settings</button>
+            <button className="dp-link" onClick={() => onTab("runtime")}>Settings</button>
           </span>
         </Row>}
         <Row name="Code" help={<>{spec.repo && <>{spec.repo}<br /></>}{workDir(spec)}</>}>

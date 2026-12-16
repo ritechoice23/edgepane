@@ -42,10 +42,10 @@ only partly covered; the "Not covered" column is the part that is still open.
 | --- | --- | --- | --- | --- |
 | 1 | Clean Ubuntu and RHEL-family hosts; public and private project from a root SSH session | AUTOMATED (partly), MANUAL for the rest | Generated clone/install/runner scripts are valid on dash and on bash-as-sh; the private clone script uses a temporary credential file and never contains the token (unit assertions); the runner executes as a non-root account on both families. | Root SSH session, creating the separate accounts, a real private-repository clone, the trust gate before the first deployment, and "no secrets in output" on a live host. |
 | 2 | Existing systemd and PM2 services: adopt, update variables, force an activation failure | NOT POSSIBLE IN CONTAINER | Unit-file and supervisor detection are unit-tested in the Rust suite (not part of this script's claim). | systemd is not PID 1 in a plain container, so adoption, ownership, restore-on-failure and recovery-failure visibility need a real host or a systemd VM. |
-| 3 | Nested directories, same names, shared and remote ports; reorder and refresh while editing | MANUAL | Nothing here. The frontend test suite (`npm test`) covers matching logic in isolation. | Live project matching and "no draft silently disappears" in the UI. |
+| 3 | Nested directories, same names, shared and remote ports; reorder and refresh while editing | AUTOMATED (the logic), MANUAL for the screen | `npm test`, "acceptance: one busy server, every order of its lists, a refresh while editing": nested folders, a repository shared by two projects, two projects on one port, a remote port, two files for one site, a site on a releases link; 576 orderings of the lists, and a sequence of refreshes (reordered, ambiguous, empty, the website missing) while a draft is open. | Looking at the real window while it refreshes. |
 | 4 | Active and disabled Nginx and Apache sites: aliases, DNS, HTTPS, config failure | AUTOMATED (syntax and alias editing only), MANUAL for the rest | Every generated route and every alias add/promote/remove result passes the real syntax checker on both families. | Restoring the previous configuration when a reload fails, a disabled site staying disabled, DNS verification, HTTPS and certificate renewal (NOT POSSIBLE IN CONTAINER: needs public DNS and a CA). |
 | 5 | Scheduler and manual deploy: overlap, failed health check, rollback, pause/resume | AUTOMATED (partly), MANUAL for the rest | Rollback after a failed build with the previous version back in place; per-run log keys; a second holder of the lock is refused (kernel premise, `check-runner-lock.sh` A). | Overlapping two real runner invocations, a failed health verification, pause and resume, "previous version verified independently". |
-| 6 | Archived site: delete routing, conflicting domain, restore, retry | MANUAL | Nothing here. | Needs the app against a live web server. |
+| 6 | Archived site: delete routing, conflicting domain, restore, retry | AUTOMATED (real nginx and Apache, Ubuntu) | `real_an_archived_site_is_not_restored_over_a_conflicting_domain_and_comes_back_once_it_is_cleared` deletes a site, creates another one on its address, shows the restore refused with nothing changed and the archive kept, removes the conflict, and restores byte for byte with the application's data unchanged. | The same on a Red Hat family host; the confirmation dialogs of the screen. |
 | 7 | SSH interruption: disconnect during clone, deploy, output, activation | NOT POSSIBLE IN CONTAINER | Only the premise behind a runner killed mid-deploy (below). | A real SSH drop and reconnect, no false success in the app, visible recovery state and pending work. |
 | 8 | Windows and macOS desktops: keyboard, themes, snapped and minimum windows | MANUAL | CI compiles and runs the Rust and frontend tests on Windows and macOS. That says nothing about the Linux deploy behaviour; see below. | Everything in the row. |
 
@@ -72,7 +72,7 @@ checks the underlying Linux behaviour:
   whether `webkit2gtk-4.1` is the missing piece. The CI job for Rocky is marked experimental until it has been green once.
 - The frontend is replaced by a one-line stub: the Rust tests do not use it.
 
-## Real-host runs in WSL (rows 1, 2, 4/5 and 7)
+## Real-host runs in WSL (rows 1, 2, 4/5 and 7, and `row9` for releases)
 
 The Linux containers above cannot run systemd, cron, a real SSH session or account creation. The `wsl-*.sh` scripts do
 those parts on a WSL2 Ubuntu with systemd as PID 1, as root, against the scripts EdgePane's own code generates. They are
@@ -80,7 +80,8 @@ the "real server" half of the acceptance table; **a pass is evidence for one Ubu
 no SELinux, public DNS or certificate issuance). The ignored Rust web-server tests run separately against nginx and Apache.
 
 ```sh
-scripts/acceptance/wsl-all.sh                  # builds the scripts, runs all four rows (Git Bash on Windows)
+scripts/acceptance/wsl-all.sh                  # builds the scripts, runs all five (Git Bash on Windows)
+scripts/acceptance/wsl-all.sh row9             # immutable releases on a real systemd service (not a row of the table)
 scripts/acceptance/wsl-all.sh row1 row7        # some rows
 scripts/acceptance/wsl-all.sh --gen DIR row2   # use scripts emitted earlier (no cargo build)
 scripts/acceptance/wsl-all.sh --stage          # only copy to /tmp/ep-test-wsl-run, to run a row by hand

@@ -3070,6 +3070,55 @@ sort /tmp/ep-test-ws-run/codes | uniq -c
 
     #[test]
     #[ignore = "real nginx and Apache as root; EDGEPANE_TEST_REAL_SERVERS=1"]
+    fn real_an_archived_site_is_not_restored_over_a_conflicting_domain_and_comes_back_once_it_is_cleared() {
+        let Some(_g) = gate() else { return };
+        for s in [&NGINX, &APACHE] {
+            guarded(s, || {
+                let (name, host) = ("ep-test-ar", "ep-test-ar.test");
+                let (good, out) = create(s, name, host, "static", None, "", |c| c);
+                assert!(good, "{out}");
+                // application data the restore must never touch
+                ok(&format!("echo precious > /var/www/edgepane/{name}/data.txt; chmod a+r /var/www/edgepane/{name}/data.txt"));
+                ok(&format!("systemctl start {}", s.svc));
+                assert!(served(host, name));
+                let file = s.enabled(name);
+                let original = s.read(&file);
+                let (good, out) = root(&deletion_script(&[(file.as_str(), original.as_str())]).unwrap(), b"");
+                assert!(good, "{out}");
+                assert!(!served(host, name), "the site is off");
+                let archives = ok("for a in /etc/nginx/.edgepane-site-* /etc/apache2/.edgepane-site-*; do [ -d \"$a\" ] && grep -q ep-test-ar \"$a/original\" && echo \"$a $(cat \"$a/original\")\"; done; true");
+                let line = archives.lines().next().expect("the deleted site was archived").to_string();
+                let (archive, orig) = line.split_once(' ').unwrap();
+                let (_, _, test) = deletion_target(&file).unwrap();
+                let restore = || root(&restore_script(archive, orig, &[host.to_string()], &[], SITE_GLOBS, test, &s.apply(), stage_fn(s.server)), b"");
+
+                // somebody else now answers for the same address: the restore is refused and changes nothing
+                let (good, out) = create(s, "ep-test-ar-other", host, "static", None, "", |c| c);
+                assert!(good, "{out}");
+                let other_file = s.enabled("ep-test-ar-other");
+                let other = s.read(&other_file);
+                let (good, out) = restore();
+                assert!(!good && out.contains(&format!("The address {host} is now used by")), "{out}");
+                assert!(ok(&format!("[ -e '{file}' ] && echo there || echo gone")).contains("gone"), "nothing was put back");
+                assert!(ok(&format!("[ -d '{archive}' ] && echo kept")).contains("kept"), "the archive is still there to retry");
+                assert_eq!(s.read(&other_file), other, "the other site is untouched");
+                assert_eq!(ok(&format!("cat /var/www/edgepane/{name}/data.txt")).trim(), "precious");
+
+                // the conflict is cleared (the other site is removed) and the same restore now works
+                let (good, out) = root(&deletion_script(&[(other_file.as_str(), other.as_str())]).unwrap(), b"");
+                assert!(good, "{out}");
+                let (good, out) = restore();
+                assert!(good, "{out}");
+                assert_eq!(s.read(&file), original, "the original configuration is back, byte for byte");
+                assert!(served(host, name), "and it serves again");
+                assert_eq!(ok(&format!("cat /var/www/edgepane/{name}/data.txt")).trim(), "precious", "application data unchanged");
+                assert!(ok(&format!("[ -d '{archive}' ] && echo kept || echo cleared")).contains("cleared"), "the archive is consumed by a good restore");
+            });
+        }
+    }
+
+    #[test]
+    #[ignore = "real nginx and Apache as root; EDGEPANE_TEST_REAL_SERVERS=1"]
     fn real_a_two_file_certbot_style_site_is_deleted_and_restored_together() {
         let Some(_g) = gate() else { return };
         for s in [&NGINX, &APACHE] {

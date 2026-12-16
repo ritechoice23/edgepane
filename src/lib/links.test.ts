@@ -240,3 +240,73 @@ test("section headings sit above the first website and the first project without
   const only = [r("d:x")];
   assert.equal(sectionOf(only, 0), "projects");
 });
+
+// Acceptance row 3: nested directories, same names, shared and remote ports. Change the list order and refresh while editing:
+// the right project always wins, or nothing is offered when it is ambiguous, and an edit in progress never disappears.
+test("acceptance: one busy server, every order of its lists, a refresh while editing", () => {
+  // nested folders: /srv/mono is one repository holding two apps, and /srv/mono/docs also holds a project of its own
+  const mono = dep("mono", { serve: "static", supervisor: "none", port: null, dir: "/srv/mono", publishDir: "site" });
+  const nested = dep("nested", { serve: "static", supervisor: "none", port: null, dir: "/srv/mono/docs", publishDir: "site" });
+  // a site that builds releases: its web server reads the code folder before it is pointed at the link, the link after
+  const rel = dep("rel", { serve: "static", supervisor: "none", port: null, dir: "/var/www/rel", publishDir: "dist", releases: true });
+  // one port, two projects
+  const twinA = dep("twin-a", { port: 3100 });
+  const twinB = dep("twin-b", { port: 3100 });
+  // a port on another machine: the project that listens here on 3000 is not that website
+  const local3000 = dep("local-3000", { port: 3000 });
+  const deploys = [mono, nested, rel, twinA, twinB, local3000, api];
+  const sites = [
+    site({ id: "m", name: "m", kind: "static", root: "/srv/mono/site" }),
+    site({ id: "n", name: "n", kind: "static", root: "/srv/mono/docs/site" }),
+    site({ id: "r1", name: "r1", kind: "static", root: "/var/www/rel/dist" }),
+    site({ id: "r2", name: "r2", kind: "static", root: "/var/www/rel-releases/current/dist", enabled: false }),
+    site({ id: "t", name: "t", upstream: "http://127.0.0.1:3100" }),
+    site({ id: "x", name: "x", upstream: "http://10.0.0.5:3000" }),
+    site({ id: "a1", name: "same", upstream: "http://127.0.0.1:4000", domains: ["same.test"] }),
+    site({ id: "a2", name: "same", upstream: "http://127.0.0.1:4000", domains: ["same.test"], server: "apache", file: "/etc/apache2/sites-available/same.conf", enabled: false }),
+  ];
+  const want = (links: ReturnType<typeof linkSites>) => Object.fromEntries(sites.map((s) => [s.id, links.of(s).deploy?.id ?? (links.of(s).ambiguous ? "?" : null)]));
+  const expected = { m: "mono", n: "nested", r1: "rel", r2: "rel", t: "?", x: null, a1: "api", a2: "api" };
+  const seen = new Set<string>();
+  // 7 projects and 8 websites: sample the orders (all 5040 x 40320 would prove nothing more), always including both ends
+  const some = <T,>(xs: T[], n: number) => orders(xs.slice(0, 5)).map((o) => [...o, ...xs.slice(5)]).filter((_, i, all) => i % Math.ceil(all.length / n) === 0);
+  for (const d of some(deploys, 24)) {
+    for (const s of some(sites, 24)) {
+      const links = linkSites(s, d);
+      assert.deepEqual(want(links), expected);
+      for (const k of buildRows(s, d, opts()).map((r) => r.key).sort()) seen.add(k);
+      // the folder shared by two projects answers to neither of them from a link by folder, and the app's own folder wins
+      assert.equal(launchTarget(d, { root: "/srv/mono/docs" })!.id, "nested", "the folder of the nested project is its own, not its parent's");
+      assert.equal(launchTarget(d, { root: "/srv/mono" })!.id, "mono");
+      assert.equal(launchTarget(d, { root: "/var/www/rel-releases/current" })!.id, "rel", "a link from the current release's folder finds its project");
+      // an ambiguous website offers no project to act on, and no second website may be made for its projects
+      assert.equal(viewOf({ k: "site", id: "t" }, s, d)!.deploy, null);
+      assert.equal(viewOf({ k: "deploy", id: "twin-a" }, s, d)!.ambiguous, true);
+      assert.equal(viewOf({ k: "deploy", id: "twin-b" }, s, d)!.ambiguous, true);
+      assert.equal(viewOf({ k: "site", id: "x" }, s, d)!.deploy, null, "a remote port claims nothing here");
+      // the project that is edited
+      assert.equal(viewOf({ k: "site", id: "r2" }, s, d)!.deploy!.id, "rel");
+    }
+  }
+  // every website is listed, in every order
+  for (const x of sites) assert.ok(seen.has("w:" + x.id), `website ${x.id} is in the list`);
+
+  // the draft: the user is editing `rel` through its first website while the lists are refreshed in other orders,
+  // then a second project takes its port... nothing in that sequence may swap or drop the draft
+  const sel = selKey({ k: "site", id: "r1" });
+  let held = keepDraft({ sel, current: viewOf({ k: "site", id: "r1" }, sites, deploys)!.deploy, held: null, dirty: false }).held;
+  assert.equal(held!.info.id, "rel");
+  const clash = dep("rel-clone", { serve: "static", supervisor: "none", port: null, dir: "/var/www/rel", publishDir: "dist" });
+  const reads = [
+    [deploys, sites], [[...deploys].reverse(), [...sites].reverse()], [[deploys[2], ...deploys.filter((x) => x !== deploys[2])], sites],
+    [[...deploys, clash], sites],            // two projects now claim the folder: the website is ambiguous
+    [[], sites],                             // an empty read of the server
+    [deploys, sites.filter((x) => x.id !== "r1")], // the website briefly missing
+  ] as const;
+  for (const [d, s] of reads) {
+    const view = viewOf({ k: "site", id: "r1" }, s as typeof sites, d as typeof deploys);
+    const k = keepDraft({ sel, current: view?.deploy ?? null, held, dirty: true });
+    assert.equal(k.shown?.id, "rel", "the draft is still the project that was being edited");
+    held = k.held;
+  }
+});

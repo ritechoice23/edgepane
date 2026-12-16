@@ -47,6 +47,14 @@ Not every repository has its website at the top (a monorepo might keep it in `ap
 
 Git always works at the top of the repository (the whole repository is fetched and rolled back together). Every stage, the app's service and its working folder, and **Folder to publish** are relative to the website folder. A folder that is not in the repository says so instead of failing in a build.
 
+## Releases
+
+**Runtime > Releases > Build each deploy in its own folder** is for static sites and for apps that EdgePane runs as its own systemd service. It is off by default, and turning it on changes nothing until the next deploy.
+
+With it on, each deploy is built in a new folder under `<folder>-releases/`, next to the code, and made live by switching a `current` link there. The service and the web server read the link, so a failed build never touches what is serving, a failed start or health check switches straight back to the previous release without building anything, and **Roll back to this version** on a commit whose release is still kept is a switch (History marks those with **Kept**). The newest 2 to 10 releases are kept; the live one and the one it replaced are never removed. **Shared between releases** lists paths inside the website (`storage`, `public/uploads`, `.env`) that live outside the releases: what the site has now is kept, and every release links to it.
+
+A website that was set up before releases were turned on still reads the code folder. Its Overview shows **Point it at the current release**, which rewrites the web server configuration to the link, tested first and put back if refused. PM2 apps, containers, adopted services and php-fpm sites cannot use releases (they would have to be rewritten, or cannot follow a link). Design and what is not done: [releases-design.md](releases-design.md).
+
 ## Execution accounts and recovery
 
 New clones default to a dedicated Linux account. The advanced override accepts an existing non-root account. Existing folders use detected ownership. Review legacy root-owned deployments separately before changing ownership. Saving the new runner does not migrate a root-owned project or revoke previously installed server permissions.

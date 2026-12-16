@@ -1030,5 +1030,61 @@
     "value": "1"
    }
   ]
+ },
+ {
+  "kind": "install",
+  "name": "r9-install",
+  "spec": {
+   "id": "ep-test-r9",
+   "dir": "/srv/ep-test-wsl-wsl/r9",
+   "owner": "ep-test-r9",
+   "repo": "https://localhost:18443/app.git",
+   "branch": "main",
+   "serve": "process",
+   "supervisor": "systemd",
+   "logRetention": 30,
+   "autoRollback": true,
+   "autoDeploy": false,
+   "intervalMin": 5,
+   "port": 18119,
+   "runtime": "",
+   "healthUrl": "http://127.0.0.1:18119/health",
+   "releases": true,
+   "keepReleases": 2,
+   "shared": [
+    "data"
+   ],
+   "steps": {
+    "build": "echo built",
+    "start": "exec node app.js"
+   }
+  },
+  "env": [
+   {
+    "name": "APP_MODE",
+    "value": "one"
+   }
+  ],
+  "revision": null
+ },
+ {
+  "kind": "trust",
+  "name": "r9-trust",
+  "site": "ep-test-r9",
+  "owner": "ep-test-r9"
+ },
+ {
+  "kind": "run",
+  "name": "r9-run",
+  "site": "ep-test-r9",
+  "owner": "ep-test-r9",
+  "args": "run"
+ },
+ {
+  "kind": "run",
+  "name": "r9-rollback",
+  "site": "ep-test-r9",
+  "owner": "ep-test-r9",
+  "args": "rollback '{{SHA}}'"
  }
 ]

@@ -159,9 +159,9 @@ ep_checkout() { # ep_checkout REPO DIR USER
 }
 
 # What this suite makes, by exact name (other people may use ep-test* names on the same machine: nothing here globs them)
-MY_SITES="ep-test-pub ep-test-priv ep-test-adm ep-test-legacy ep-test-pm2a ep-test-sysd ep-test-pm2m ep-test-r5 ep-test-r7"
+MY_SITES="ep-test-pub ep-test-priv ep-test-adm ep-test-legacy ep-test-pm2a ep-test-sysd ep-test-pm2m ep-test-r5 ep-test-r7 ep-test-r9"
 MY_USERS="$MY_SITES ep-test-neg ep-test-neg2 ep-test-r7c ep-test-r7d"
-MY_UNITS="ep-test-legacy.service edgepane-ep-test-sysd.service edgepane-ep-test-r5.service edgepane-ep-test-r7.service edgepane-ep-test-pub.service edgepane-ep-test-priv.service"
+MY_UNITS="ep-test-legacy.service edgepane-ep-test-sysd.service edgepane-ep-test-r5.service edgepane-ep-test-r7.service edgepane-ep-test-r9.service edgepane-ep-test-pub.service edgepane-ep-test-priv.service"
 
 ep_test_creds() {
   local f
