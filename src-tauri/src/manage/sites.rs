@@ -1515,6 +1515,11 @@ async fn first_v4(host: &str) -> Option<std::net::Ipv4Addr> {
     })
 }
 
+/// The user's own address as the server saw it, or nothing through a bastion: there the server sees the bastion.
+fn client_to_show(via_jump: bool, me: Option<std::net::IpAddr>) -> Option<String> {
+    if via_jump { None } else { me.map(|a| a.to_string()) }
+}
+
 #[derive(Serialize, Default, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Address {
@@ -1540,7 +1545,7 @@ pub async fn site_address(state: State<'_, AppState>, id: String, host: String) 
     let out = c.run_ok(ADDRESS_PROBE, false).await.unwrap_or_default();
     let (me, addrs) = parse_probe(&out);
     let (ip, private) = pick_address(resolved, &addrs);
-    Ok(Address { ip: ip.map(|a| a.to_string()), private, me: if jump { None } else { me.map(|a| a.to_string()) } })
+    Ok(Address { ip: ip.map(|a| a.to_string()), private, me: client_to_show(jump, me) })
 }
 
 /// Limit a site to one address, or open it to anyone (`ip` empty). The config is checked, and put back if the web
@@ -2468,6 +2473,10 @@ mod website_tests {
     }
 }
 
+
+#[cfg(test)]
+#[path = "free_address_live.rs"]
+mod free_address_live;
 
 /// The generated scripts and configurations run against REAL nginx and Apache.
 ///

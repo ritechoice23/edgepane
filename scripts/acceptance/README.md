@@ -119,3 +119,43 @@ line for the loopback fixture on port 18443; `check_repo`/`check_spec` are appli
 Tauri commands themselves (`deploy_save`, `run_mode`, ...) are not: their guards and the `su` wrappers are built by the
 same functions, and the few inline lines of those commands (the `deploy_save` revision guard, the `deploy_pause` write)
 are repeated in the scripts or checked against the source by the emitter.
+
+## Row 10: the free address against real web servers, DNS and sshd
+
+`scripts/acceptance/wsl-all.sh row10` (not a row of the table). A website with no domain gets `<site>.<a-b-c-d>.sslip.io`,
+plain HTTP, private by default (`allow <ip>; deny all;` for nginx, `Require ip <ip>` for Apache, plus `X-Robots-Tag`).
+The nginx and Apache files, the save scripts (checked and rolled back by the server's own test) and the address probe are
+written by the app's own Rust functions (`free_address_live::emit_row10_fixtures`), never retyped. `wsl-row10.sh` then
+starts PRIVATE instances (nginx `-p/-c`, Apache `-f/-d`, ports 39000+, a recording upstream on 39080, three sshd on
+39022-39024; the system services are not touched) and makes real requests with `curl --interface`, using every
+127.0.0.0/8 address as a distinct source address. Afterwards `verify_row10_results` runs the app's own `parse_probe`,
+`client_ip`, `pick_address` and `client_to_show` over what the real sshd printed.
+
+It proves, on one Ubuntu machine:
+
+- the free names resolve through the real public resolver (`getent`, `dig`, and `dig @8.8.8.8` when reachable);
+- private default: the allowed source gets 200 with `X-Robots-Tag`, another source gets 403 with the same header and no
+  site content, also for missing paths and dotfiles; "anyone" removes the block; "allow my IP" moves it; a file the
+  server refuses is rolled back byte for byte; an unknown `Host` does not reach the site when another site is the
+  default (and is still refused by IP when the site is the only one);
+- IPv6: `::1` allowed and refused, and a second IPv6 source refused (an extra `fd00::2` on `lo`);
+- reverse proxy: a refused source never reaches the upstream (its hit log stays unchanged);
+- `$SSH_CLIENT` in a non-interactive `sh -c` over a real sshd names the real source address (loopback, private,
+  public-looking, IPv6), without a `::ffff:` form; through `ssh -J` it names the bastion, the parser alone would take that
+  for the user, and `site_address` discards it because the connection goes through a jump host;
+- the server-address script on this machine's real `ip -4 -o addr show scope global` output, and the private-address result.
+
+It does NOT prove:
+
+- a real second network: every "different" client is another address of the same machine, with no router, NAT or
+  firewall between it and the server, so "refused from another network" is shown only as "refused from another source
+  address";
+- a public IP: this machine has only private addresses (WSL NAT), so a public sslip.io name that reaches a real server
+  over the internet, and the "public address found" branch against a live machine, are not exercised (the branch is
+  unit-tested with made-up addresses);
+- a cloud or host firewall (port 80 open or closed from outside);
+- sslip.io availability or its behaviour for a given name, and that other sites on a shared name can set cookies;
+- a client behind NAT or a proxy: the web server sees the address that arrives, which can be a carrier-grade NAT or load
+  balancer address rather than the one `$SSH_CLIENT` printed (SSH and HTTP can leave by different routes, or by different
+  address families);
+- port 80 itself, the system nginx/Apache services, or Red Hat family layouts (private instances on high ports).

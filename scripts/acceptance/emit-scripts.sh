@@ -16,3 +16,6 @@ if command -v cygpath >/dev/null 2>&1; then jobs=$(cygpath -m "$jobs"); out=$(cy
 cd "$repo/src-tauri"
 EP_EMIT_IN="$jobs" EP_EMIT_OUT="$out" RUSTUP_TOOLCHAIN=${RUSTUP_TOOLCHAIN:-stable} \
   cargo test --locked --bin edgepane acceptance_fixture::emit_acceptance_scripts -- --ignored --nocapture
+# the free-address row (wsl-row10.sh) reads the nginx/Apache files, save scripts and address probe the same code writes
+EP_EMIT_OUT="$out" RUSTUP_TOOLCHAIN=${RUSTUP_TOOLCHAIN:-stable} \
+  cargo test --locked --bin edgepane free_address_live::emit_row10_fixtures -- --ignored --nocapture
