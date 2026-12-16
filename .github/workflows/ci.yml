@@ -160,10 +160,8 @@ jobs:
     name: deploy-tests (${{ matrix.name }})
     runs-on: ubuntu-latest
     timeout-minutes: 90
-    # Rocky is not enforced until it has had one green run: its WebKit/GTK package names could not be verified
-    # off-line. Set experimental to false for rockylinux-10 as soon as the job is green, so it gates merges.
-    # Rocky 9 was tried first and cannot work: it offers WebKitGTK 4.0 only, and the app needs 4.1. EL 10 gets 4.1
-    # from EPEL.
+    # Both images gate merges. Rocky 10 was green on two commits in a row before it was made to. Rocky 9 was tried
+    # first and cannot work: it offers WebKitGTK 4.0 only, and the app needs 4.1. EL 10 gets 4.1 from EPEL.
     continue-on-error: ${{ matrix.experimental }}
     strategy:
       fail-fast: false
@@ -176,7 +174,7 @@ jobs:
           - name: rockylinux-10
             image: rockylinux/rockylinux:10
             family: rhel
-            experimental: true
+            experimental: false
     container:
       image: ${{ matrix.image }}
       # Rocky 10 ran the first steps, then lost bash once setup-node added its folder to PATH. Say the usual PATH

@@ -68,8 +68,8 @@ checks the underlying Linux behaviour:
 - The containers share the host kernel, so this does not cover other kernels, SELinux enforcing on a real RHEL host
   (the Rocky container does not enforce it) or package versions newer or older than these two images.
 - Rocky 9 cannot build the app: it offers WebKitGTK 4.0 only (CI showed this), and the app needs 4.1. The Rocky 10
-  entry takes `webkit2gtk4.1-devel` from EPEL; that has not been run yet. If `packages` fails there, the log says
-  whether `webkit2gtk-4.1` is the missing piece. The CI job for Rocky is marked experimental until it has been green once.
+  entry takes `webkit2gtk4.1-devel` from EPEL, and the CI job for it passes (the deployment runner and route tests
+  on a real Rocky 10). If `packages` fails there, the log says whether `webkit2gtk-4.1` is the missing piece. The CI job for Rocky 10 gates merges, as the Ubuntu one does.
 - The frontend is replaced by a one-line stub: the Rust tests do not use it.
 
 ## Real-host runs in WSL (rows 1, 2, 4/5 and 7, and `row9` for releases)
