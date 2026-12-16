@@ -32,7 +32,7 @@ EdgePane is a public preview for Windows, macOS, and Linux. Test on a non-produc
 
 ## Build from source
 
-EdgePane is built with Tauri 2 (Rust) and React. Prerequisites: Node `^20.19 || >=22.12`, the stable Rust toolchain (verified with 1.95), and on Windows the WebView2 runtime and MSVC build tools.
+EdgePane is built with Tauri 2 (Rust) and React. Prerequisites: Node `>=22.18` (the tests run TypeScript directly), the stable Rust toolchain (verified with 1.95), and on Windows the WebView2 runtime and MSVC build tools.
 
 ```powershell
 npm ci

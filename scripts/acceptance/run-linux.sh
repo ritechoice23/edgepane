@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Runs the automatable Websites acceptance rows against clean ubuntu:24.04 and rockylinux:9 containers.
+# Runs the automatable Websites acceptance rows against clean ubuntu:24.04 and rockylinux/rockylinux:10 containers.
 # See README.md in this folder for what that does and does not prove.
 #
 #   scripts/acceptance/run-linux.sh                    both images
-#   scripts/acceptance/run-linux.sh --image rockylinux:9
+#   scripts/acceptance/run-linux.sh --image rockylinux/rockylinux:10
 #   scripts/acceptance/run-linux.sh --fresh            discard the cached toolchain and build output first
 #   scripts/acceptance/run-linux.sh --out some/dir     where the logs go (default: acceptance-logs/ in the repo)
 #
@@ -26,7 +26,7 @@ while [ $# -gt 0 ]; do
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
-[ ${#images[@]} -gt 0 ] || images=(ubuntu:24.04 rockylinux:9)
+[ ${#images[@]} -gt 0 ] || images=(ubuntu:24.04 rockylinux/rockylinux:10)
 
 command -v docker >/dev/null 2>&1 || { echo "docker is not installed or not on PATH; nothing was run" >&2; exit 2; }
 docker info >/dev/null 2>&1 || { echo "the Docker daemon is not reachable; nothing was run" >&2; exit 2; }

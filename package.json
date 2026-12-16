@@ -40,7 +40,7 @@
   },
   "license": "MIT",
   "engines": {
-    "node": ">=22.13.0"
+    "node": ">=22.18.0"
   },
   "author": "RTI Ritechoice Technology and Innovation <daramolatunde23@gmail.com>",
   "homepage": "https://edgepane.zionstack.com"

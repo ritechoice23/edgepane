@@ -1,6 +1,6 @@
 # Websites acceptance runs (Linux containers)
 
-`run-linux.sh` runs automated Websites acceptance checks against clean `ubuntu:24.04` (Debian family, `sh` is dash) and `rockylinux:9` (RHEL family, `sh` is
+`run-linux.sh` runs automated Websites acceptance checks against clean `ubuntu:24.04` (Debian family, `sh` is dash) and `rockylinux/rockylinux:10` (RHEL family, `sh` is
 bash, `httpd` instead of `apache2`) containers.
 
 It is a convenience for a developer with Docker. CI runs the same checks in the `deploy-tests` job of
@@ -11,7 +11,7 @@ release hold by itself.**
 
 ```sh
 scripts/acceptance/run-linux.sh                       # both images
-scripts/acceptance/run-linux.sh --image rockylinux:9  # one image
+scripts/acceptance/run-linux.sh --image rockylinux/rockylinux:10  # one image
 scripts/acceptance/run-linux.sh --fresh               # drop the cached toolchain and build output first
 ```
 
@@ -67,7 +67,8 @@ checks the underlying Linux behaviour:
 - Passing needs network and several GB of disk; a clean first run takes a long time.
 - The containers share the host kernel, so this does not cover other kernels, SELinux enforcing on a real RHEL host
   (the Rocky container does not enforce it) or package versions newer or older than these two images.
-- The WebKitGTK 4.1 package names for Rocky 9 could not be checked off-line. If `packages` fails there, the log says
+- Rocky 9 cannot build the app: it offers WebKitGTK 4.0 only (CI showed this), and the app needs 4.1. The Rocky 10
+  entry takes `webkit2gtk4.1-devel` from EPEL; that has not been run yet. If `packages` fails there, the log says
   whether `webkit2gtk-4.1` is the missing piece. The CI job for Rocky is marked experimental until it has been green once.
 - The frontend is replaced by a one-line stub: the Rust tests do not use it.
 

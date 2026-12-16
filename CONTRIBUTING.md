@@ -2,7 +2,7 @@
 
 ## Set up
 
-Prerequisites: Node `^20.19 || >=22.12` (CI uses 22), the stable Rust toolchain (verified with 1.95), and per platform:
+Prerequisites: Node `>=22.18` (the tests run TypeScript directly; CI uses 24), the stable Rust toolchain (verified with 1.95), and per platform:
 
 - **Windows**: the [WebView2 runtime](https://developer.microsoft.com/microsoft-edge/webview2/) and the MSVC build tools.
 - **macOS**: the Xcode command line tools (`xcode-select --install`).

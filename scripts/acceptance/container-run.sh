@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs INSIDE a throwaway ubuntu:24.04 or rockylinux:9 container. Start it with run-linux.sh; do not run it on a
+# Runs INSIDE a throwaway ubuntu:24.04 or rockylinux/rockylinux:10 container. Start it with run-linux.sh; do not run it on a
 # workstation: it installs packages, creates a user and writes under /work, /cache and /out.
 #
 # Expects: the repository mounted read-only at /src, a writable /out for logs, and (optionally) a /cache volume that
@@ -53,10 +53,12 @@ install_debian() {
 install_rhel() {
   dnf -y install dnf-plugins-core || return 1
   dnf config-manager --set-enabled crb || return 1
+  # WebKitGTK 4.1 is in EPEL on EL 10; EL 9 offers 4.0 only and cannot build the app.
+  dnf -y install epel-release || return 1
   dnf -y install git util-linux nginx httpd gcc gcc-c++ make pkgconf-pkg-config openssl-devel \
     diffutils gawk findutils which tar gzip xz zstd \
-    gtk3-devel webkit2gtk3-devel librsvg2-devel dbus-devel || return 1
-  dnf -y install epel-release && dnf -y install libappindicator-gtk3-devel || echo "appindicator not installed (best effort)"
+    gtk3-devel webkit2gtk4.1-devel librsvg2-devel dbus-devel || return 1
+  dnf -y install libappindicator-gtk3-devel || echo "appindicator not installed (best effort)"
   pkg-config --exists webkit2gtk-4.1 || { echo "webkit2gtk-4.1 is not provided by this image's packages"; return 1; }
 }
 step packages "install build and server packages" "install_$family"

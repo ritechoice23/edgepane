@@ -15,8 +15,10 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  # package.json requires node >=22.13.0. Pinned so a new Node release cannot change what CI builds.
-  NODE_VERSION: 22.13.0
+  # The tests are TypeScript run directly by Node, which needs type stripping on by default (22.18 or later);
+  # package.json says so. Pinned so a new Node release cannot change what CI builds. 24.18.0 is what they were
+  # verified with; 22.13.0 was tried and cannot load a .ts file at all.
+  NODE_VERSION: 24.18.0
   # Keep in step with src-tauri/rust-toolchain.toml. Bump both together, deliberately.
   RUST_TOOLCHAIN: 1.100.1
 
@@ -93,17 +95,19 @@ jobs:
           workspaces: src-tauri
       - run: npm ci
       - run: npm run build
-      - name: Use GNU utilities for Linux server script tests
-        run: |
-          brew install coreutils flock
-          echo "$(brew --prefix coreutils)/libexec/gnubin" >> "$GITHUB_PATH"
-      - name: Verify deployment test prerequisites
-        # The deployment tests skip on a host without these. Fail here instead of passing without testing anything.
-        run: |
-          for tool in sh git flock awk sha256sum cmp; do command -v "$tool" || { echo "::error::$tool is missing, so the deployment tests would be skipped"; exit 1; }; done
-          sh -c 'exec 7<. && flock -n 7'
       - run: cargo test --locked
         working-directory: src-tauri
+      - name: Say what a green macOS run does not cover
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo "### macOS run: no server deployment coverage"
+            echo
+            echo "This compiles and tests the macOS-specific code (keychain, SSH agent, WebKit paths). The deployment runner"
+            echo "tests need \`setsid\`, which macOS does not have, so they skip themselves here. They are enforced by the"
+            echo "\`rust-unix\` and \`deploy-tests\` jobs, which run on Linux."
+          } >> "$GITHUB_STEP_SUMMARY"
 
   rust-unix:
     # The generated remote shell scripts target POSIX; run their tests on a POSIX host too.
@@ -157,7 +161,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     # Rocky is not enforced until it has had one green run: its WebKit/GTK package names could not be verified
-    # off-line. Set experimental to false for rockylinux-9 as soon as the job is green, so it gates merges.
+    # off-line. Set experimental to false for rockylinux-10 as soon as the job is green, so it gates merges.
+    # Rocky 9 was tried first and cannot work: it offers WebKitGTK 4.0 only, and the app needs 4.1. EL 10 gets 4.1
+    # from EPEL.
     continue-on-error: ${{ matrix.experimental }}
     strategy:
       fail-fast: false
@@ -167,8 +173,8 @@ jobs:
             image: ubuntu:24.04
             family: debian
             experimental: false
-          - name: rockylinux-9
-            image: rockylinux:9
+          - name: rockylinux-10
+            image: rockylinux/rockylinux:10
             family: rhel
             experimental: true
     container:
@@ -193,11 +199,13 @@ jobs:
         run: |
           dnf -y install dnf-plugins-core
           dnf config-manager --set-enabled crb
+          # WebKitGTK 4.1 is in EPEL on EL 10, not in the base repositories.
+          dnf -y install epel-release
           dnf -y install git util-linux nginx httpd gcc gcc-c++ make pkgconf-pkg-config openssl-devel \
             diffutils gawk findutils which tar gzip xz zstd \
-            gtk3-devel webkit2gtk3-devel librsvg2-devel dbus-devel
-          # Tray support is not enabled in the app's Tauri features, so this is best effort (it lives in EPEL).
-          dnf -y install epel-release && dnf -y install libappindicator-gtk3-devel || echo "appindicator not installed"
+            gtk3-devel webkit2gtk4.1-devel librsvg2-devel dbus-devel
+          # Tray support is not enabled in the app's Tauri features, so this is best effort.
+          dnf -y install libappindicator-gtk3-devel || echo "appindicator not installed"
           # The app links against WebKitGTK 4.1. Say so plainly if this release does not offer it.
           pkg-config --exists webkit2gtk-4.1 || { echo "::error::webkit2gtk-4.1 is not provided by this image's packages"; exit 1; }
       - uses: actions/checkout@v4
