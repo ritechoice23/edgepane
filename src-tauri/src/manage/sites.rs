@@ -3262,6 +3262,11 @@ done > "$W/modules.conf"
     }
 }
 
+// Row 11 of the WSL acceptance runs: real certbot and nginx/Apache against Pebble. It reads this file's private functions.
+#[cfg(test)]
+#[path = "certbot_live.rs"]
+mod certbot_live;
+
 #[cfg(test)]
 mod staging_order_tests {
     use super::*;

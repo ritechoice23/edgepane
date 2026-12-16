@@ -90,7 +90,7 @@ fn finish(mut c: Cert, now: i64, auths: &[(String, String)]) -> Cert {
     c
 }
 
-fn parse_scan(out: &str) -> CertScan {
+pub(crate) fn parse_scan(out: &str) -> CertScan {
     let mut scan = CertScan { renewal: "none".into(), ..Default::default() };
     let mut now = 0i64;
     let mut auths: Vec<(String, String)> = Vec::new();
@@ -173,7 +173,7 @@ fn parse_scan(out: &str) -> CertScan {
     scan
 }
 
-const SCAN: &str = r#"
+pub(crate) const SCAN: &str = r#"
 echo "@@NOW $(date +%s)"
 command -v certbot >/dev/null 2>&1 && echo "@@TOOL certbot"
 command -v openssl >/dev/null 2>&1 && echo "@@TOOL openssl"
@@ -316,8 +316,16 @@ const RELOAD: &str = "systemctl reload nginx 2>/dev/null || true\nsystemctl relo
 /// Renew one Let's Encrypt certificate (or all when `name` is empty). `dry` only tests renewal.
 #[tauri::command]
 pub async fn certs_renew(app: AppHandle, state: State<'_, AppState>, id: String, job: String, name: Option<String>, dry: bool, force: bool) -> Res<()> {
+    let cmd = renew_script(name.as_deref(), dry, force)?;
+    let c = conn(&state, &id)?;
+    tokio::spawn(async move { c.run_job(&app, &job, &cmd, true).await });
+    Ok(())
+}
+
+/// The script `certs_renew` sends.
+pub(crate) fn renew_script(name: Option<&str>, dry: bool, force: bool) -> Res<String> {
     let mut cmd = String::from("command -v certbot >/dev/null 2>&1 || { echo 'certbot is not installed on this server.'; exit 1; }\ncertbot renew --non-interactive");
-    if let Some(n) = name.as_deref().filter(|n| !n.is_empty()) {
+    if let Some(n) = name.filter(|n| !n.is_empty()) {
         if !valid_cert_name(n) {
             return Err("Invalid certificate name".into());
         }
@@ -332,27 +340,37 @@ pub async fn certs_renew(app: AppHandle, state: State<'_, AppState>, id: String,
     if !dry {
         cmd += RELOAD;
     }
-    let c = conn(&state, &id)?;
-    tokio::spawn(async move { c.run_job(&app, &job, &cmd, true).await });
-    Ok(())
+    Ok(cmd)
 }
 
 /// Delete a certificate certbot manages. Sites still pointing at it must be changed first.
 #[tauri::command]
 pub async fn certs_delete(app: AppHandle, state: State<'_, AppState>, id: String, job: String, name: String) -> Res<()> {
-    if !valid_cert_name(&name) {
-        return Err("Invalid certificate name".into());
-    }
-    let cmd = format!("certbot delete --non-interactive --cert-name {}\n", sq(&name));
+    let cmd = delete_script(&name)?;
     let c = conn(&state, &id)?;
     tokio::spawn(async move { c.run_job(&app, &job, &cmd, true).await });
     Ok(())
 }
 
+/// The script `certs_delete` sends.
+pub(crate) fn delete_script(name: &str) -> Res<String> {
+    if !valid_cert_name(name) {
+        return Err("Invalid certificate name".into());
+    }
+    Ok(format!("certbot delete --non-interactive --cert-name {}\n", sq(name)))
+}
+
 /// Make sure something renews Let's Encrypt certificates on its own.
 #[tauri::command]
 pub async fn certs_autorenew(app: AppHandle, state: State<'_, AppState>, id: String, job: String) -> Res<()> {
-    let cmd = "command -v certbot >/dev/null 2>&1 || { echo 'certbot is not installed on this server.'; exit 1; }
+    let cmd = AUTORENEW.to_string();
+    let c = conn(&state, &id)?;
+    tokio::spawn(async move { c.run_job(&app, &job, &cmd, true).await });
+    Ok(())
+}
+
+/// The script `certs_autorenew` sends.
+pub(crate) const AUTORENEW: &str = "command -v certbot >/dev/null 2>&1 || { echo 'certbot is not installed on this server.'; exit 1; }
 if systemctl list-unit-files certbot.timer 2>/dev/null | grep -q certbot.timer; then
   systemctl enable --now certbot.timer && echo 'certbot.timer is enabled.'
   systemctl list-timers certbot.timer --no-pager 2>/dev/null
@@ -361,12 +379,7 @@ else
   chmod 644 /etc/cron.d/certbot-renew
   echo 'Added /etc/cron.d/certbot-renew (runs twice a day).'
 fi
-"
-    .to_string();
-    let c = conn(&state, &id)?;
-    tokio::spawn(async move { c.run_job(&app, &job, &cmd, true).await });
-    Ok(())
-}
+";
 
 // ----------------------------------------------------------- vhost editing
 
@@ -617,6 +630,20 @@ fi
     )
 }
 
+/// The part of the `site_https` script that gets a Let's Encrypt certificate with the web server's certbot plugin.
+pub(crate) fn letsencrypt_script(server: &str, email: &str, domains: &[String], redirect: bool) -> String {
+    let mut s = install_certbot(server);
+    let ds: String = domains.iter().map(|d| format!(" -d {}", sq(d))).collect();
+    s += &format!(
+        "echo 'Requesting a certificate...'\ncertbot --{} --non-interactive --agree-tos --no-eff-email -m {}{ds} {}\n",
+        if server == "nginx" { "nginx" } else { "apache" },
+        sq(email),
+        if redirect { "--redirect" } else { "--no-redirect" }
+    );
+    s += "echo; echo 'Certificate installed. Renewals are handled by certbot.'\n";
+    s
+}
+
 #[tauri::command]
 pub async fn site_https(app: AppHandle, state: State<'_, AppState>, id: String, job: String, req: HttpsReq) -> Res<()> {
     if !["nginx", "apache"].contains(&req.server.as_str()) {
@@ -648,15 +675,7 @@ pub async fn site_https(app: AppHandle, state: State<'_, AppState>, id: String, 
             if !req.agree {
                 return Err("Accept the Let's Encrypt Subscriber Agreement to continue".into());
             }
-            s += &install_certbot(&req.server);
-            let ds: String = req.domains.iter().map(|d| format!(" -d {}", sq(d))).collect();
-            s += &format!(
-                "echo 'Requesting a certificate...'\ncertbot --{} --non-interactive --agree-tos --no-eff-email -m {}{ds} {}\n",
-                if nginx { "nginx" } else { "apache" },
-                sq(&email),
-                if req.redirect { "--redirect" } else { "--no-redirect" }
-            );
-            s += "echo; echo 'Certificate installed. Renewals are handled by certbot.'\n";
+            s += &letsencrypt_script(&req.server, &email, &req.domains, req.redirect);
             cert_path = String::new();
             key_path = String::new();
             edit_vhost = false;
