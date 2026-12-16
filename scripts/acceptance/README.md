@@ -62,6 +62,14 @@ checks the underlying Linux behaviour:
   process that inherited it. If it does, a deploy started right after such a kill is refused until the stage exits.
   Read that line in `acceptance-logs/<image>/lock-premise.log`.
 
+## Row 11: real certbot against Pebble (`wsl-row11.sh`, `wsl-all.sh row11`)
+
+Runs EdgePane's own HTTPS text against **real certbot 2.9, real nginx and Apache and Pebble** (Let's Encrypt's own test CA) on a WSL2 Ubuntu 24.04. **It is not a test of Let's Encrypt production.** `wsl-row11.sh up` starts Pebble and moves the web servers to ports 38080/38443; the ignored Rust tests `certbot_live::real_certbot_{nginx,apache}_against_pebble` (src-tauri/src/manage/certbot_live.rs) then drive the generated site configuration, request, renew, delete, auto-renew and scan scripts and EdgePane's parsers on what certbot wrote; `down` removes everything. Needs public DNS for `*.127-0-0-1.sslip.io` (Pebble really resolves the names).
+
+Proves, for nginx and Apache: issuance with the plugin (HTTPS 200 with the right certificate subject and both names); `parse_site`, `certbot_managed`, the alias refusal and a delete then restore of the certbot-edited site (all its files, byte for byte, HTTPS again); `certbot renew --force-renewal` as the app sends it replaces the certificate and the server serves the new serial, and without the reload the app appends the old one is still served; the `certbot.timer` branch of auto-renew and the cron branch's entry (it parses and its command and deploy hook really renew and reload); `certbot delete`; the scan output through the app's parser (name, domains, expiry, renewal type); a name that does not resolve fails with certbot's own text, no success line and the site untouched; the installer step installs the missing Apache plugin.
+
+Does not prove: Let's Encrypt production, public reachability of port 80/443, rate limits, wildcard or DNS validation, a Red Hat family certbot package (snap or EPEL), SELinux, or an Apache on port 443 (certbot-apache ignores `--https-port`, and 443 belongs to Windows under mirrored WSL, so a stand-in `apache2ctl` moves certbot's `*:443` and `Listen 443` to 38443). Nothing is checked for `--redirect`: certbot only adds redirects for port 80. The only edits made to the generated scripts are the flags that point certbot at Pebble (`--server`, `--http-01-port`, `--https-port`, `--apache-ctl`), plus `--installer none --authenticator X` and `--force-renewal` where a control run needs certbot's own reload turned off.
+
 ## Honest limits
 
 - Passing needs network and several GB of disk; a clean first run takes a long time.
