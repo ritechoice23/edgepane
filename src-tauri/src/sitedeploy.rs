@@ -2968,7 +2968,7 @@ mod tests {
     impl Rig {
         fn new(stage: &str, tweak: impl FnOnce(&mut DeploySpec)) -> Option<Rig> {
             if !have("git") || !have("flock") || !have("setsid") {
-                assert!(!cfg!(unix), "runner tests need sh, git, flock and setsid");
+                assert!(!cfg!(target_os = "linux"), "runner tests need sh, git, flock and setsid");
                 eprintln!("skipped: missing sh, git or flock");
                 return None;
             }
@@ -3897,7 +3897,7 @@ mod tests {
     fn a_deploy_runs_its_stages_in_the_site_folder() {
         let have = |c: &str| std::process::Command::new("sh").arg("-c").arg(format!("command -v {c}")).output().map(|o| o.status.success()).unwrap_or(false);
         if !have("git") || !have("flock") || !have("setsid") {
-            assert!(!cfg!(unix), "runner tests need sh, git, flock and setsid");
+            assert!(!cfg!(target_os = "linux"), "runner tests need sh, git, flock and setsid");
             eprintln!("skipped: missing git or flock");
             return;
         }

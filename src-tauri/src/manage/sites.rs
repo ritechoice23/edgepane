@@ -1891,45 +1891,6 @@ mod free_address_tests {
         s.parse().unwrap()
     }
 
-    #[test]
-    #[cfg(target_os = "linux")]
-    #[ignore = "requires Ubuntu nginx and apache2 binaries, run explicitly in CI"]
-    fn generated_website_routes_pass_server_validation() {
-        use std::{fs, process::Command};
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().to_str().unwrap();
-        let config = dir.path().join("web.conf");
-        fs::copy("/etc/nginx/fastcgi_params", dir.path().join("fastcgi_params")).unwrap();
-        for server in ["nginx", "apache"] {
-            for kind in ["static", "php", "proxy"] {
-                let mut site = site(server, "shop.test", None);
-                site.kind = kind.into();
-                site.port = Some(3100);
-                let original = if server == "nginx" { nginx_conf(&site, root) } else { apache_conf(&site, root) }
-                    .replace("__SOCK__", "/run/php/test.sock");
-                let added = add_alias(server, &original, "shop.test", "other.test").unwrap();
-                let names = parse_site(server, &added).unwrap().domains;
-                let promoted = edit_aliases(server, &added, &names, "other.test", "primary").unwrap();
-                let names = parse_site(server, &promoted).unwrap().domains;
-                let removed = edit_aliases(server, &promoted, &names, "shop.test", "remove").unwrap();
-                assert_eq!(parse_site(server, &removed).unwrap().domains, ["other.test"]);
-                for route in [original, added, promoted, removed] {
-                    let output = if server == "nginx" {
-                        let paths = ["client_body", "proxy", "fastcgi", "uwsgi", "scgi"]
-                            .map(|k| format!("{k}_temp_path {root}/{k};")).join("\n");
-                        fs::write(&config, format!("pid {root}/pid;\nerror_log stderr;\nevents {{}}\nhttp {{ access_log off;\n{paths}\n{route}\n}}\n")).unwrap();
-                        Command::new("/usr/sbin/nginx").args(["-t", "-e", "stderr", "-p", root, "-c"]).arg(&config).output().unwrap()
-                    } else {
-                        let modules = ["mpm_event", "authz_core", "authz_host", "proxy", "proxy_http", "headers"]
-                            .map(|m| format!("LoadModule {m}_module /usr/lib/apache2/modules/mod_{m}.so")).join("\n");
-                        fs::write(&config, format!("ServerRoot {root}\nErrorLog {root}/error.log\nServerName localhost\n{modules}\n{route}")).unwrap();
-                        Command::new("/usr/sbin/apache2").args(["-t", "-f"]).arg(&config).output().unwrap()
-                    };
-                    assert!(output.status.success(), "{server} {kind}: {}\n{route}", String::from_utf8_lossy(&output.stderr));
-                }
-            }
-        }
-    }
 
     #[test]
     fn only_a_real_single_address_is_accepted() {
@@ -3267,6 +3228,13 @@ done > "$W/modules.conf"
 "##,
         );
         for (i, (server, label, route)) in routes.iter().enumerate() {
+            // `nginx -t` really opens the listening sockets, so a port below 1024 fails for any user but root (CI runs the
+            // suite as one). The port number is not what is being validated; the rest of the route is.
+            let route = &if server == "nginx" {
+                route.replace("listen 80;", "listen 18080;").replace("listen [::]:80;", "listen [::]:18080;")
+            } else {
+                route.clone()
+            };
             script += &format!("echo {} | base64 -d > \"$W/r{i}.conf\"\n", b64(route));
             script += &if server == "nginx" {
                 format!(
