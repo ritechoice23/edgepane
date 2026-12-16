@@ -24,6 +24,7 @@
  */
 
 :root {
+  --machine-avatar-shadow: 0 8px 32px #0004;
   /* ---- type ---- */
   --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   --font-mono: "SF Mono", "Cascadia Mono", "JetBrains Mono", Consolas, ui-monospace, monospace;
@@ -327,3 +328,18 @@
   --machine-focus: #d8afff;
   --machine-live: #40e39b;
 }
+
+/* Wallpaper palettes: one mesh gradient per machine, shared by the machine list, the lock screen and the desktop.
+   They are colours by nature, so they live here and home.css only reads the variables. */
+[data-wall="Alpine"]   { --mist:#659eb9; --glow:#5865a0; --deep:#122944; }
+[data-wall="Forest"]   { --mist:#509888; --glow:#52735b; --deep:#0b2831; --tilt:155deg; }
+[data-wall="Dunes"]    { --mist:#cf996e; --glow:#975865; --deep:#402b3c; --tilt:25deg; }
+[data-wall="Lagoon"]   { --mist:#36aba9; --glow:#3376af; --deep:#092844; }
+[data-wall="Iris"]     { --mist:#9382cc; --glow:#546ac0; --deep:#251d4c; --tilt:165deg; }
+[data-wall="Rosewood"] { --mist:#bf7e91; --glow:#84465f; --deep:#351e37; }
+[data-wall="Slate"]    { --mist:#849aa9; --glow:#496073; --deep:#182331; --tilt:15deg; }
+[data-wall="Aurora"]   { --mist:#4ab99e; --glow:#805eb6; --deep:#122242; }
+[data-wall="Twilight"] { --mist:#c78396; --glow:#606ab4; --deep:#282144; --tilt:160deg; }
+[data-wall="Cypress"]  { --mist:#94aa79; --glow:#348579; --deep:#102f30; }
+[data-wall="Ember"]    { --mist:#c47759; --glow:#99514d; --deep:#321e2b; --tilt:30deg; }
+[data-wall="Midnight"] { --mist:#3c638d; --glow:#504980; --deep:#09162d; }

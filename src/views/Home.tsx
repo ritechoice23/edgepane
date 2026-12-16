@@ -15,7 +15,7 @@ import { useAlerts } from "../notifications.ts";
 import { formatCombo, useBindings } from "../shortcuts.ts";
 import { useThemePref } from "../theme.ts";
 import edgePaneIcon from "../assets/edgepane.svg";
-import Login from "./Login.tsx";
+import Login, { MachineLoading } from "./Login.tsx";
 import FleetApply from "./FleetApply.tsx";
 import type { FleetTarget } from "./FleetApply.tsx";
 import ImportServers from "./ImportServers.tsx";
@@ -102,7 +102,7 @@ export interface HomeProps {
   onEnter: (id: string) => void;
   onCloseServer: (id: string) => void;
   onForgotten: (profileId: string) => void;
-  onConnectProfile: (p: Profile) => void;
+  onConnectProfile: (p: Profile) => Promise<void>;
   onNewServer: () => void;
   onCancelConnect: () => void;
   onConnected: (c: Connected, req: ConnectedReq, profile: Profile) => void;
@@ -183,7 +183,7 @@ export default function Home({ sessions, recentSessionId, connecting, onEnter, o
   const [query, search] = useState("");
   const [menu, setMenu] = useState("");
   const [editing, edit] = useState<Profile>();
-  const [opening, setOpening] = useState("");
+  const [opening, setOpening] = useState<Profile | null>(null);
   const [adding, add] = useState(false);
   const [tag, setTag] = useState("");
   const [, redraw] = useState(0);
@@ -215,15 +215,15 @@ export default function Home({ sessions, recentSessionId, connecting, onEnter, o
   ].map(r => ({ ...r, pref:machine(r.pid) })).sort((a,b) =>
     Number(b.pref.pinned)-Number(a.pref.pinned) || Number(b.id===recentSessionId)-Number(a.id===recentSessionId) || b.pref.last-a.pref.last);
   const selected = rows.find(r => r.id === menu);
-  const profile = connecting ? connecting.profile : editing || single;
+  const profile = opening ?? (connecting ? connecting.profile : editing || single);
   const open = async (r: typeof rows[number]) => {
     if (opening) return;
     if (r.s) return onEnter(r.id);
-    setOpening(r.id);
-    try { await onConnectProfile(r.p!); } finally { setOpening(""); }
+    setOpening(r.p!);
+    try { await onConnectProfile(r.p!); } finally { setOpening(null); }
   };
   useEffect(() => {
-    if (single || connecting || editing || manage || menu || importing || action) return;
+    if (opening || single || connecting || editing || manage || menu || importing || action) return;
     const key = (e: KeyboardEvent) => {
       if (document.querySelector(".overlay") || e.ctrlKey || e.altKey || e.metaKey) return;
       const input = document.querySelector<HTMLInputElement>(".machine-find");
@@ -245,9 +245,9 @@ export default function Home({ sessions, recentSessionId, connecting, onEnter, o
     };
     window.addEventListener("keydown",key);
     return () => window.removeEventListener("keydown",key);
-  }, [single,connecting,editing,manage,menu,importing,action]);
+  }, [opening,single,connecting,editing,manage,menu,importing,action]);
   return (
-    <div className="home machines" style={profile ? {backgroundImage:"linear-gradient(transparent,var(--machine-dark)),url("+machine(profile.id).image+")"} : undefined}>
+    <div className="home machines" data-wall={profile ? walls[machine(profile.id).wall] : "Midnight"}>
       <div className="home-bar" data-tauri-drag-region>
         <div className="home-brand" data-tauri-drag-region>
           <img src={edgePaneIcon} alt="" width="20" height="20" />
@@ -261,7 +261,7 @@ export default function Home({ sessions, recentSessionId, connecting, onEnter, o
           <button className="menu-btn" title="Switch light / dark" aria-label="Switch light or dark" onClick={() => setPref(resolved === "dark" ? "light" : "dark")}>
             <UiIcon name={resolved === "dark" ? "sun" : "moon"} size={15} />
           </button>
-          {!connecting && !editing && !single && <>
+          {!opening && !connecting && !editing && !single && <>
             <button className="mc-btn" onClick={changeMode}>{manage ? "Done" : "Manage"}</button>
             {!manage && <button className="mc-btn" onClick={onNewServer}>+ Add machine</button>}
           </>}
@@ -269,7 +269,9 @@ export default function Home({ sessions, recentSessionId, connecting, onEnter, o
         </div>
       </div>
 
-      {connecting || editing || single ? (
+      {opening ? (
+        <MachineLoading id={opening.id} name={opening.name || opening.host} />
+      ) : connecting || editing || single ? (
         <Login startup={!!single && !connecting} key={(connecting ? "connect:" : "") + (profile?.id || "new")} editing={!!editing} initial={profile} initialError={connecting?.error} initialTrust={connecting?.trust} initialTrustJump={connecting?.trustJump} onConnected={(...args) => { edit(undefined); onConnected(...args); }} onBack={() => { edit(undefined); setSingle(undefined); onCancelConnect(); }} />
       ) : (
         <main className={"machine-main " + (manage ? "managing" : "")}>
@@ -294,11 +296,11 @@ export default function Home({ sessions, recentSessionId, connecting, onEnter, o
             {rows.map((r,i) => {
               const m = (r.s || r.p)!;
               const host = m.host + (m.port === 22 ? "" : ":"+m.port);
-              const activity = opening === r.id ? "Opening..." : r.s ? <Activity s={r.s}/> : r.pref.last ? timeAgo(r.pref.last) : "Saved";
+              const activity = r.s ? <Activity s={r.s}/> : r.pref.last ? timeAgo(r.pref.last) : "Saved";
               return <article key={r.id} className="machine-row">
                 {manage && <input type="checkbox" aria-label={"Select "+r.name} checked={picked.has(r.id)} onChange={() => tick(r.id)}/>}
                 <button className="machine-open" autoFocus={!manage && i===0} title={m.user+"@"+host} onClick={() => open(r)}>
-                  <img src={r.pref.image} alt=""/>
+                  <span className="machine-swatch" data-wall={walls[r.pref.wall]} aria-hidden="true" />
                   <span><b>{r.name}</b>
                     <small>{manage ? host : activity}</small>
                     {!manage && rows.some(x => x.id !== r.id && x.name === r.name) && <small>{m.user}@{host}</small>}
@@ -332,8 +334,15 @@ export default function Home({ sessions, recentSessionId, connecting, onEnter, o
       {selected && <Modal title={selected.name} onClose={() => setMenu("")} footer={<button className="btn" onClick={() => setMenu("")}>Done</button>}>
         <div className="login-fields">
           <label>Display name<input defaultValue={selected.pref.display} placeholder="Account name" onBlur={e => selected.pref.update({display:e.target.value.trim()})}/></label>
-          Wallpaper
-          <div className="row">{walls.map((src,i) => <button className="mc-wall" key={src} aria-pressed={selected.pref.wall===i} onClick={() => selected.pref.update({wall:i})}><img src={src} alt={["Alpine","Forest","Dunes"][i]}/></button>)}</div>
+          <span>Wallpaper · {walls[selected.pref.wall]}</span>
+          <div className="machine-palettes" role="group" aria-label="Wallpaper">
+            {walls.map((name, i) => (
+              <button className="mc-wall" key={name} title={name} aria-label={name}
+                aria-pressed={selected.pref.wall === i} onClick={() => selected.pref.update({ wall: i })}>
+                <span className="machine-swatch" data-wall={name} />
+              </button>
+            ))}
+          </div>
           <button className="btn" onClick={() => selected.pref.update({pinned:!selected.pref.pinned})}>{selected.pref.pinned ? "Unpin" : "Pin machine"}</button>
           <TagRow tags={tags[selected.key] || []} onTags={next => setServerTags(selected.key,next)}/>
           {selected.p ? <>

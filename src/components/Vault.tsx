@@ -125,7 +125,7 @@ function VaultLogin({ onDone }: { onDone: (ok: boolean) => void }) {
   };
 
   return (
-    <dialog ref={page} className="overlay vault-page" aria-labelledby="vault-title"
+    <dialog ref={page} className="overlay vault-page" data-wall="Forest" aria-labelledby="vault-title"
       onCancel={(event) => { event.preventDefault(); back(); }}
       onKeyDown={(event) => event.stopPropagation()}>
       {!recoveryKey && (

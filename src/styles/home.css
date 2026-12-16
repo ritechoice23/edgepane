@@ -165,13 +165,42 @@
 .fl-out { margin: 4px 0 0; padding: 8px 10px; max-height: 220px; overflow: auto; border-radius: 8px; background: var(--surface-2); font-size: var(--fs-xs); white-space: pre-wrap; }
 
 /* Machine chooser and session access */
-.home.machines { background: var(--machine-night) center/cover; isolation:isolate; }
-.home.machines:not([style])::before { background: linear-gradient(var(--machine-dark),var(--machine-night)),url(../assets/wall0.jpg) center/cover; filter:blur(32px); inset:-8%; z-index:-1; }
-.home.machines[style]::before { background:var(--machine-shade); }
+.home.machines { isolation:isolate; }
+.home.machines::before { background:linear-gradient(var(--vault-top),var(--machine-shade)); }
 .machines .home-bar { background:transparent; border:none; height:64px; padding-left:3%; color:var(--white); }
 .machines .home-brand { font-size:19px; }
 .machines .home-brand img { width:30px; height:30px; }
+/* Wallpaper stays dark in both themes. Keep popup surfaces on their own theme. */
 .machines .home-bar-r { gap:8px; }
+.machines .home-bar .menu-btn,
+.machines .home-bar .sys-btn:not(.close:hover) { color:var(--on-media); }
+.machines .home-bar .menu-btn { width:34px; height:34px; border-radius:50%; }
+.machines .home-bar .menu-btn:is(:hover,.open),
+.machines .home-bar .sys-btn:not(.close):hover { background:var(--vault-fill); }
+.machines .home-bar .sys-btns { border-color:var(--machine-line); }
+.machines .home-bar .menu-pop { top:calc(100% + 6px); }
+.machines .home-bar .menu-btn:focus-visible,
+.machines .home-bar .sys-btn:focus-visible,
+.machines .mc-btn:focus-visible, .machines .mc-more:focus-visible,
+.machine-lock button:focus-visible, .machines .machine-find:focus,
+.machine-lock .unlock:focus-within { outline:2px solid var(--on-media); outline-offset:2px; }
+.desk[data-wall] .icons {
+  --desk-fg:var(--on-media);
+  --desk-shadow:0 1px 4px var(--machine-dark);
+}
+.desk[data-wall] .dicon:hover { background:var(--machine-shade); }
+.desk[data-wall] .dicon:focus-visible { outline:2px solid var(--on-media); }
+.desk[data-wall] .dicon:not(.sel) .dicon-label { background:var(--machine-dark); padding:2px 6px; }
+.machine-lock .error-box { background:var(--surface-2); text-shadow:none; }
+.vault-page .machine-lock input:not([type=checkbox]) {
+  color:var(--text); background:var(--surface-2); text-shadow:none;
+}
+.vault-page .machine-lock input::placeholder { color:var(--text-2); }
+.vault-page .machine-lock .btn:not(.primary) { background:var(--machine-dark); color:var(--on-media); }
+.vault-page .machine-lock .btn:not(.primary):hover { background:var(--machine-night); }
+.vault-page .machine-lock input:focus-visible { outline:2px solid var(--on-media); outline-offset:3px; }
+.machines .machine-find, .machines .unlock { color-scheme:dark; }
+
 .machine-main { flex:1; overflow:auto; padding:clamp(16px,6vh,80px) 5vw 32px; color:var(--white); text-align:center; font-size:16px; }
 .machine-main h1 { font-size:clamp(32px,4vw,60px); letter-spacing:-.035em; line-height:1.12; margin:0 0 24px; }
 .machine-tools { display:flex; justify-content:center; align-items:center; gap:12px; flex-wrap:wrap; margin:0 auto clamp(28px,7vh,72px); max-width:1200px; }
@@ -186,12 +215,12 @@
 .machine-grid .machine-row { width:100%; max-width:360px; justify-self:center; position:relative; }
 .machine-grid:has(> :nth-child(3):last-child) { max-width:1128px; }
 .machine-grid:has(> :nth-child(2):last-child) { max-width:744px; }
-.machine-open,.mc-more,.machine-lock button,.mc-wall { background:none; border:none; padding:0; cursor:pointer; }
+.machine-open,.mc-more,.machine-lock button:where(:not(.btn)),.mc-wall { background:none; border:none; padding:0; cursor:pointer; }
 .machine-open { display:block; width:100%; min-width:0; font-size:clamp(18px,2vw,26px); overflow-wrap:anywhere; }
-.machine-open img,.mc-wall img { display:block; width:100%; aspect-ratio:1.6; object-fit:cover; border-radius:18px; }
-.machine-grid .machine-open img { margin-bottom:14px; transition:transform .18s; }
+.machine-swatch { display:block; width:100%; aspect-ratio:1.6;  border-radius:18px; }
+.machine-grid .machine-open .machine-swatch { margin-bottom:14px; transition:transform .18s; }
 .machine-grid .machine-open:focus { outline:none; }
-.machine-grid .machine-open:is(:focus,:hover) img,.mc-wall[aria-pressed=true] img { outline:3px solid var(--machine-focus); outline-offset:4px; }
+.machine-grid .machine-open:is(:focus,:hover) .machine-swatch,.mc-wall[aria-pressed=true] .machine-swatch { outline:3px solid var(--machine-focus); outline-offset:4px; }
 .machine-open small { display:block; font-size:16px; opacity:.86; margin-top:4px; }
 .machine-live::before { content:""; display:inline-block; width:11px; height:11px; background:var(--machine-live); border-radius:50%; margin-right:8px; }
 .machines .mc-more,.mc-pin { background:var(--machine-shade); padding:4px 10px; font-size:14px; }
@@ -207,11 +236,12 @@
 .machine-list .machine-row { display:grid; grid-template-columns:24px 2fr 1fr 1.2fr 1fr 48px; align-items:center; padding:16px 22px; gap:12px; overflow-wrap:anywhere; }
 .machine-list .machine-row + .machine-row { border-top:1px solid var(--machine-line); }
 .machine-list .machine-open { display:flex; align-items:center; gap:16px; text-align:left; font-size:17px; }
-.machine-list .machine-open img { width:34%; border-radius:10px; }
+.machine-list .machine-open .machine-swatch { width:34%; border-radius:10px; }
 .machine-list .srv-tags { margin:0; }
 .machine-list .pill { color:var(--white); background:var(--machine-glass); }
 .machine-tools.bulk { position:sticky; bottom:0; padding:14px; background:var(--machine-dark); border-radius:14px; }
-.mc-wall { width:31%; margin:5px; }
+.machine-palettes { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:14px; padding:6px; }
+.mc-wall .machine-swatch { border-radius:10px; }
 .machine-lock { margin:auto; display:flex; flex-direction:column; align-items:center; color:var(--white); gap:24px; width:min(100%,400px); text-shadow:0 1px 6px var(--machine-dark); font-size:16px; }
 .machine-avatar { display:grid; place-items:center; width:104px; height:104px; border-radius:50%; font-size:40px; font-weight:600; }
 .machine-lock .login-id h1 { font-size:44px; }
@@ -222,13 +252,23 @@
 .unlock:focus-within { outline:2px solid var(--machine-line); }
 .unlock button:last-child { border-radius:24px; background:var(--white); color:var(--machine-night); min-width:40px; height:40px; font-size:21px; }
 .unlock button:only-child { width:100%; font-size:16px; }
-.machines .login:has(.machine-lock) .login-back { order:2; color:var(--white); background:transparent; border:none; font-size:16px; }
+.machines .login-back {
+  align-self:center;
+  height:40px;
+  padding-inline:20px;
+  border-radius:24px;
+  border:1px solid var(--machine-line);
+  background:var(--machine-dark);
+  color:var(--on-media);
+  font-size:16px;
+}
+.machines .login-back:hover:not(:disabled) { background:var(--machine-night); }
 @media(max-width:850px) {
   .machine-list .machine-row { grid-template-columns:20px 1fr auto; gap:6px; padding:12px; }
   .machine-list .machine-row > span,.machine-list .srv-tags { grid-column:2; }
   .machine-list .mc-more { grid-column:3; grid-row:1; }
   .machine-list .headings span:not(:first-of-type),.mc-hint { display:none; }
-  .machine-list .machine-open img { width:80px; }
+  .machine-list .machine-open .machine-swatch { width:80px; }
   .machines .home-bar-r { gap:2px; }
   .machines .mc-btn { padding:0 9px; }
 }
@@ -255,7 +295,7 @@ dialog.vault-page[open] {
   border: 0;
   padding: clamp(16px, 3vw, 36px);
   overflow: auto;
-  background: linear-gradient(var(--vault-top), var(--vault-bottom)), url(../assets/wall1.jpg) center/cover, var(--machine-night);
+
 }
 dialog.vault-page:not([open]) { display: none; }
 .vault-page .machine-lock { flex: none; gap: 16px; padding-block: 24px; width: min(100%, 360px); }
@@ -269,3 +309,51 @@ dialog.vault-page:not([open]) { display: none; }
 .vault-page .login-edit, .vault-page .check { color: inherit; font-size: 14px; }
 .vault-page .login-edit:hover { text-decoration: underline; }
 .vault-key { overflow-wrap: anywhere; user-select: all; text-align: center; }
+
+.machine-loading {
+  background: linear-gradient(transparent, var(--machine-dark));
+  text-align: center;
+}
+.machine-loading .machine-avatar {
+  border: 2px solid var(--machine-line);
+  box-shadow: var(--machine-avatar-shadow);
+}
+.machine-loading .login-id { max-width: 100%; gap: 12px; }
+.machine-loading .login-id h1 { font-size: clamp(26px, 4vw, 40px); }
+.machine-progress {
+  width: min(100%, 310px);
+  height: 6px;
+  border-radius: 8px;
+  background: var(--machine-line);
+  overflow: hidden;
+}
+.machine-progress::before {
+  content: "";
+  display: block;
+  width: 42%;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--white);
+  animation: machine-progress 1.3s ease-in-out infinite alternate;
+}
+@keyframes machine-progress {
+  to { transform: translateX(138%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .machine-progress::before { animation: none; margin: auto; }
+}
+
+/* A shared mesh scales from a small swatch to a full desktop. The twelve palettes (--mist, --glow, --deep, --tilt)
+   are in tokens.css, because raw colours belong there. */
+
+.home.machines[data-wall], .desk[data-wall], .machine-swatch[data-wall],
+.machine-avatar[data-wall], dialog.vault-page[data-wall] {
+  background:
+    var(--wall-overlay, linear-gradient(transparent,transparent)),
+    radial-gradient(ellipse 78% 94% at 8% 0%, var(--mist), transparent 91%),
+    radial-gradient(ellipse 72% 85% at 98% 88%, var(--glow), transparent 95%),
+    linear-gradient(var(--tilt, 125deg), var(--glow), var(--deep) 48%, var(--mist));
+  background-color: var(--deep);
+}
+
+dialog.vault-page[data-wall] { --wall-overlay:linear-gradient(var(--vault-top),var(--vault-bottom)); }

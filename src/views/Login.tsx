@@ -1,4 +1,4 @@
-import { machine } from "../lib/machine.ts";
+import { machine, walls } from "../lib/machine.ts";
 import { useEffect, useState } from "react";
 import type { ChangeEvent } from "react";
 import type { ConnectedReq } from "../App.tsx";
@@ -163,12 +163,17 @@ export default function Login({ startup, editing, initial, initialError, initial
 
   const canSubmit = form.host.trim() && form.user.trim() && (form.auth === "agent" || (form.auth === "key" ? form.keyPath : secret));
   const title = form.name || form.host;
+  if (busy) return <MachineLoading id={form.id} name={title} />;
+
+  const allMachines = (
+    <button type="button" className="btn login-back" onClick={onBack}>
+      <UiIcon name="back" size={15} /> All machines
+    </button>
+  );
 
   return (
     <div className="login">
-      <button className="btn login-back" disabled={busy} onClick={onBack}>
-        <UiIcon name="back" size={15} /> All machines
-      </button>
+      {edit && allMachines}
       <form
         className={edit ? "login-card" : "machine-lock"}
         data-accent={resolveAccent(form.id, form.accent)}
@@ -189,7 +194,7 @@ export default function Login({ startup, editing, initial, initialError, initial
               <input autoFocus aria-label={form.auth === "key" ? "Key passphrase" : "Password"} placeholder={form.auth === "key" ? "Key passphrase (optional)" : "Enter password"} type={reveal ? "text" : "password"} value={secret} onChange={e => setSecret(e.target.value)} />
               <button type="button" aria-pressed={reveal} onClick={() => setReveal(!reveal)}>{reveal ? "Hide" : "Show"}</button>
             </>}
-            <button aria-label="Sign in" disabled={!canSubmit || busy}>{busy ? "..." : form.auth === "agent" ? "Sign in with agent" : "→"}</button>
+            <button aria-label="Sign in" disabled={!canSubmit || busy}>{form.auth === "agent" ? "Sign in with agent" : "→"}</button>
           </div>
           {startup && form.auth !== "agent" && initial?.host === form.host && initial.user === form.user && Number(initial.port) === Number(form.port) &&
             <button type="button" disabled={busy} onClick={() => viaVault()}>Use saved login</button>}
@@ -302,7 +307,7 @@ export default function Login({ startup, editing, initial, initialError, initial
         )}
         {error && <div className="error-box">{error}</div>}
         <button className="btn primary login-go" disabled={!canSubmit || busy}>
-          {busy ? "Connecting…" : "Connect"}
+          Connect
         </button>
         {saved && (
           <button type="button" className="login-edit" aria-expanded={edit} onClick={() => setEdit(!edit)}>
@@ -310,6 +315,7 @@ export default function Login({ startup, editing, initial, initialError, initial
           </button>
         )}
         </>}
+        {!edit && allMachines}
       </form>
 
       {trust && (
@@ -353,6 +359,21 @@ export default function Login({ startup, editing, initial, initialError, initial
           </p>
         </Modal>
       )}
+    </div>
+  );
+}
+
+export function MachineLoading({ id, name }: { id: string; name: string }) {
+  return (
+    <div className="login machine-loading" role="status">
+      <div className="machine-lock">
+        <div className="login-id">
+          <span className="machine-avatar" data-wall={walls[machine(id).wall]} aria-hidden="true" />
+          <h1>{name}</h1>
+        </div>
+        <div className="machine-progress" role="progressbar" aria-label={`Connecting to ${name}`} />
+        <span>Connecting…</span>
+      </div>
     </div>
   );
 }

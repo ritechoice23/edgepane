@@ -1,4 +1,4 @@
-import { machine } from "../lib/machine.ts";
+import { machine, walls } from "../lib/machine.ts";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, Suspense } from "react";
 import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from "react";
 import { APPS, APP_LIST, AppIcon, isAppId, preloadApps } from "./registry.tsx";
@@ -381,7 +381,7 @@ export default function Desktop({ session, onDisconnect, active = true, servers 
       />
       <div
         className="desk"
-        style={{ background: "linear-gradient(var(--machine-shade),var(--machine-shade)),url(" + machine(session.profileId || session.id).image + ") center/cover" }}
+        data-wall={walls[machine(session.profileId || session.id).wall]}
         ref={deskRef}
         onPointerDown={(e: ReactPointerEvent<HTMLDivElement>) => {
           if (e.target === e.currentTarget || (e.target as Element).classList.contains("icons")) {
