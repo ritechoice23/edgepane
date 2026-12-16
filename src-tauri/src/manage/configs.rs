@@ -502,15 +502,105 @@ pub(super) fn stage_fn(server: &str) -> &'static str {
     }
 }
 
-/// The staging shell for a check command, when it is one of the web server checks.
-fn stage_for(check: &str) -> Option<&'static str> {
+/// Shell defining `stage_over resolved-path new-file ...`: like `stage_test`, but for files the server ALREADY reads. The
+/// main configuration is copied with every `include` that matches one of the old files rewritten to list its matches
+/// explicitly, the old file replaced by the new one, so the replacement is proved good BEFORE it is swapped in (a kill
+/// between the swap and the test can then not leave an untested file in place). Returns 0 when the test passes, 1 when the
+/// server rejects it (its output is printed), and 2 when some old file is not reached by a plain include of the main
+/// configuration (the caller then falls back to testing after the swap).
+pub(super) fn over_fn(server: &str) -> &'static str {
+    if server == "nginx" {
+        r##"stage_over() {
+  ep_m=$(nginx -V 2>&1 | tr ' ' '\n' | sed -n 's/^--conf-path=//p' | head -n 1)
+  [ -n "$ep_m" ] || ep_m=/etc/nginx/nginx.conf
+  [ -f "$ep_m" ] || return 2
+  ep_d=$(dirname "$ep_m")
+  ep_t=$(mktemp "$ep_d/.edgepane-stage.XXXXXX") || return 2
+  ep_map=$(mktemp "$ep_d/.edgepane-stage.XXXXXX") || { rm -f "$ep_t"; return 2; }
+  ep_hit=$(mktemp "$ep_d/.edgepane-stage.XXXXXX") || { rm -f "$ep_t" "$ep_map"; return 2; }
+  ep_n=0
+  while [ $# -ge 2 ]; do
+    case "$1$2" in *[\"\;\\\$\`]*|*[[:space:]]*) rm -f "$ep_t" "$ep_map" "$ep_hit"; return 2 ;; esac
+    printf '%s\t%s\n' "$1" "$2" >> "$ep_map"; ep_n=$((ep_n + 1)); shift 2
+  done
+  while IFS= read -r ep_l || [ -n "$ep_l" ]; do
+    case "$ep_l" in *include*) ;; *) printf '%s\n' "$ep_l" >> "$ep_t"; continue ;; esac
+    ep_p=$(printf '%s\n' "$ep_l" | sed -n 's/^[[:space:]]*include[[:space:]][[:space:]]*"\{0,1\}\([^";[:space:]]*\)"\{0,1\}[[:space:]]*;.*$/\1/p')
+    if [ -z "$ep_p" ]; then printf '%s\n' "$ep_l" >> "$ep_t"; continue; fi
+    case "$ep_p" in /*) ;; *) ep_p="$ep_d/$ep_p" ;; esac
+    ep_out=; ep_any=0
+    for ep_x in $ep_p; do
+      [ -f "$ep_x" ] || continue
+      ep_any=1
+      ep_rep=$(awk -F '\t' -v k="$(readlink -f -- "$ep_x")" '$1 == k { print $2; exit }' "$ep_map")
+      if [ -n "$ep_rep" ]; then printf '%s\n' "$ep_rep" >> "$ep_hit"; ep_x=$ep_rep; fi
+      ep_out="$ep_out include \"$ep_x\";"
+    done
+    if [ "$ep_any" = 1 ]; then printf '%s\n' "$ep_out" >> "$ep_t"; else printf '%s\n' "$ep_l" >> "$ep_t"; fi
+  done < "$ep_m"
+  if [ "$(sort -u "$ep_hit" | wc -l)" -ne "$ep_n" ]; then rm -f "$ep_t" "$ep_map" "$ep_hit"; return 2; fi
+  nginx -t -c "$ep_t" 2>&1; ep_r=$?
+  rm -f "$ep_t" "$ep_map" "$ep_hit"
+  [ "$ep_r" = 0 ]
+}
+"##
+    } else {
+        r##"stage_over() {
+  ep_ctl=; for ep_b in apache2ctl apachectl; do if command -v "$ep_b" >/dev/null 2>&1; then ep_ctl=$ep_b; break; elif [ -x "/usr/sbin/$ep_b" ]; then ep_ctl=/usr/sbin/$ep_b; break; fi; done
+  [ -n "$ep_ctl" ] || return 2
+  ep_v=$("$ep_ctl" -V 2>/dev/null || true)
+  ep_root=$(printf '%s\n' "$ep_v" | sed -n 's/.*-D HTTPD_ROOT="\(.*\)".*/\1/p' | head -n 1)
+  ep_conf=$(printf '%s\n' "$ep_v" | sed -n 's/.*-D SERVER_CONFIG_FILE="\(.*\)".*/\1/p' | head -n 1)
+  case "$ep_conf" in /*) ;; *) ep_conf="$ep_root/$ep_conf" ;; esac
+  [ -f "$ep_conf" ] || return 2
+  ep_d=$(dirname "$ep_conf")
+  ep_t=$(mktemp "$ep_d/.edgepane-stage.XXXXXX") || return 2
+  ep_map=$(mktemp "$ep_d/.edgepane-stage.XXXXXX") || { rm -f "$ep_t"; return 2; }
+  ep_hit=$(mktemp "$ep_d/.edgepane-stage.XXXXXX") || { rm -f "$ep_t" "$ep_map"; return 2; }
+  ep_n=0
+  while [ $# -ge 2 ]; do
+    case "$1$2" in *[\"\;\\\$\`]*|*[[:space:]]*) rm -f "$ep_t" "$ep_map" "$ep_hit"; return 2 ;; esac
+    printf '%s\t%s\n' "$1" "$2" >> "$ep_map"; ep_n=$((ep_n + 1)); shift 2
+  done
+  while IFS= read -r ep_l || [ -n "$ep_l" ]; do
+    case "$ep_l" in *[Ii][Nn][Cc][Ll][Uu][Dd][Ee]*) ;; *) printf '%s\n' "$ep_l" >> "$ep_t"; continue ;; esac
+    ep_p=$(printf '%s\n' "$ep_l" | sed -n 's/^[[:space:]]*[Ii][Nn][Cc][Ll][Uu][Dd][Ee]\([Oo][Pp][Tt][Ii][Oo][Nn][Aa][Ll]\)\{0,1\}[[:space:]][[:space:]]*"\{0,1\}\([^"[:space:]]*\)"\{0,1\}[[:space:]]*$/\2/p')
+    if [ -z "$ep_p" ]; then printf '%s\n' "$ep_l" >> "$ep_t"; continue; fi
+    case "$ep_p" in /*) ;; *) ep_p="$ep_root/$ep_p" ;; esac
+    ep_out=; ep_any=0
+    for ep_x in $ep_p; do
+      [ -f "$ep_x" ] || continue
+      ep_any=1
+      ep_rep=$(awk -F '\t' -v k="$(readlink -f -- "$ep_x")" '$1 == k { print $2; exit }' "$ep_map")
+      if [ -n "$ep_rep" ]; then printf '%s\n' "$ep_rep" >> "$ep_hit"; ep_x=$ep_rep; fi
+      ep_out="${ep_out}Include \"$ep_x\"
+"
+    done
+    if [ "$ep_any" = 1 ]; then printf '%s' "$ep_out" >> "$ep_t"; else printf '%s\n' "$ep_l" >> "$ep_t"; fi
+  done < "$ep_conf"
+  if [ "$(sort -u "$ep_hit" | wc -l)" -ne "$ep_n" ]; then rm -f "$ep_t" "$ep_map" "$ep_hit"; return 2; fi
+  "$ep_ctl" -t -f "$ep_t" 2>&1; ep_r=$?
+  rm -f "$ep_t" "$ep_map" "$ep_hit"
+  [ "$ep_r" = 0 ]
+}
+"##
+    }
+}
+
+/// Which web server a check command belongs to, when it is one of the web server checks.
+fn server_for(check: &str) -> Option<&'static str> {
     if check.contains("nginx -t") {
-        Some(stage_fn("nginx"))
+        Some("nginx")
     } else if check.contains("apache2ctl configtest") || check.contains("apachectl configtest") || check.contains("httpd -t") {
-        Some(stage_fn("apache"))
+        Some("apache")
     } else {
         None
     }
+}
+
+/// The staging shell for a check command, when it is one of the web server checks.
+fn stage_for(check: &str) -> Option<&'static str> {
+    server_for(check).map(stage_fn)
 }
 
 // Every file is replaced by renaming a finished copy over it, never written in place, so a reload (or a dropped
@@ -523,6 +613,8 @@ pub(super) fn checked_script(files: &[FileEdit], check: Option<&str>, apply: Opt
     // a site that is switched off is only read by the server's test if it is linked in; when the server's own test can be
     // pointed at the staged copy instead, the file is proved good before it is swapped in and no link is ever made
     let stage = if files.iter().any(|f| f.temp_link.is_some()) { stage_for(check) } else { None };
+    // files the server already reads are proved good the same way, so a kill after the swap cannot leave an untested file
+    let over = if files.iter().any(|f| f.temp_link.is_some()) { None } else { server_for(check).map(over_fn) };
     let all = |tpl: &str| (1..=files.len()).map(|n| tpl.replace("@N@", &n.to_string())).collect::<Vec<_>>().join(" ");
     let each = |tpl: &str| (1..=files.len()).map(|n| tpl.replace("@N@", &n.to_string())).collect::<Vec<_>>().join("\n");
     let mut s = String::from("umask 077\nfail() { echo \"$1\" >&2; exit 1; }\nwork=$(mktemp -d /tmp/edgepane-config.XXXXXXXX) || exit 1\napplied=0\nswapped=0\n");
@@ -537,6 +629,9 @@ pub(super) fn checked_script(files: &[FileEdit], check: Option<&str>, apply: Opt
     s += &format!("cleanup() {{ untemp; rm -rf -- \"$work\"; rm -f -- {}; }}\n", all("\"$tmp@N@\" \"$bak@N@\""));
     s += "trap cleanup EXIT\ntrap 'exit 1' HUP INT TERM PIPE\n";
     if let Some(def) = stage {
+        s += def;
+    }
+    if let Some(def) = over {
         s += def;
     }
     for (i, f) in files.iter().enumerate() {
@@ -567,6 +662,10 @@ pub(super) fn checked_script(files: &[FileEdit], check: Option<&str>, apply: Opt
             .map(|(index, _)| format!("\"$tmp{}\"", index + 1))
             .collect::<Vec<_>>().join(" ");
         s += &format!("stage_rc=0; stage_test {staged} || stage_rc=$?\n[ \"$stage_rc\" != 2 ] || fail 'Could not stage the web server configuration for validation.'\n[ \"$stage_rc\" = 0 ] || fail 'Configuration validation failed.'\n");
+    }
+    if over.is_some() {
+        let pairs = (1..=files.len()).map(|n| format!("\"$r{n}\" \"$tmp{n}\"")).collect::<Vec<_>>().join(" ");
+        s += &format!("stage_rc=0; stage_over {pairs} || stage_rc=$?\n[ \"$stage_rc\" != 1 ] || fail 'Configuration validation failed.'\n");
     }
     s += "rollback() {\n    trap - EXIT HUP INT TERM PIPE\n    untemp\n    ok=1\n";
     for n in 1..=files.len() {
@@ -737,6 +836,25 @@ mod save_tests {
         let mut three = vec![edit("/a", "1", None), edit("/b", "2", Some("3")), edit("/c", "4", None)];
         three[2].temp_link = Some(("/etc/nginx/sites-available/c".into(), "/etc/nginx/sites-enabled/c".into()));
         parses(&checked_script(&three, None, None));
+    }
+
+    #[test]
+    fn a_file_the_server_already_reads_is_tested_before_it_is_swapped_in() {
+        for (check, name) in [("nginx -t", "nginx"), ("apache2ctl configtest", "apache")] {
+            let one = [edit("/etc/x/sites-available/a", "x", Some("y"))];
+            let script = checked_script(&one, Some(check), Some("true"));
+            let (call, swap) = (script.find("stage_over \"$r1\" \"$tmp1\"").unwrap_or_else(|| panic!("{name}: no staged test")), script.find("mv -f -- \"$tmp1\" \"$r1\"").unwrap());
+            assert!(call < swap, "{name}: the staged test runs before the swap");
+            assert!(script.contains("[ \"$stage_rc\" != 1 ] || fail 'Configuration validation failed.'"), "{name}: a rejection ends the save");
+            if have_sh() {
+                parses(&script);
+            }
+        }
+        // a switched-off site is tested through its temporary link as before, other checks are not staged at all
+        let mut off = edit("/a", "1", None);
+        off.temp_link = Some(("/etc/nginx/sites-available/a".into(), "/etc/nginx/sites-enabled/a".into()));
+        assert!(!checked_script(&[off], Some("nginx -t"), None).contains("stage_over \""));
+        assert!(!checked_script(&[edit("/a", "1", None)], Some("true"), None).contains("stage_over"));
     }
 
     #[test]

@@ -2853,6 +2853,68 @@ sort /tmp/ep-test-ws-run/codes | uniq -c
 
     #[test]
     #[ignore = "real nginx and Apache as root; EDGEPANE_TEST_REAL_SERVERS=1"]
+    fn real_saving_a_file_the_server_already_reads_is_proved_before_the_swap() {
+        let Some(_g) = gate() else { return };
+        for s in [&NGINX, &APACHE] {
+            guarded(s, || {
+                let (name, host) = ("ep-test-o", "ep-test-o.test");
+                let (good, out) = create(s, name, host, "static", None, "", |c| c);
+                assert!(good, "{out}");
+                ok(&format!("systemctl start {}", s.svc));
+                let file = s.enabled(name);
+                let live = s.read(&file);
+                let calls = "mv() { echo \"mv $*\" >> /tmp/ep-test-ws-calls; command mv \"$@\"; }\n";
+                let swapped = |log: &str| log.lines().any(|l| l.starts_with("mv") && l.contains("edgepane-new"));
+                // a configuration the server rejects: refused before anything is swapped, the file never changes
+                let files = vec![edit(&file, &break_config(s, &live), &live)];
+                let script = checked_script(&files, Some(&s.save_check()), Some(&s.apply()));
+                let (good, out) = root(&format!("{calls}{script}"), &save_payload(&files));
+                assert!(!good && out.contains("Configuration validation failed"), "{out}");
+                assert!(!out.contains("previous configuration was restored"), "nothing had been swapped, so nothing is restored: {out}");
+                let log = ok("cat /tmp/ep-test-ws-calls 2>/dev/null || true");
+                assert!(!swapped(&log), "the rejected file was never moved into place: {log}");
+                assert_eq!(s.read(&file), live);
+                // a kill (which no trap can catch) while the server tests the staged copy leaves the file as it was
+                let killer = if s.server == "nginx" {
+                    "nginx() { case \"$1\" in -V) command nginx \"$@\" ;; *) kill -9 $$ ;; esac; }\n"
+                } else {
+                    "apache2ctl() { case \"$1\" in -V) command apache2ctl \"$@\" ;; *) kill -9 $$ ;; esac; }\n"
+                };
+                let changed = live.replacen(host, "ep-test-o2.test", 1);
+                let files = vec![edit(&file, &changed, &live)];
+                let script = checked_script(&files, Some(&s.save_check()), Some(&s.apply()));
+                let (good, _) = root(&format!("{calls}{killer}{script}"), &save_payload(&files));
+                assert!(!good, "the script was killed");
+                assert_eq!(s.read(&file), live, "the live file is untouched after the kill");
+                // a kill cannot clean up after itself: what it leaves is hidden from the server's include patterns
+                ok(&format!("rm -f {d}/.edgepane-stage.* {d}/sites-available/.ep-test-o*.edgepane-*; true", d = s.dir));
+                // a good change goes through, and the staged test did not leave anything behind
+                let files = vec![edit(&file, &changed, &live)];
+                let (good, out) = save(s, files);
+                assert!(good, "{out}");
+                assert_eq!(s.read(&file), changed);
+                let stray = ok(&format!("ls -A {d} {d}/sites-available | grep -c edgepane-stage || true", d = s.dir));
+                assert_eq!(stray.trim(), "0", "no staging file is left behind");
+                // when the layout cannot be staged it falls back to testing after the swap, and still restores on a failure
+                let current = s.read(&file);
+                let back = current.replacen("ep-test-o2.test", host, 1);
+                let nostage = "stage_over() { return 2; }\n";
+                let files = vec![edit(&file, &break_config(s, &current), &current)];
+                let script = checked_script(&files, Some(&s.save_check()), Some(&s.apply())).replace("\nstage_over() {", "\nstage_over_real() {");
+                let (good, out) = root(&format!("{nostage}{script}"), &save_payload(&files));
+                assert!(!good && out.contains("previous configuration was restored"), "{out}");
+                assert_eq!(s.read(&file), current);
+                let files = vec![edit(&file, &back, &current)];
+                let script = checked_script(&files, Some(&s.save_check()), Some(&s.apply())).replace("\nstage_over() {", "\nstage_over_real() {");
+                let (good, out) = root(&format!("{nostage}{script}"), &save_payload(&files));
+                assert!(good, "{out}");
+                assert_eq!(s.read(&file), back);
+            });
+        }
+    }
+
+    #[test]
+    #[ignore = "real nginx and Apache as root; EDGEPANE_TEST_REAL_SERVERS=1"]
     fn real_a_two_file_certbot_style_site_is_deleted_and_restored_together() {
         let Some(_g) = gate() else { return };
         for s in [&NGINX, &APACHE] {
