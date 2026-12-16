@@ -3154,7 +3154,10 @@ mod tests {
         let (c, o) = r.run("run");
         assert_eq!(c, 3, "{o}");
         assert!(o.contains("already running"), "{o}");
-        r.wait_for("the result", || r.read("last.status").contains("|ok|"));
+        // the result is recorded first and its log is kept when the runner finishes, so wait for the exit code the
+        // starter waits for, not for the status line
+        r.wait_for("the runner to finish", || r.exists("rc"));
+        assert!(r.read("last.status").contains("|ok|"), "{}", r.read("last.status"));
         assert!(r.read("last.log").contains("built-slow"));
     }
 
