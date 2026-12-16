@@ -284,6 +284,7 @@ mod tests {
     }
 
     #[cfg_attr(windows, ignore = "requires Ubuntu on WSL")]
+    #[cfg_attr(target_os = "macos", ignore = "runs a script generated for Linux servers (GNU mv, chmod, stat); the Linux jobs run it")]
     #[test]
     fn linux_commands_preserve_existing_files_and_restore_trash() {
         let mut unique = [0u8; 8];

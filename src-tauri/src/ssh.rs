@@ -1181,6 +1181,7 @@ mod tests {
 
     /// Runs the generated script in a real POSIX shell: content lands, mode survives, no temp file is left.
     #[cfg(unix)]
+    #[cfg_attr(target_os = "macos", ignore = "runs a script generated for Linux servers (GNU mv, chmod, stat); the Linux jobs run it")]
     #[test]
     fn atomic_write_replaces_file_and_keeps_mode() {
         use std::{io::Write, os::unix::fs::PermissionsExt, process::{Command, Stdio}};

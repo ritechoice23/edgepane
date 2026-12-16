@@ -898,6 +898,7 @@ mod save_tests {
         assert!(!ok && !dir.path().join("seen2").exists());
     }
 
+    #[cfg_attr(target_os = "macos", ignore = "runs a script generated for Linux servers (GNU mv, chmod, stat); the Linux jobs run it")]
     #[test]
     fn the_file_is_swapped_in_whole_and_a_link_to_it_survives() {
         if !have_sh() {
@@ -923,6 +924,7 @@ mod save_tests {
         assert!(leftovers(&dir.path().join("avail")).is_empty());
     }
 
+    #[cfg_attr(target_os = "macos", ignore = "runs a script generated for Linux servers (GNU mv, chmod, stat); the Linux jobs run it")]
     #[test]
     fn a_file_changed_since_it_was_read_is_refused() {
         if !have_sh() {
@@ -936,6 +938,7 @@ mod save_tests {
         assert_eq!(std::fs::read(dir.path().join("test.conf")).unwrap(), b"someone else edited this");
     }
 
+    #[cfg_attr(target_os = "macos", ignore = "runs a script generated for Linux servers (GNU mv, chmod, stat); the Linux jobs run it")]
     #[test]
     fn related_files_are_saved_together_or_not_at_all() {
         if !have_sh() {
@@ -957,6 +960,7 @@ mod save_tests {
         assert!(leftovers(dir.path()).is_empty());
     }
 
+    #[cfg_attr(target_os = "macos", ignore = "runs a script generated for Linux servers (GNU mv, chmod, stat); the Linux jobs run it")]
     #[test]
     fn a_disabled_site_is_linked_in_for_the_check_and_unlinked_after() {
         if !have_sh() {

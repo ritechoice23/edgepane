@@ -179,6 +179,10 @@ jobs:
             experimental: true
     container:
       image: ${{ matrix.image }}
+      # Rocky 10 ran the first steps, then lost bash once setup-node added its folder to PATH. Say the usual PATH
+      # explicitly so a folder added later is put in front of it instead of replacing it.
+      env:
+        PATH: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
     defaults:
       run:
         shell: bash
