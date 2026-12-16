@@ -2,6 +2,17 @@
 
 The text under each version heading is what the in-app update card shows (up to eight lines), so keep the first lines short and plain.
 
+## 0.10.0
+
+Manage sites and Git deployments together in Websites.
+
+- Preview Git deployments on a test server first. Review the branch and scripts before enabling automatic deploys.
+- Connect GitHub, choose a folder inside a repository and follow deployment logs.
+- Queue a deploy, pause the schedule or roll back from History.
+- Static sites and EdgePane-managed systemd apps can keep separate releases for faster rollback.
+- Update existing runners in project Settings to use the new controls.
+- Back up databases separately. Rolling back code does not undo migrations.
+
 ## 0.9.0
 
 A new machine chooser, and safer changes to your servers.
