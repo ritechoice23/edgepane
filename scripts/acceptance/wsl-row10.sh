@@ -95,8 +95,6 @@ LoadModule mpm_event_module $M/mod_mpm_event.so
 LoadModule authz_core_module $M/mod_authz_core.so
 LoadModule authz_host_module $M/mod_authz_host.so
 LoadModule authn_core_module $M/mod_authn_core.so
-LoadModule log_config_module $M/mod_log_config.so
-LoadModule unixd_module $M/mod_unixd.so
 LoadModule headers_module $M/mod_headers.so
 LoadModule dir_module $M/mod_dir.so
 LoadModule proxy_module $M/mod_proxy.so
@@ -221,7 +219,7 @@ for S in nginx apache; do
 
   put_site $S static.open
   eq "'Anyone with the link': the file has no access block" "$(grep -c 'edgepane:access' "$(SITE $S)")" 0
-  hasnt "no allow/deny/Require ip is left" "$(cat "$(SITE $S)")" "$([ $S = nginx ] && echo 'deny all' || echo 'Require ip')"
+  hasnt "no allow/Require ip line is left" "$(cat "$(SITE $S)")" "$([ $S = nginx ] && echo 'allow 127' || echo 'Require ip')"
   named 127.0.0.1; eq "anyone: 127.0.0.1 gets 200" "$CODE" 200
   check "with noindex" robots
   named 127.0.0.2; eq "anyone: 127.0.0.2 gets 200" "$CODE" 200
@@ -294,7 +292,7 @@ ETH=$(ip -4 -o addr show scope global | awk '$2!="lo"{print $4}' | cut -d/ -f1 |
 mkdir -p $SD; chmod 755 $SD
 ssh-keygen -q -t ed25519 -N '' -f $SD/hostkey
 ssh-keygen -q -t ed25519 -N '' -f $SD/id
-id $USR >/dev/null 2>&1 || useradd --create-home --user-group --shell /bin/sh $USR
+id $USR >/dev/null 2>&1 || useradd --create-home --user-group --shell /bin/sh -p '*' $USR
 cp $SD/id.pub $SD/authorized_keys; chmod 644 $SD/authorized_keys
 sshd_conf() { # n port [ListenAddress]
   { echo "Port $2"; [ -n "$3" ] && echo "ListenAddress $3"
@@ -330,11 +328,11 @@ Host *
 EOF
 # exactly the command line the app builds for a command that needs no sudo: sh -c '<script>' (probe.cmd is made by the app's code)
 PROBE=$(cat "$FX/probe.cmd")
-probe() { ssh -F $SD/ssh_config "$@" "$PROBE" 2>$SD/ssh.err; }
+probe() { ssh -F $SD/ssh_config "$@" "$PROBE" 2>>$OUT/ssh.err; }
 probe -b 127.0.0.2 -p 39022 $USR@127.0.0.1 > "$OUT/direct.probe"
 cat "$OUT/direct.probe" | sed 's/^/    ssh from 127.0.0.2 printed: /'
 has "from 127.0.0.2: SSH_CLIENT names that address" "$(cat "$OUT/direct.probe")" "@@CLIENT 127.0.0.2"
-probe -b $USER_IP -p 39022 $USR@127.0.0.1 > "$OUT/user.probe"
+probe -b $USER_IP -p 39022 $USR@$USER_IP > "$OUT/user.probe"
 sed 's/^/    ssh from the user address printed: /' "$OUT/user.probe"
 has "from $USER_IP: SSH_CLIENT names that address" "$(cat "$OUT/user.probe")" "@@CLIENT $USER_IP"
 if [ -n "$ETH" ]; then
@@ -356,7 +354,7 @@ fi
 probe -J $USR@127.0.0.1:39023 -p 39022 $USR@$BASTION_IP > "$OUT/jump.probe"
 sed 's/^/    ssh -J printed: /' "$OUT/jump.probe"
 has "through a bastion SSH_CLIENT is the bastion's address" "$(cat "$OUT/jump.probe")" "@@CLIENT $BASTION_IP"
-hasnt "and not the user's" "$(cat "$OUT/jump.probe")" "$USER_IP"
+hasnt "and not the user's" "$(cat "$OUT/jump.probe")" "@@CLIENT $USER_IP"
 echo $BASTION_IP > "$OUT/expect-bastion"
 check "the bastion's sshd really carried it (its log has the forwarded connection)" test -s "$OUT/jump.probe"
 # the app: parse_probe alone would take the bastion for the user; site_address drops it because Conn::via_jump() is true

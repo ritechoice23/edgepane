@@ -1377,7 +1377,7 @@ fn access_block(server: &str, ip: Option<&str>) -> String {
 fn free_extras(server: &str, s: &NewSite) -> String {
     let mut t = access_block(server, s.allow_ip.as_deref());
     if is_free_name(&s.domain) {
-        t += if server == "nginx" { "    add_header X-Robots-Tag \"noindex, nofollow\" always;\n" } else { "    Header set X-Robots-Tag \"noindex, nofollow\"\n" };
+        t += if server == "nginx" { "    add_header X-Robots-Tag \"noindex, nofollow\" always;\n" } else { "    Header always set X-Robots-Tag \"noindex, nofollow\"\n" };
     }
     t
 }
@@ -1919,7 +1919,7 @@ mod free_address_tests {
         let n = nginx_conf(&site("nginx", "shop.203-0-113-7.sslip.io", Some("198.51.100.4")), "/var/www/shop");
         assert!(n.contains("allow 198.51.100.4;\n    deny all;") && n.contains("add_header X-Robots-Tag \"noindex, nofollow\" always;"));
         let a = apache_conf(&site("apache", "shop.203-0-113-7.sslip.io", Some("198.51.100.4")), "/var/www/shop");
-        assert!(a.contains("Require ip 198.51.100.4") && a.contains("Header set X-Robots-Tag"));
+        assert!(a.contains("Require ip 198.51.100.4") && a.contains("Header always set X-Robots-Tag"));
         // an ordinary domain is untouched, and a free one made public has no access lines
         let plain = nginx_conf(&site("nginx", "shop.example.com", None), "/var/www/shop");
         assert!(!plain.contains("edgepane:access") && !plain.contains("X-Robots-Tag"));

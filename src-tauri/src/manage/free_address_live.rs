@@ -144,9 +144,37 @@ fn verify_row10_results() {
     let (picked, private) = pick_address(None, &addrs);
     said += &format!("ip -4 -o addr show scope global gave {addrs:?} (SSH_CLIENT unset: {me:?}); picked {picked:?}, private={private}\n");
     assert!(!addrs.is_empty());
-    assert!(addrs.iter().all(|a| private_v4(*a)), "this machine has no public address: only the private path is proved");
-    assert!(private && picked.is_some(), "only private addresses: the app uses one and flags it");
+    // whichever kind of machine this is: a public address is chosen and not flagged; with only private ones the app says so
+    match addrs.iter().find(|a| !private_v4(**a)) {
+        Some(public) => {
+            assert_eq!((picked, private), (Some(*public), false), "a public address is preferred over the private ones");
+            said += &format!("this machine has a public address ({public}): the app picked it and did not flag it\n");
+        }
+        None => {
+            assert!(private && picked.is_some(), "only private addresses: the app uses one and flags it");
+            said += "this machine has only private addresses: the app flagged the choice as private\n";
+        }
+    }
     assert_eq!(me, None);
     std::fs::write(dir.join("verify.txt"), &said).unwrap();
     println!("{said}");
+}
+
+#[test]
+fn the_noindex_header_is_sent_on_error_pages_too() {
+    // a refused request is a 403 page: without `always` (Apache) it would carry no header at all
+    let apache = fa_conf("apache", "static", Some("127.0.0.1"), 80);
+    assert!(apache.contains("Header always set X-Robots-Tag \"noindex, nofollow\""), "{apache}");
+    let nginx = fa_conf("nginx", "static", Some("127.0.0.1"), 80);
+    assert!(nginx.contains("add_header X-Robots-Tag \"noindex, nofollow\" always;"), "{nginx}");
+}
+
+#[test]
+fn the_wsl_nat_machine_has_no_public_address() {
+    // real output of the probe on the WSL2 test machine while it was behind NAT (a `lo` address of the DNS stub and eth)
+    let (me, addrs) = parse_probe("@@CLIENT \n@@ADDR 10.255.255.254\n@@ADDR 10.0.23.191\n");
+    assert_eq!(me, None);
+    let (picked, private) = pick_address(None, &addrs);
+    assert!(private, "no public address: the app says so");
+    assert!(picked.is_some_and(private_v4));
 }
