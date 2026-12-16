@@ -1,7 +1,6 @@
 # Websites acceptance runs (Linux containers)
 
-`run-linux.sh` runs the parts of the Websites acceptance table (`docs/websites-readiness.md`, "Acceptance runs") that
-can be automated, against clean `ubuntu:24.04` (Debian family, `sh` is dash) and `rockylinux:9` (RHEL family, `sh` is
+`run-linux.sh` runs automated Websites acceptance checks against clean `ubuntu:24.04` (Debian family, `sh` is dash) and `rockylinux:9` (RHEL family, `sh` is
 bash, `httpd` instead of `apache2`) containers.
 
 It is a convenience for a developer with Docker. CI runs the same checks in the `deploy-tests` job of
@@ -118,4 +117,4 @@ Limits of the local credential flow: `gitprovider::cred_line` always writes `git
 line for the loopback fixture on port 18443; `check_repo`/`check_spec` are applied to the specs (the emitter runs `check_spec`), but the
 Tauri commands themselves (`deploy_save`, `run_mode`, ...) are not: their guards and the `su` wrappers are built by the
 same functions, and the few inline lines of those commands (the `deploy_save` revision guard, the `deploy_pause` write)
-are repeated in the scripts or checked against the source by the emitter. The Ubuntu WSL results are recorded in `docs/websites-readiness.md`.
+are repeated in the scripts or checked against the source by the emitter.

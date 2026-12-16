@@ -53,7 +53,7 @@ Git always works at the top of the repository (the whole repository is fetched a
 
 With it on, each deploy is built in a new folder under `<folder>-releases/`, next to the code, and made live by switching a `current` link there. The service and the web server read the link, so a failed build never touches what is serving, a failed start or health check switches straight back to the previous release without building anything, and **Roll back to this version** on a commit whose release is still kept is a switch (History marks those with **Kept**). The newest 2 to 10 releases are kept; the live one and the one it replaced are never removed. **Shared between releases** lists paths inside the website (`storage`, `public/uploads`, `.env`) that live outside the releases: what the site has now is kept, and every release links to it.
 
-A website that was set up before releases were turned on still reads the code folder. Its Overview shows **Point it at the current release**, which rewrites the web server configuration to the link, tested first and put back if refused. PM2 apps, containers, adopted services and php-fpm sites cannot use releases (they would have to be rewritten, or cannot follow a link). Design and what is not done: [releases-design.md](releases-design.md).
+A website that was set up before releases were turned on still reads the code folder. Its Overview shows **Point it at the current release**, which rewrites the web server configuration to the link, tested first and put back if refused. PM2 apps, containers, adopted services and php-fpm sites cannot use releases (they would have to be rewritten, or cannot follow a link).
 
 ## Execution accounts and recovery
 
@@ -63,7 +63,7 @@ Use **Settings > Danger zone > Delete website** to archive routing. Application 
 
 Use **Logs** for known site log files, service journals and deployment output. Updated runners retain up to 30 deployment logs of 256 KiB each. Treat the output as sensitive even with filtering enabled.
 
-See [Website release checks](websites-readiness.md) for remaining work and integration tests.
+Website release verification is still in progress. For integration test instructions, see [↗](../scripts/acceptance/README.md) **Website acceptance tests**.
 
 ## Supervisors
 
